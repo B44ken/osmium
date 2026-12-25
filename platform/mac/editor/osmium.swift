@@ -1,10 +1,22 @@
 import AppKit
+import Darwin
 import SwiftUI
 import SwiftTerm
 
 @MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var onQuit: (() -> Void)?
+    var onReopen: (() -> Void)?
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { onQuit?(); return .terminateNow }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { if !flag { onReopen?() }; return true }
+}
+
+@MainActor
 final class Osmium {
     var tabs = Tabs(), keyb = Keyboard(), pipe = Pipe()
+    let appDelegate = AppDelegate()
+    var window: GlassWindow!
 
     func readPipe() {
         guard let c = self.pipe.getOne(), c.cmd == "new" else { return }
@@ -61,9 +73,24 @@ final class Osmium {
         tabs.curId = tabs.list.last?.id
     }
 
+    // cmd+q: stop every agent and terminal and end the server, then the app exits
+    func quitEverything() {
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:7224/quit")!)
+        request.httpMethod = "POST"
+        let done = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: request) { _, _, _ in done.signal() }.resume()
+        _ = done.wait(timeout: .now() + 2)
+        for tab in tabs.list {
+            if case .terminal(let t) = tab.content, let pid = t.process?.shellPid, pid > 0 { kill(pid, SIGTERM) }
+        }
+    }
+
     init() {
         setupMenu()
-        let window = GlassWindow(radius: 12)
+        window = GlassWindow(radius: 12)
+        appDelegate.onQuit = { [weak self] in self?.quitEverything() }
+        appDelegate.onReopen = { [weak self] in self?.window.makeKeyAndOrderFront(nil) }
+        NSApp.delegate = appDelegate
         window.host(ZStack {
             Viewer(tabs: tabs)
             Sidebar(tabs: tabs, keyboard: keyb,

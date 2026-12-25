@@ -12,10 +12,14 @@ import index from "./index.html"
 export type Handler = { open?(ws: any): void; message?(ws: any, message: string | Buffer): void; close?(ws: any): void }
 export type Extend = (request: Request, url: URL, server: Bun.Server<any>) => Promise<Response | undefined | 'upgraded'>
 
-export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent, extend = undefined as Extend | undefined, onSpawn = undefined as ((session: Session, parent?: { id: string }, sender?: { id: string }) => void) | undefined, onUsage = undefined as ((usage: Usage) => void) | undefined, onTurn = undefined as ((session: Session) => void) | undefined, loop = undefined as number | undefined, linger = 5000 } = {}) {
+// an agent nobody is watching keeps going; this only says whether it is in the middle of something
+export const busy = (session: Session) => session.status !== 'exited'
+    && (session.status === 'working' || session.state.loop || session.state.queued.length > 0 || !!session.state.ask || !!session.state.askq)
+
+export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent, extend = undefined as Extend | undefined, onSpawn = undefined as ((session: Session, parent?: { id: string }, sender?: { id: string }) => void) | undefined, onUsage = undefined as ((usage: Usage) => void) | undefined, onTurn = undefined as ((session: Session) => void) | undefined, loop = undefined as number | undefined } = {}) {
     const chats = new Chats(home)
     const sessions = new Map<string, Promise<Session>>(), names = new Map<string, string>()
-    const timers = new Map<string, ReturnType<typeof setTimeout>>(), ended = new WeakSet<Session>(), owners = new WeakMap<Session, Promise<Session>>()
+    const ended = new WeakSet<Session>(), owners = new WeakMap<Session, Promise<Session>>()
     let closing = false
     const stopSession = async (session: Session, code = 4000) => {
         ended.add(session)
@@ -24,16 +28,6 @@ export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent
         for (const client of clients) client.close(code, code === 4000 ? 'agent stopped' : 'server stopping')
         names.delete(session.id)
         await session.close()
-    }
-    const lingerOn = (session: Session) => {
-        if (closing || ended.has(session)) return
-        clearTimeout(timers.get(session.id))
-        timers.set(session.id, setTimeout(async () => {
-            timers.delete(session.id)
-            if (closing || session.clients.size || await sessions.get(session.id)?.catch(() => undefined) !== session) return
-            sessions.delete(session.id)
-            await stopSession(session)
-        }, linger))
     }
     let naming: Promise<unknown> = Promise.resolve()
     const create = (id: string, cwd: string, spec = '', parent?: string, replace?: Session): Promise<Session> => {
@@ -51,7 +45,6 @@ export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent
             for (const chat of await chats.agents(Date.now() - 7 * 24 * 60 * 60 * 1000)) taken.add(chat.name!)
             const name = saved?.name ?? names.get(id) ?? nameFor(id, taken)
             names.set(id, name)
-            clearTimeout(timers.get(id)); timers.delete(id)
             const session = new Session(id, cwd, chats, name, loop, parent ?? saved?.parent, onUsage, onTurn)
             session.spec = spec
             return session.start(launch, `http://127.0.0.1:${server.port}`)
@@ -64,19 +57,31 @@ export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent
         return started
     }
     const act = actions({ sessions, create, chats, onSpawn })
+    const stop = async () => {
+        closing = true
+        await Promise.all([...sessions.values()].map(async session => stopSession(await session, 1012)))
+        await server.stop(true)
+    }
     const server = Bun.serve({
         hostname: '127.0.0.1', port,
         routes: (extend ? { '/agent': index } : { '/': index }) as Record<string, typeof index>,
         async fetch(request, server) {
             const url = new URL(request.url)
-            // agent commands are local; other websites must not drive this endpoint.
+            // local means this machine, whichever port a tunnel or proxy put in front of it; other names stop dns rebinding.
             const origin = request.headers.get('origin')
-            const local = url.host === server.url.host || url.host === `localhost:${server.port}`
+            const local = url.hostname === '127.0.0.1' || url.hostname === 'localhost'
             if (!local || (origin && origin !== url.origin)) return new Response('forbidden', { status: 403 })
             if (extend) {
                 const response = await extend(request, url, server)
                 if (response === 'upgraded') return
                 if (response) return response
+            }
+            // the standalone server (mac) quits through the same path as osm stop
+            if (!extend && url.pathname === '/quit' && request.method === 'POST') {
+                if (closing) return new Response('bye')
+                closing = true
+                setTimeout(() => void stop().finally(() => process.exit(0)), 50)
+                return new Response('bye')
             }
             // whatever began now would be cut off within seconds; pages keep trying until the next server is up
             if (closing) return new Response('stopping', { status: 503 })
@@ -95,6 +100,10 @@ export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent
                 await atomicWrite(file.name!, Bun.YAML.stringify(config))
                 return Response.json({ size: config.font.sizes[type] })
             }
+            if (url.pathname === '/running') {
+                const live = (await Promise.allSettled(sessions.values())).flatMap(r => r.status === 'fulfilled' ? [r.value] : [])
+                return Response.json(live.map(s => ({ id: s.id, name: s.name, title: s.state.title, cwd: s.cwd, model: s.spec || 'default model', busy: busy(s), parent: s.parent })))
+            }
             if (url.pathname === '/agents' || url.pathname.startsWith('/agents/')) return peers(request, url, act)
             if (url.pathname.startsWith('/mcp/')) return tool(request, url, act)
             if (url.pathname === '/chats') return Response.json(await chats.list(url.searchParams.get('cwd') ?? process.cwd()))
@@ -106,7 +115,6 @@ export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent
                 const id = url.searchParams.get('id')!, cwd = chats.cwd(url.searchParams.get('cwd') ?? process.cwd())
                 if (request.method === 'DELETE') {
                     const session = await sessions.get(id)
-                    clearTimeout(timers.get(id)); timers.delete(id)
                     if (session) { sessions.delete(id); await stopSession(session) }
                     return new Response(null, { status: 204 })
                 }
@@ -123,25 +131,17 @@ export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent
                 if (client.data.handler) return client.data.handler.open?.(client)
                 const session = client.data.session
                 session.clients.add(client)
-                clearTimeout(timers.get(session.id)); timers.delete(session.id)
                 session.publish()
             },
             message(client: any, message: string | Buffer) { if (client.data.handler) return client.data.handler.message?.(client, message); client.data.session.command(JSON.parse(message.toString()), client) },
+            // a page leaving stops nothing: only closing its tab (DELETE /session) does
             close(client: any) {
                 if (client.data.handler) return client.data.handler.close?.(client)
-                const session = client.data.session
-                session.clients.delete(client)
-                if (!session.clients.size) lingerOn(session)
+                client.data.session.clients.delete(client)
             },
         },
     })
-    return { server, chats, sessions, async stop() {
-        closing = true
-        for (const timer of timers.values()) clearTimeout(timer)
-        timers.clear()
-        await Promise.all([...sessions.values()].map(async session => stopSession(await session, 1012)))
-        await server.stop(true)
-    } }
+    return { server, chats, sessions, stop }
 }
 
 // agents share this process, so one agent's stray error must not take the others down

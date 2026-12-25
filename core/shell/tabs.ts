@@ -6,11 +6,13 @@ export type Saved = { id: string; type: 'term' | 'edit' | 'web' | 'agent'; path:
 export type Layout = { current?: string; folded: string[]; tabs: Saved[] }
 // where each agent's tab sits, remembered after it is closed
 export type Places = Record<string, { at: number; parent?: string }>
-type Stored = { windows: Record<string, Layout & { saved: number }>; places: Places }
+export type Kind = 'phone' | 'desk'
+type Stored = { windows: Record<string, Layout & { saved: number; kind?: Kind }>; places: Places }
+type Live = { window: string; page: string; kind: Kind }
 
 export class Tabs {
     private stored: Stored = { windows: {}, places: {} }
-    private live = new Map<any, string>()   // which window each connected page is
+    private live = new Map<any, Live>()   // which window each connected page is, and which page load it is
 
     constructor(readonly file: string) {
         try { this.stored = JSON.parse(readFileSync(file, 'utf8')) }
@@ -19,36 +21,41 @@ export class Tabs {
 
     get places() { return this.stored.places }
 
-    private closed() {
-        const open = new Set(this.live.values())
-        return Object.entries(this.stored.windows).filter(([id]) => !open.has(id)).sort(([, a], [, b]) => b.saved - a.saved)
+    private closed(kind?: Kind) {
+        const open = new Set([...this.live.values()].map(entry => entry.window))
+        return Object.entries(this.stored.windows)
+            .filter(([id, layout]) => !open.has(id) && (!kind || (layout.kind ?? 'desk') === kind))
+            .sort(([, a], [, b]) => b.saved - a.saved)
     }
 
     // each window keeps its own tabs, so two never overwrite each other. one that reloads or reconnects gets its own back,
-    // and a new one takes over the last one closed. held means the page still has its tabs, so it must not be given another's
-    claim(page: unknown, asked = '', held = false) {
-        const own = asked && ![...this.live.values()].includes(asked) ? asked : undefined
-        const window = own ?? (held ? undefined : this.closed()[0]?.[0]) ?? crypto.randomUUID()
-        this.live.set(page, window)
+    // and a new one takes over the last one closed of its own kind. a reload whose old socket is still listed replaces it.
+    claim(sock: unknown, asked = '', held = false, kind: Kind = 'desk', page = '') {
+        const holder = [...this.live].find(([, entry]) => entry.window === asked)
+        let own: string | undefined
+        if (asked && !holder) own = asked
+        else if (asked && page && holder![1].page === page) { this.live.delete(holder![0]); own = asked }   // the old connection is dead
+        const window = own ?? (held ? undefined : this.closed(kind)[0]?.[0]) ?? crypto.randomUUID()
+        this.live.set(sock, { window, page, kind })
         const { current, folded = [], tabs = [] } = this.stored.windows[window] ?? {}
         return { window, layout: { current, folded, tabs } as Layout }
     }
 
-    release(page: unknown) {
-        const window = this.live.get(page)
-        if (!window) return
-        this.live.delete(page)
-        const layout = this.stored.windows[window]
+    release(sock: unknown) {
+        const entry = this.live.get(sock)
+        if (!entry) return
+        this.live.delete(sock)
+        const layout = this.stored.windows[entry.window]
         if (!layout) return
         if (layout.tabs.length) layout.saved = Date.now()
-        else delete this.stored.windows[window]
+        else delete this.stored.windows[entry.window]
         this.write()
     }
 
-    save(page: unknown, layout: Layout) {
-        const window = this.live.get(page)
-        if (!window) return
-        this.stored.windows[window] = { ...layout, saved: Date.now() }
+    save(sock: unknown, layout: Layout) {
+        const entry = this.live.get(sock)
+        if (!entry) return
+        this.stored.windows[entry.window] = { ...layout, saved: Date.now(), kind: entry.kind }
         const agents = new Set<string>()
         for (const { type, id, at, parent } of layout.tabs) if (type === 'agent') { agents.add(id); this.stored.places[id] = { at, parent } }
         // an agent belongs to the window it was last opened in, so a closed one gives it up
@@ -61,7 +68,12 @@ export class Tabs {
 
     // the connected page showing an agent
     showing(agent?: string) {
-        for (const [page, window] of this.live) if (this.stored.windows[window]?.tabs.some(tab => tab.id === agent)) return page
+        for (const [page, entry] of this.live) if (this.stored.windows[entry.window]?.tabs.some(tab => tab.id === agent)) return page
+    }
+
+    // whether any window, open or closed, still keeps this tab; a terminal with no page and no tab is ended
+    has(id: string) {
+        return Object.values(this.stored.windows).some(layout => layout.tabs.some(tab => tab.id === id))
     }
 
     // a tab with no page to tell is there the next time a window opens
@@ -87,7 +99,7 @@ export class Tabs {
         return found
     }
 
-    // written at once, as the server may exit right after the last window goes
+    // written at once, so a reload or the next window sees the latest tabs
     private write() {
         try {
             mkdirSync(dirname(this.file), { recursive: true })

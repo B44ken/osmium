@@ -19,9 +19,17 @@ curl $something | install.sh
 
 `opt [` `opt ]` switch tabs
 
+`opt w` close the current tab (stops its agent or terminal)
+
+`opt q` quit (cmd+q on mac: stops every agent and terminal, ends the server, closes the window)
+
 `opt m` pick the model for the current agent
 
 `opt -` `opt +` font size for the current pane
+
+**closing and quitting**
+
+closing a window, reloading, or losing the connection stops nothing: agents and terminals keep running, and the tabs are back with the next window. closing one tab (`opt w`) stops that tab's agent or terminal. quitting (`opt q`, `cmd+q` on mac) stops everything, ends the server, and closes the window; saved tabs stay on disk for the next start.
 
 **from the terminal**
 
@@ -62,6 +70,22 @@ curl localhost:7222/agents -d '{"action":"message","name":"luna","text":"stop","
 curl localhost:7222/agents -d '{"action":"start","model":"opencode","text":"fix the docs"}'      # start one
 curl localhost:7222/agents -d '{"action":"rename","name":"luna","text":"Docs"}'                 # rename
 curl localhost:7222/agents -d '{"action":"end_loop","name":"luna"}'                             # end its loop
+```
+
+## always on
+
+the osmium server keeps running on its own. closing the window, reloading or a phone turning its screen off stops nothing: terminals and agents keep going, and their tabs are there when a window opens again. `opt q` quits everything (agents, terminals and the server), the same as `osm stop`.
+
+on windows `osm always on` starts the server at login without a window or a console, `osm always off` removes that, and `osm always` prints which it is. a small supervisor starts the server again if it crashes, waiting a second at first, doubling to a minute, and back to a second after a minute up; `osm stop` or quitting ends it cleanly. opening osmium on a server whose code is newer than the running one restarts it first, unless a window is open, an agent is working or looping or has messages or a question waiting, or a terminal is alive.
+
+## from another computer
+
+`osm connect user@host` runs `ssh -N -L` to the server there (port 7222; add `--port` for another), waits until it answers, opens a window on the local end of the tunnel, and ends ssh when that window closes. `osm connect https://address` opens a window on that address directly. the server accepts `localhost` and `127.0.0.1` on any port as long as the page's origin is its own, so a plain tunnel works too:
+
+```bash
+ssh -L 9000:127.0.0.1:7222 pc
+# then open http://127.0.0.1:9000/ in a browser, or:
+Osmium.exe --url http://127.0.0.1:9000/
 ```
 
 **settings**

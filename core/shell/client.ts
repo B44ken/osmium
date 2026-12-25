@@ -25,6 +25,10 @@ let tabs: Tab[] = [], current: Tab | undefined, restored = false
 let events: WebSocket, places: Places = {}, sent = ''
 // the parent a closed subagent is waiting for the server to bring back
 let awaiting: { from: string; parent: string } | undefined
+let quitting = false
+// one id per page load, so a reconnecting socket of the same page can take its window back from a dead one
+const pageId = crypto.randomUUID()
+const kind = matchMedia('(pointer: coarse)').matches ? 'phone' : 'desk'
 const tell = (message: object) => { if (events?.readyState === WebSocket.OPEN) events.send(JSON.stringify(message)) }
 const size = (type: Type) => settings.sizes[type] ?? settings.size
 const parent = (path: string) => path.replace(/[\\/][^\\/]*$/, '') || path
@@ -44,26 +48,43 @@ function makeTerm(tab: Tab) {
     const term = new Terminal({ theme, scrollback: 10_000, fontSize: size('term'), fontFamily: `${JSON.stringify(settings.mono)}, Consolas, monospace` })
     const fit = new FitAddon()
     term.loadAddon(fit); term.open(box); fit.fit()
-    let socket: WebSocket
-    const send = (message: object) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)) }
+    let socket: WebSocket | undefined, pending: ReturnType<typeof setTimeout> | undefined
+    let replaying = false, closed = false
+    const send = (message: object) => { if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)) }
     const connect = () => {
+        clearTimeout(pending); pending = undefined
+        if (closed || quitting) return
         const url = new URL('/term', location.href)
-        url.protocol = 'ws:'
-        url.search = new URLSearchParams({ cwd: tab.cwd, cols: String(term.cols), rows: String(term.rows) }).toString()
-        socket = new WebSocket(url)
-        socket.binaryType = 'arraybuffer'
-        socket.onopen = () => send({ size: [term.cols, term.rows] })
-        socket.onmessage = event => term.write(new Uint8Array(event.data))
-        // a clean exit closes the tab like the mac app; a lost server leaves the scrollback readable
-        socket.onclose = event => {
+        url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+        url.search = new URLSearchParams({ id: tab.id, cwd: tab.cwd, cols: String(term.cols), rows: String(term.rows) }).toString()
+        const ws = socket = new WebSocket(url)
+        ws.binaryType = 'arraybuffer'
+        let first = true
+        ws.onopen = () => { if (ws === socket) send({ size: [term.cols, term.rows] }) }
+        ws.onmessage = event => {
+            if (ws !== socket) return
+            const bytes = new Uint8Array(event.data)
+            if (!first) { term.write(bytes); return }
+            // the first message is the screen so far: clear ours, and keep xterm's answers to old queries out of the shell
+            first = false
+            replaying = true
+            term.reset()
+            term.write(bytes, () => { if (ws === socket) replaying = false })
+        }
+        // a clean exit closes the tab like the mac app; a lost socket comes back, and the server replays the screen
+        ws.onclose = event => {
+            if (ws !== socket) return
+            socket = undefined
+            replaying = false
+            if (closed || quitting) return
             if (event.code === 1000) return remove(tab)
             term.write('\r\n\x1b[31mterminal disconnected\x1b[0m\r\n')
-            // a new shell once the server is back. it clears the screen as it starts, so the old one is scrolled away first
-            tab.revive = () => { term.write(`${'\r\n'.repeat(term.rows)}\x1b[H`, connect) }
+            tab.revive = () => { if (!socket && !closed) connect() }
+            pending = setTimeout(connect, 1000)
         }
     }
     connect()
-    term.onData(input => send({ input }))
+    term.onData(input => { if (!replaying && !closed) send({ input }) })
     term.onResize(({ cols, rows }) => send({ size: [cols, rows] }))
     term.parser.registerOscHandler(9, data => {
         if (!data.startsWith('9;')) return false
@@ -75,7 +96,15 @@ function makeTerm(tab: Tab) {
     observer.observe(box)
     tab.focus = () => term.focus()
     tab.font = value => { term.options.fontSize = value; fit.fit() }
-    tab.close = () => { observer.disconnect(); socket.onclose = null; socket.close(); term.dispose() }
+    tab.close = () => {
+        closed = true
+        clearTimeout(pending)
+        observer.disconnect()
+        const ws = socket; socket = undefined
+        if (ws) { ws.onclose = null; ws.close() }
+        term.dispose()
+        void fetch(`/term?${new URLSearchParams({ id: tab.id })}`, { method: 'DELETE' })
+    }
 }
 
 function makeFrame(tab: Tab, src: string, sandbox?: string) {
@@ -427,6 +456,7 @@ const bump = (delta: number) => {
 const keys: Record<string, () => void> = {
     KeyT: showMenu, KeyW: () => { if (current) remove(current) },
     KeyR: () => { if (current) rename(current) },
+    KeyQ: () => { void fetch('/quit', { method: 'POST' }) },
     BracketLeft: () => step(-1), BracketRight: () => step(1), Equal: () => bump(1), Minus: () => bump(-1),
 }
 function listen(target: Window) {
@@ -469,11 +499,19 @@ function restore({ folded, tabs: kept, current: at }: Layout, running: string[])
 // the window's id survives a reload, and goes with the window
 function connect() {
     const url = new URL('/events', location.href)
-    url.protocol = 'ws:'
-    url.search = new URLSearchParams({ window: sessionStorage.window ?? '', held: restored ? '1' : '' }).toString()
+    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    url.search = new URLSearchParams({ window: sessionStorage.window ?? '', held: restored ? '1' : '', kind, page: pageId }).toString()
     events = new WebSocket(url)
     events.onmessage = event => {
         const message = JSON.parse(event.data)
+        if (message.quit) {
+            // the server is quitting: this window goes with it and does not try to come back
+            quitting = true
+            events.onclose = null
+            events.close()
+            window.close()
+            return
+        }
         if (message.window) {
             sessionStorage.window = message.window
             places = { ...message.places, ...places }
@@ -500,7 +538,7 @@ function connect() {
             awaiting = undefined
             if (!current) pick(tabs.at(-1))
         }
-        setTimeout(connect, 1000)
+        if (!quitting) setTimeout(connect, 1000)
     }
 }
 connect()

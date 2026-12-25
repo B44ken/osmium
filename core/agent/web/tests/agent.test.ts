@@ -44,15 +44,72 @@ test('localhost settings and chat work; foreign hosts and origins are rejected',
         const forbidden = await fetch(`${origin}/settings`, { headers: { origin: 'https://other.example' } })
         expect(forbidden.status).toBe(403)
     }
+    // a tunnel reaches the server on 127.0.0.1 at another port, and the page's origin is that same address
+    const tunnel = await fetch(`${app.server.url}settings`, { headers: { host: '127.0.0.1:9000', origin: 'http://127.0.0.1:9000' } })
+    expect(tunnel.status).toBe(200)
+    // localhost on any port too, but the origin still has to be its own
+    const anyPort = await fetch(`${app.server.url}settings`, { headers: { host: 'localhost:1', origin: 'http://localhost:1' } })
+    expect(anyPort.status).toBe(200)
+    const wrongOrigin = await fetch(`${app.server.url}settings`, { headers: { host: 'localhost:1', origin: 'http://localhost:2' } })
+    expect(wrongOrigin.status).toBe(403)
     const foreignHost = await fetch(`${app.server.url}settings`, { headers: { host: `other.example:${app.server.port}` } })
     expect(foreignHost.status).toBe(403)
-    const wrongPort = await fetch(`${app.server.url}settings`, { headers: { host: 'localhost:1' } })
-    expect(wrongPort.status).toBe(403)
+    const lookalike = await fetch(`${app.server.url}settings`, { headers: { host: `127.0.0.1.evil.example:${app.server.port}`, origin: `http://127.0.0.1.evil.example:${app.server.port}` } })
+    expect(lookalike.status).toBe(403)
     const { page } = await pageFor(crypto.randomUUID(), localhost)
     await say(page, 'hello')
     await ui(page.locator('.assistant').last()).toHaveText('finished')
     await page.close()
 })
+
+test('/running lists every live agent with its busy state, model and parent', async () => {
+    const other = serveAgent({ port: 0, home, launch: fixture, loop: 10 })
+    try {
+        const { page, id } = await pageFor(crypto.randomUUID(), other.server.url.toString())
+        await ui.poll(() => other.sessions.has(id)).toBe(true)
+        const session = await other.sessions.get(id)!
+        await ui.poll(() => session.spec).toBeTruthy()
+        const running = () => fetch(`${other.server.url}running`).then(r => r.json()) as Promise<any[]>
+        expect(await running()).toEqual([{ id, name: session.name, title: '', cwd: session.cwd, model: 'fixture/model', busy: false }])
+
+        await fetch(`${other.server.url}agents/${session.name}`, { method: 'PUT', body: 'Mine' })
+        expect((await running())[0].title).toBe('Mine')
+
+        // working, then queued messages, then looping all count as busy
+        await say(page, 'wait')
+        await ui(page.locator('.assistant')).toHaveText('working')
+        expect((await running())[0].busy).toBe(true)
+        await fetch(`${other.server.url}agents/${session.name}?from=nova`, { method: 'POST', body: 'later' })
+        expect(session.state.queued).toHaveLength(1)
+        expect((await running())[0].busy).toBe(true)
+        await page.getByRole('button', { name: 'thinking', exact: true }).click()
+        await ui.poll(() => session.status).toBe('idle')
+        await ui(page.locator('.assistant').last()).toHaveText('finished')
+        expect(session.state.loop).toBe(true)
+        expect((await running())[0].busy).toBe(true)   // still looping
+        await fetch(`${other.server.url}agents/${session.name}/loop`, { method: 'DELETE' })
+        await ui.poll(async () => (await running())[0].busy).toBe(false)
+
+        // a question waiting for an answer is busy too, even when the turn has ended and the loop is off
+        await say(page, 'ask later')
+        await ui(page.locator('.questions')).toHaveCount(1)
+        await ui.poll(() => session.status).toBe('idle')
+        await fetch(`${other.server.url}agents/${session.name}/loop`, { method: 'DELETE' })
+        expect((await running())[0].busy).toBe(true)
+        await page.getByRole('button', { name: 'skip', exact: true }).click()
+        await ui.poll(async () => (await running())[0].busy).toBe(false)
+
+        // a child started by another agent carries its parent id
+        const reply = await fetch(`${other.server.url}agents?from=${session.name}`, { method: 'POST', body: 'hi' }).then(r => r.text())
+        const child = await [...other.sessions.values()].at(-1)!
+        await ui.poll(async () => (await running()).length).toBe(2)
+        await ui.poll(async () => (await running()).find(agent => agent.id === child.id)?.model).toBe('fixture/model')
+        const kid = (await running()).find(agent => agent.id === child.id)!
+        expect(kid).toMatchObject({ id: child.id, name: child.name, parent: id, title: '', cwd: child.cwd, model: 'fixture/model' })
+        expect(reply).toContain(child.name)
+        await page.close()
+    } finally { await other.stop() }
+}, 20_000)
 
 test('streaming, pending input, transcript save and reconnect', async () => {
     const { page, id } = await pageFor()
@@ -1086,32 +1143,48 @@ test('the loop is saved with the chat, carries on once reopened, and leaves a cl
     expect(primer('luna', 'url', false)).not.toContain('end_loop')   // the loop line is the only place the action is named
 }, 30_000)
 
-test('an agent stops once its last page has been gone for the linger time', async () => {
-    const other = serveAgent({ port: 0, home, launch: fixture, linger: 120 })
-    try {
-        const { page, id } = await pageFor(crypto.randomUUID(), other.server.url.toString())
-        await ui.poll(() => other.sessions.has(id)).toBe(true)
-        const session = await other.sessions.get(id)!
-        await page.close()
-        await ui.poll(() => !other.sessions.has(id) && session['closing'] === true, { timeout: 3000 }).toBe(true)
-    } finally { await other.stop() }
-})
-
-test('a reload within the linger time does not stop it', async () => {
-    const other = serveAgent({ port: 0, home, launch: fixture, linger: 200 })
+test('closing the page, reloading or losing the connection stops nothing; closing the tab does', async () => {
+    const other = serveAgent({ port: 0, home, launch: fixture })
     try {
         const { page, id } = await pageFor(crypto.randomUUID(), other.server.url.toString())
         await ui.poll(() => other.sessions.has(id)).toBe(true)
         const session = await other.sessions.get(id)!
         await say(page, 'hello')
         await ui(page.locator('.assistant').last()).toHaveText('finished')
-        await page.reload()
-        await ui(page.getByRole('textbox', { name: 'message' })).toBeFocused()
-        await Bun.sleep(500)
-        expect(other.sessions.has(id)).toBe(true)
-        expect(await other.sessions.get(id)).toBe(session)
-        expect(session.agent.alive).toBe(true)
+
+        // idle: the page going away leaves it running and its rows as they were
         await page.close()
+        await Bun.sleep(300)
+        expect(other.sessions.has(id)).toBe(true)
+        expect(session.agent.alive).toBe(true)
+        expect(session.clients.size).toBe(0)
+
+        // reloading before the old socket is gone still reattaches to the same agent
+        const again = await pageFor(id, other.server.url.toString())
+        await ui(again.page.locator('.assistant').last()).toHaveText('finished')
+        expect(await other.sessions.get(id)).toBe(session)
+
+        // closing the tab (DELETE /session) stops it at once
+        await fetch(`${other.server.url}session?${new URLSearchParams({ id, cwd: home })}`, { method: 'DELETE' })
+        expect(other.sessions.has(id)).toBe(false)
+        expect(session['closing']).toBe(true)
+        expect(session.clients.size).toBe(0)
+        await again.page.close()
+    } finally { await other.stop() }
+})
+
+test('a turn keeps going after every page has closed', async () => {
+    const other = serveAgent({ port: 0, home, launch: fixture })
+    try {
+        const { page, id } = await pageFor(crypto.randomUUID(), other.server.url.toString())
+        await ui.poll(() => other.sessions.has(id)).toBe(true)
+        const session = await other.sessions.get(id)!
+        await say(page, 'finish later')
+        await ui(page.locator('.assistant')).toHaveText('waiting')
+        await page.close()
+        await ui.poll(() => session.state.rows.at(-1)?.text).toBe('waiting done')
+        expect(session.status).toBe('idle')
+        expect(other.sessions.has(id)).toBe(true)
     } finally { await other.stop() }
 })
 
@@ -1131,7 +1204,7 @@ test('closing mid-turn saves the rows, session id and queue as they are', async 
 
 test('a message to a stopped agent reopens it with its name, parent and earlier rows', async () => {
     const spawned: { session: Session; parent?: string; sender?: string }[] = []
-    const other = serveAgent({ port: 0, home, launch: fixture, linger: 120,
+    const other = serveAgent({ port: 0, home, launch: fixture,
         onSpawn: (session, parent, sender) => spawned.push({ session, parent: parent?.id, sender: sender?.id }) })
     let parentPage: Page | undefined
     try {
@@ -1151,6 +1224,7 @@ test('a message to a stopped agent reopens it with its name, parent and earlier 
         const childPage = await pageFor(child.id, other.server.url.toString())
         await ui(childPage.page.locator('.peer').first()).toContainText(`${parent.name}: first`)
         await childPage.page.close()
+        await fetch(`${other.server.url}session?${new URLSearchParams({ id: child.id, cwd: home })}`, { method: 'DELETE' })
         await ui.poll(() => !other.sessions.has(child.id), { timeout: 3000 }).toBe(true)
         const saved = await other.chats.file(child.id).json()
         expect(saved.name).toBe(child.name)
@@ -1198,7 +1272,7 @@ test('a message reopens an exited agent and its open page follows', async () => 
 test('a new agent does not reuse the name of a recently stopped one', async () => {
     const nameHome = `/tmp/osmium-name-test-${crypto.randomUUID()}`
     await Bun.write(`${nameHome}/.osm/osm.yaml`, 'agent:\n  loop: 0\n')
-    const other = serveAgent({ port: 0, home: nameHome, launch: fixture, linger: 120 })
+    const other = serveAgent({ port: 0, home: nameHome, launch: fixture })
     try {
         const { page, id } = await pageFor(crypto.randomUUID(), other.server.url.toString())
         await ui.poll(() => other.sessions.has(id)).toBe(true)
@@ -1206,6 +1280,7 @@ test('a new agent does not reuse the name of a recently stopped one', async () =
         await say(page, 'hello')
         await ui(page.locator('.assistant').last()).toHaveText('finished')
         await page.close()
+        await fetch(`${other.server.url}session?${new URLSearchParams({ id, cwd: nameHome })}`, { method: 'DELETE' })
         await ui.poll(() => !other.sessions.has(id), { timeout: 3000 }).toBe(true)
         expect((await other.chats.file(id).json()).name).toBe(stopped.name)
         let nextId = ''
@@ -1290,7 +1365,7 @@ test('concurrent messages reopen a stopped agent once and deliver each text once
         }
         return agent
     }
-    const other = serveAgent({ port: 0, home: testHome, launch: launching, linger: 100 })
+    const other = serveAgent({ port: 0, home: testHome, launch: launching })
     try {
         const { page, id } = await pageFor(crypto.randomUUID(), other.server.url.toString())
         await ui.poll(() => other.sessions.has(id)).toBe(true)
@@ -1298,6 +1373,9 @@ test('concurrent messages reopen a stopped agent once and deliver each text once
         await say(page, 'hello')
         await ui(page.locator('.assistant').last()).toHaveText('finished')
         await page.close()
+        await Bun.sleep(200)
+        expect(other.sessions.has(id)).toBe(true)   // closing the page left it alone
+        await fetch(`${other.server.url}session?${new URLSearchParams({ id, cwd: testHome })}`, { method: 'DELETE' })
         await ui.poll(() => !other.sessions.has(id), { timeout: 3000 }).toBe(true)
         expect(launches).toBe(1)
         received.length = 0

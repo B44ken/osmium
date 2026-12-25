@@ -18,28 +18,72 @@ static class Osmium
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         SetProcessDpiAwarenessContext(new IntPtr(-4)); // per monitor v2
         Application.EnableVisualStyles();
         string port = Environment.GetEnvironmentVariable("OSM_PORT") ?? "7222";
-        bool first;
-        using (new Mutex(true, "Osmium-" + port, out first))
+        string url = null; int width = 0, height = 0; bool background = false;
+        for (int i = 0; i < args.Length; i++)
         {
-            if (!first) { FocusExisting(); return; }
-            try { Application.Run(new Window(StartServer())); }
+            if (args[i] == "--background") background = true;
+            else if (args[i] == "--url" && i + 1 < args.Length)
+            {
+                url = args[++i];
+                if (i + 2 < args.Length) { int.TryParse(args[i + 1], out width); int.TryParse(args[i + 2], out height); i += 2; }
+            }
+        }
+        if (background)
+        {
+            // start at login: make sure the server is up, then leave without a window or a console
+            try { StartServer(); } catch { }
+            return;
+        }
+        string address = url ?? "http://localhost:" + port + "/";
+        bool first;
+        using (new Mutex(true, "Osmium-" + address, out first))
+        {
+            if (!first) { FocusExisting(address); return; }
+            try
+            {
+                string[] settings = url != null
+                    ? new string[] { url, (width > 0 ? width : 900).ToString(), (height > 0 ? height : 600).ToString() }
+                    : StartServer();
+                Application.Run(new Window(settings, address));
+            }
             catch (Exception error) { MessageBox.Show(error.Message, "Osmium", MessageBoxButtons.OK, MessageBoxIcon.Error); }
         }
     }
 
-    static void FocusExisting()
+    // one small file per address remembers the window that holds its mutex
+    static string Key(string address)
     {
-        var me = Process.GetCurrentProcess();
-        foreach (var other in Process.GetProcessesByName(me.ProcessName))
+        uint hash = 2166136261;
+        foreach (char c in address) { hash ^= c; hash *= 16777619; }
+        return Path.Combine(Path.GetTempPath(), "osmium-" + hash.ToString("x8") + ".hwnd");
+    }
+
+    static void FocusExisting(string address)
+    {
+        for (int attempt = 0; attempt < 40; attempt++)
         {
-            if (other.Id == me.Id || other.MainWindowHandle == IntPtr.Zero) continue;
-            if (IsIconic(other.MainWindowHandle)) ShowWindow(other.MainWindowHandle, 9);
-            SetForegroundWindow(other.MainWindowHandle);
+            try
+            {
+                string file = Key(address);
+                if (File.Exists(file))
+                {
+                    long raw = long.Parse(File.ReadAllText(file).Trim());
+                    IntPtr window = new IntPtr(raw);
+                    if (window != IntPtr.Zero)
+                    {
+                        if (IsIconic(window)) ShowWindow(window, 9);
+                        SetForegroundWindow(window);
+                        return;
+                    }
+                }
+            }
+            catch { }
+            Thread.Sleep(50);
         }
     }
 
@@ -63,9 +107,11 @@ static class Osmium
     class Window : Form
     {
         readonly WebView2 web = new WebView2();
+        readonly string file;
 
-        public Window(string[] settings)
+        public Window(string[] settings, string address)
         {
+            file = Key(address);
             var background = Color.FromArgb(0x30, 0x31, 0x33);
             Text = "Osmium";
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -75,6 +121,8 @@ static class Osmium
             float scale; using (var graphics = CreateGraphics()) scale = graphics.DpiX / 96;
             ClientSize = new Size((int)(int.Parse(settings[1]) * scale), (int)(int.Parse(settings[2]) * scale));
             int dark = 1; DwmSetWindowAttribute(Handle, 20, ref dark, 4);
+            try { File.WriteAllText(file, Handle.ToInt64().ToString()); } catch { }   // handle made above
+            FormClosed += delegate { try { if (File.Exists(file)) File.Delete(file); } catch { } };
             web.Dock = DockStyle.Fill;
             web.DefaultBackgroundColor = background;
             Controls.Add(web);
@@ -88,6 +136,8 @@ static class Osmium
                     core.Settings.AreBrowserAcceleratorKeysEnabled = false; // ctrl+r, ctrl+f and friends belong to the terminal
                     core.Settings.IsStatusBarEnabled = false;
                     core.DocumentTitleChanged += delegate { Text = core.DocumentTitle; };
+                    // the page calls window.close() when the server says it is quitting; leave no reconnect behind
+                    core.WindowCloseRequested += delegate { Close(); };
                     core.NewWindowRequested += (sender, e) =>
                     {
                         e.Handled = true;

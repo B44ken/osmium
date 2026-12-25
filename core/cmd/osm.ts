@@ -4,13 +4,32 @@ import { resolve } from "path"
 import { closeSync, openSync } from "node:fs"
 
 const base = `${import.meta.dir}/../../`
-const help = `osmium\n  osm term\n  osm edit PATH\n  osm web URL\n  osm agent`
+const help = `osmium\n  osm term\n  osm edit PATH\n  osm web URL\n  osm agent\n  osm connect TARGET [--port PORT]\n  osm always [on|off]`
 
 const types = ["term", "edit", "web", "agent"]
-const [sub, arg] = process.argv.slice(2)
+const [sub, ...rest] = process.argv.slice(2)
+const arg = rest[0]
 
 if (process.platform === 'win32' && sub === 'start') await (await import('../shell/open')).start(), process.exit(0)
 if (process.platform === 'win32' && sub === 'stop') await (await import('../shell/open')).stop(), process.exit(0)
+if (process.platform === 'win32' && sub === 'always') {
+  try { console.log((await import('../shell/open')).always(arg) ? 'always on' : 'always off') }
+  catch (error) { console.log(String((error as Error).message ?? error)); process.exit(1) }
+  process.exit(0)
+}
+if (process.platform === 'win32' && sub === 'connect') {
+  let target = '', sshPort: number | undefined
+  for (let i = 0; i < rest.length; i++) {
+    const part = rest[i]!
+    if (part === '--port') sshPort = Number(rest[++i])
+    else if (part.startsWith('--port=')) sshPort = Number(part.slice('--port='.length))
+    else if (!target) target = part
+  }
+  if (!target) { console.log('osm connect TARGET [--port PORT]'); process.exit(1) }
+  try { await (await import('../shell/open')).connect(target, { port: sshPort ?? 7222 }) }
+  catch (error) { console.log(String((error as Error).message ?? error)); process.exit(1) }
+  process.exit(0)
+}
 if((!types.includes(sub))) console.log(help), process.exit(0)
 
 const type = sub ?? "term"

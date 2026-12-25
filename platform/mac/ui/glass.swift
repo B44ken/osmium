@@ -45,6 +45,12 @@ final class GlassWindow: NSWindow, NSWindowDelegate {
         persist(["window": ["width": Int(frame.width), "height": Int(frame.height)]])
     }
 
+    // cmd+w hides the window; nothing in it stops, and the same views come back on reopen
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        orderOut(nil)
+        return false
+    }
+
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown, let b = contentView?.bounds {
             let resize = !b.insetBy(dx: 8, dy: 8).contains(event.locationInWindow)
@@ -76,10 +82,15 @@ func setupMenu() {
     app.setActivationPolicy(.regular)
     let quit = NSMenu()
     quit.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate), keyEquivalent: "q"))
+    let window = NSMenu(title: "Window")
+    window.addItem(NSMenuItem(title: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+    let windowItem = NSMenuItem()
+    windowItem.submenu = window
     let bar = NSMenu()
     let item = NSMenuItem()
     item.submenu = quit
     bar.addItem(item)
+    bar.addItem(windowItem)
 
     let edit = NSMenu(title: "Edit")
     edit.addItem(NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z"))

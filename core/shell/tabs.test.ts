@@ -38,12 +38,18 @@ const clean = (home: string) => {
 }
 async function startServer(port: number, home: string) {
     const proc = Bun.spawn([process.execPath, serverFile], {
-        env: { ...process.env, OSM_PORT: String(port), OSM_LINGER: "120000", USERPROFILE: home, HOME: home },
+        env: { ...process.env, OSM_PORT: String(port), USERPROFILE: home, HOME: home },
         cwd: home, stdin: "ignore", stdout: "ignore", stderr: "ignore",
     })
     const up = await waitFor(async () => (await fetch(`${base(port)}/health`)).status === 200)
     if (!up) { proc.kill(); throw new Error("server did not start") }
     return proc
+}
+// a crash, not a quit: the server gets no chance to tell its pages anything
+async function crashServer(proc: ReturnType<typeof Bun.spawn>) {
+    if (process.platform === "win32") await Bun.spawn(["taskkill", "/F", "/PID", String(proc.pid)], { stdout: "ignore", stderr: "ignore" }).exited
+    else proc.kill("SIGKILL")
+    await proc.exited
 }
 async function stopServer(proc: ReturnType<typeof Bun.spawn>, port: number) {
     if (proc.exitCode === null) await fetch(`${base(port)}/quit`, { method: "POST" }).catch(() => {})
@@ -509,14 +515,25 @@ test("when the server goes away and comes back the page reconnects, tabs stay an
     try {
         seedTabs(home, port, term, tabs)
         proc = await startServer(port, home)
-        page = await openPage(port)
+        const events: string[] = []
+        page = await openPage(port, 900, 600, p => {
+            p.on("websocket", socket => { if (socket.url().includes("/events")) events.push(socket.url()) })
+            return Promise.resolve()
+        })
         await ui(page.locator(".view")).toHaveCount(2)
-        await ui.poll(async () => (await page!.locator(".view.active .term").innerText()).includes("PS "), { timeout: 10_000 })
+        await ui.poll(async () => (await page!.locator(".view.active .term").innerText()).includes("PS "), { timeout: 30_000 })
         expect(await tabRows(page)).toHaveLength(2)
 
-        await stopServer(proc, port)
+        // a crash, not a quit: the page hears nothing and keeps trying
+        await crashServer(proc)
         proc = undefined
         await ui.poll(async () => (await page!.locator(".view.active .term").innerText()).includes("terminal disconnected"))
+        // while the server is gone the same page keeps its page value on every try
+        await sleep(1500)
+        const same = events.map(url => new URL(url).searchParams)
+        expect(same.length).toBeGreaterThan(1)
+        expect(new Set(same.map(params => params.get("page"))).size).toBe(1)
+        expect(same.every(params => params.get("kind") === "desk")).toBe(true)
 
         proc = await startServer(port, home)
         await ui.poll(async () => {
@@ -537,6 +554,174 @@ test("when the server goes away and comes back the page reconnects, tabs stay an
         expect(layout!.tabs.map(tab => tab.id)).toEqual([term, p])
     } finally {
         if (page) await page.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 60_000)
+
+test("a terminal keeps running when its window closes or reloads, and its screen is replayed when it comes back", async () => {
+    const port = await freePort(), home = newHome()
+    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined
+    const health = () => fetch(`${base(port)}/health`).then(r => ({ terminals: Number(r.headers.get("x-osmium-terminals")) || 0 }))
+    try {
+        proc = await startServer(port, home)
+        page = await openPage(port)
+        await ui(page.locator(".term")).toHaveCount(1)
+        const term = page.locator(".view.active .term")
+        await ui.poll(async () => (await term.innerText()).includes("PS "), { timeout: 15_000 })
+        await term.click()
+        await page.keyboard.type("echo MARKER-ONE")
+        await page.keyboard.press("Enter")
+        await ui.poll(async () => (await term.innerText()).includes("MARKER-ONE"), { timeout: 10_000 })
+        const first = await waitLayout(home, port, layout => layout.tabs.length === 1)
+        const id = first!.tabs[0]!.id
+
+        // the window closes: the shell is still there
+        await closedPage(page, port)
+        page = undefined
+        await sleep(300)
+        expect((await health()).terminals).toBe(1)
+        expect((await fetch(`${base(port)}/health`)).status).toBe(200)
+
+        // the next window attaches to the same shell, with its screen replayed
+        page = await openPage(port)
+        await ui(page.locator(".view")).toHaveCount(1)
+        await ui.poll(async () => {
+            const text = await page!.locator(".view.active .term").innerText()
+            return text.includes("MARKER-ONE") && !text.includes("terminal disconnected")
+        }, { timeout: 15_000 })
+        expect((await health()).terminals).toBe(1)
+        expect(await tabRows(page)).toHaveLength(1)
+
+        // reloading the page does the same
+        await page.reload()
+        await ui.poll(async () => (await page!.locator(".view.active .term").innerText()).includes("MARKER-ONE"), { timeout: 15_000 })
+        expect((await health()).terminals).toBe(1)
+        await page.locator(".view.active .term").click()
+        await page.keyboard.type("echo MARKER-TWO")
+        await page.keyboard.press("Enter")
+        await ui.poll(async () => (await page!.locator(".view.active .term").innerText()).includes("MARKER-TWO"), { timeout: 10_000 })
+
+        // closing the tab ends the shell
+        await page.keyboard.press("Alt+KeyW")
+        await ui(page.locator(".view")).toHaveCount(0)
+        await ui.poll(async () => (await health()).terminals === 0, { timeout: 5000 }).toBe(true)
+        expect(id).toBeTruthy()
+    } finally {
+        if (page) await page.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 60_000)
+
+test("a lost terminal socket reattaches by itself and replays the shell that kept running", async () => {
+    const port = await freePort(), home = newHome()
+    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined
+    const termUrls: string[] = []
+    try {
+        proc = await startServer(port, home)
+        page = await openPage(port, 900, 600, async p => {
+            await p.addInitScript(() => {
+                const Original = window.WebSocket, sockets: WebSocket[] = []
+                ;(window as any).__ws = sockets
+                ;(window as any).WebSocket = class extends Original {
+                    constructor(...args: any[]) { super(args[0] as any, args[1] as any); sockets.push(this) }
+                }
+            })
+            p.on("websocket", socket => { if (socket.url().includes("/term")) termUrls.push(socket.url()) })
+        })
+        const term = page.locator(".view.active .term")
+        await ui.poll(async () => (await term.innerText()).includes("PS "), { timeout: 15_000 })
+        await term.click()
+        await page.keyboard.type('for ($i = 0; ; $i++) { "CT $i"; Start-Sleep -Milliseconds 100 }')
+        await page.keyboard.press("Enter")
+        await ui.poll(async () => (await term.innerText()).includes("CT 3"), { timeout: 10_000 })
+        const count = async () => Math.max(0, ...[...(await term.innerText()).matchAll(/CT (\d+)/g)].map(match => Number(match[1])))
+        const before = await count()
+        expect(termUrls).toHaveLength(1)
+
+        // drop just the terminal socket; the server leaves the shell running, and the page comes back by itself
+        expect(await page.evaluate(() => {
+            const ws = ((window as any).__ws as WebSocket[]).find(socket => socket.url.includes("/term"))
+            if (!ws) return false
+            ws.close()
+            return true
+        })).toBe(true)
+        await ui.poll(async () => (await term.innerText()).includes("terminal disconnected"), { timeout: 5000 }).toBe(true)
+        await ui.poll(async () => {
+            const text = await term.innerText()
+            return text.includes("CT ") && !text.includes("terminal disconnected")
+        }, { timeout: 8000 }).toBe(true)
+        await ui.poll(() => termUrls.length >= 2, { timeout: 5000 }).toBe(true)
+        await ui.poll(async () => (await count()) > before, { timeout: 20_000 }).toBe(true)
+        expect((await fetch(`${base(port)}/health`).then(r => r.headers.get("x-osmium-terminals")))).toBe("1")
+    } finally {
+        if (page) await page.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 50_000)
+
+test("alt+q quits the server and tells the page, which stops trying to come back", async () => {
+    const port = await freePort(), home = newHome()
+    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined
+    const events: string[] = []
+    try {
+        proc = await startServer(port, home)
+        page = await openPage(port, 900, 600, p => { p.on("websocket", socket => { if (socket.url().includes("/events")) events.push(socket.url()) }); return Promise.resolve() })
+        await ui(page.locator(".term")).toHaveCount(1)
+        await ui.poll(async () => (await page!.locator(".view.active .term").innerText()).includes("PS "), { timeout: 15_000 })
+        const layout = await waitLayout(home, port, layout => layout.tabs.length === 1)
+        const termId = layout!.tabs[0]!.id
+        expect(events).toHaveLength(1)
+        await page.keyboard.press("Alt+KeyQ")
+        const exited = await Promise.race([proc.exited.then(() => true), sleep(8000).then(() => false)])
+        expect(exited).toBe(true)
+        expect(proc.exitCode).toBe(0)
+        proc = undefined
+        // the page was told to quit, so it does not reconnect to the dead server
+        await sleep(1800)
+        expect(events).toHaveLength(1)
+        // the tabs are still saved for the next window
+        const saved = firstWindow(home, port)
+        expect(saved.tabs.map(tab => tab.id)).toContain(termId)
+    } finally {
+        if (page) await page.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 40_000)
+
+test("a phone page and a desktop page say which kind they are, with one page id per load", async () => {
+    const port = await freePort(), home = newHome()
+    let proc: ReturnType<typeof Bun.spawn> | undefined, context: any, page: Page | undefined
+    try {
+        proc = await startServer(port, home)
+        const desktop = await openPage(port)
+        const deskUrls: string[] = []
+        desktop.on("websocket", socket => { if (socket.url().includes("/events")) deskUrls.push(socket.url()) })
+        await desktop.reload()
+        await ui(desktop.locator(".term")).toHaveCount(1)
+        await ui.poll(() => deskUrls.length > 0, { timeout: 5000 }).toBe(true)
+        const desk = new URL(deskUrls[0]!).searchParams
+        expect(desk.get("kind")).toBe("desk")
+        expect(desk.get("page")).toBeTruthy()
+        await desktop.close()
+
+        context = await browser.newContext({ viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true })
+        page = await context.newPage()
+        const phoneUrls: string[] = []
+        page!.on("websocket", socket => { if (socket.url().includes("/events")) phoneUrls.push(socket.url()) })
+        await page!.goto(`${base(port)}/`)
+        await ui(page!.locator(".term")).toHaveCount(1)
+        await ui.poll(() => phoneUrls.length > 0, { timeout: 5000 }).toBe(true)
+        const phone = new URL(phoneUrls[0]!).searchParams
+        expect(phone.get("kind")).toBe("phone")
+        expect(phone.get("page")).toBeTruthy()
+        expect(phone.get("page")).not.toBe(desk.get("page"))
+    } finally {
+        if (page) await page.close().catch(() => {})
+        if (context) await context.close().catch(() => {})
         if (proc) await stopServer(proc, port)
         clean(home)
     }

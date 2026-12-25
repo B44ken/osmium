@@ -1,5 +1,6 @@
 // `osm` on windows: make sure the server is up, then hand the tab to an open window or start one.
-import { closeSync, existsSync, openSync, readdirSync, statSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { load } from '../config'
@@ -12,10 +13,15 @@ const health = async () => {
     try {
         const response = await fetch(`${base()}/health`, { signal: AbortSignal.timeout(500) })
         const text = await response.text()
-        if (text === 'quitting') return { state: 'quitting' as const, started: 0 }
-        if (text !== 'osmium agent') return { state: 'down' as const, started: 0 }
-        return { state: 'up' as const, started: Number(response.headers.get('x-osmium-started')) || 0 }
-    } catch { return { state: 'down' as const, started: 0 } }
+        if (text === 'quitting') return { state: 'quitting' as const, started: 0, busy: 0, terminals: 0 }
+        if (text !== 'osmium agent') return { state: 'down' as const, started: 0, busy: 0, terminals: 0 }
+        return {
+            state: 'up' as const,
+            started: Number(response.headers.get('x-osmium-started')) || 0,
+            busy: Number(response.headers.get('x-osmium-busy')) || 0,
+            terminals: Number(response.headers.get('x-osmium-terminals')) || 0,
+        }
+    } catch { return { state: 'down' as const, started: 0, busy: 0, terminals: 0 } }
 }
 const up = async () => (await health()).state === 'up'
 
@@ -42,7 +48,7 @@ const waitDown = async () => {
 
 const spawnServer = () => {
     const log = openSync(join(root, 'log.txt'), 'a')
-    Bun.spawn([process.execPath, join(import.meta.dir, 'server.ts')], { cwd: homedir(), env: { ...process.env }, detached: true, windowsHide: true, stdin: 'ignore', stdout: log, stderr: log }).unref()
+    Bun.spawn([process.execPath, join(import.meta.dir, 'daemon.ts')], { cwd: homedir(), env: { ...process.env }, detached: true, windowsHide: true, stdin: 'ignore', stdout: log, stderr: log }).unref()
     closeSync(log)
 }
 
@@ -56,6 +62,8 @@ export async function ensureServer() {
     if (status.state === 'quitting') { await waitDown(); spawnServer(); return waitUp() }
     if (status.state === 'up') {
         if (!stale(status.started)) return
+        // never cut off an agent in the middle of something, or a live terminal
+        if (status.busy > 0 || status.terminals > 0) return
         const windows = await fetch(`${base()}/windows`, { signal: AbortSignal.timeout(1000) }).then(r => r.json()).catch(() => 1) as number   // unsure means leave it alone
         if (windows !== 0) return
         await fetch(`${base()}/quit`, { method: 'POST', signal: AbortSignal.timeout(1000) }).catch(() => {})
@@ -65,15 +73,15 @@ export async function ensureServer() {
     await waitUp()
 }
 
-function openWindow() {
+function openWindow(address?: string) {
     const { open, width, height } = load().window
-    if (open === 'browser') return void Bun.spawn(['rundll32.exe', 'url.dll,FileProtocolHandler', `http://localhost:${port()}/`], { detached: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).unref()
+    if (open === 'browser') return void Bun.spawn(['rundll32.exe', 'url.dll,FileProtocolHandler', address ?? `http://localhost:${port()}/`], { detached: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).unref()
     const app = join(root, 'platform/win/build/Osmium.exe')   // built by platform/win/build.ps1
-    if (existsSync(app)) return void Bun.spawn([app], { detached: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).unref()
+    if (existsSync(app)) return void Bun.spawn(address ? [app, '--url', address, String(width), String(height)] : [app], { detached: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).unref()
     const edge = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA]
         .filter(Boolean).map(dir => join(dir!, 'Microsoft/Edge/Application/msedge.exe')).find(existsSync)
-    if (!edge) return console.log(`open ${base()} in a browser`)
-    Bun.spawn([edge, `--app=${base()}/`, `--user-data-dir=${join(homedir(), '.osm', 'edge')}`, `--window-size=${width},${height}`, '--no-first-run', '--no-default-browser-check'],
+    if (!edge) return console.log(`open ${address ?? `${base()}/`} in a browser`)
+    Bun.spawn([edge, `--app=${address ?? `${base()}/`}`, `--user-data-dir=${join(homedir(), '.osm', 'edge')}`, `--window-size=${width},${height}`, '--no-first-run', '--no-default-browser-check'],
         { detached: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).unref()
 }
 
@@ -85,6 +93,78 @@ export async function open(type: string, arg?: string) {
     await ensureServer()
     const { windows } = await fetch(`${base()}/open`, { method: 'POST', body: JSON.stringify({ type, path }) }).then(r => r.json()) as { windows: number }
     if (!windows) openWindow()
+}
+
+const waitFor = async (check: () => Promise<boolean>, ms: number) => {
+    const end = Date.now() + ms
+    while (Date.now() < end) {
+        if (await check()) return true
+        await Bun.sleep(100)
+    }
+    return false
+}
+
+async function freePort() {
+    const probe = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('') })
+    const found = probe.port!
+    await probe.stop(true)
+    return found
+}
+
+export type ConnectOptions = { port?: number; open?: (url: string) => unknown; ssh?: string[]; timeout?: number }
+
+// an http(s) address opens a window on it; an ssh host is tunneled locally for as long as that window lives
+export async function connect(target: string, { port = 7222, open = openWindow, ssh = ['ssh'], timeout = 120_000 }: ConnectOptions = {}) {
+    if (/^https?:\/\//i.test(target)) return open(target)
+    const free = await freePort(), local = `http://127.0.0.1:${free}`
+    const proc = Bun.spawn([...ssh, '-N', '-L', `${free}:127.0.0.1:${port}`, '-o', 'ExitOnForwardFailure=yes', target],
+        { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })
+    const gone = () => proc.exitCode !== null
+    const count = async () => {
+        try { const value = await fetch(`${local}/windows`, { signal: AbortSignal.timeout(500) }).then(r => r.json()); return typeof value === 'number' ? value : undefined }
+        catch { return undefined }
+    }
+    try {
+        const up = await waitFor(async () => {
+            if (gone()) return true
+            try { return await fetch(`${local}/health`, { signal: AbortSignal.timeout(500) }).then(r => r.text()) === 'osmium agent' } catch { return false }
+        }, timeout)
+        if (gone() || !up) throw new Error(`could not reach ${target}; is an osmium server on port ${port} there?`)
+        const before = (await count()) ?? 0
+        open(`${local}/`)
+        // the tunnel stays only while the window we opened is connected
+        const shown = await waitFor(async () => { if (gone()) return true; const now = await count(); return now !== undefined && now > before }, 60_000)
+        if (shown && !gone())
+            await waitFor(async () => { if (gone()) return true; const now = await count(); return now !== undefined && now <= before }, 24 * 60 * 60_000)
+    } finally {
+        if (proc.exitCode === null) proc.kill()
+        await proc.exited
+    }
+}
+
+// start at login: HKCU\...\Run holds one string naming the app; tests pass their own registry
+export type Registry = { get(name: string): string | undefined; set(name: string, value: string): void; remove(name: string): void }
+const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+const windowsRegistry: Registry = {
+    get(name) {
+        try {
+            const out = execFileSync('reg', ['query', RUN_KEY, '/v', name], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
+            return new RegExp(`${name}\\s+REG_SZ\\s+(.+)`).exec(out)?.[1]?.trim()
+        } catch { return undefined }
+    },
+    set(name, value) { execFileSync('reg', ['add', RUN_KEY, '/v', name, '/t', 'REG_SZ', '/d', value, '/f'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }) },
+    remove(name) { try { execFileSync('reg', ['delete', RUN_KEY, '/v', name, '/f'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }) } catch {} },
+}
+
+export function always(mode?: string, registry: Registry = windowsRegistry, exe = join(root, 'platform/win/build/Osmium.exe')): boolean {
+    if (mode === 'on') {
+        if (!existsSync(exe)) throw new Error(`no ${exe}; build it with platform/win/build.ps1 first`)
+        registry.set('Osmium', `"${exe}" --background`)
+        return true
+    }
+    if (mode === 'off') { registry.remove('Osmium'); return false }
+    if (mode) throw new Error('use: osm always [on|off]')
+    return registry.get('Osmium') !== undefined
 }
 
 // rebuild a changed native window in the background; it replaces itself from the next open
@@ -107,5 +187,11 @@ export async function start() {
 }
 
 export async function stop() {
-    if (await up()) await fetch(`${base()}/quit`, { method: 'POST' })
+    if (await up()) return void await fetch(`${base()}/quit`, { method: 'POST' })
+    // no server to tell (it is between crashes): end its supervisor so it stays down
+    try {
+        const file = join(homedir(), '.osm', port() === 7222 ? 'daemon.lock' : `daemon-${port()}.lock`)
+        const pid = Number(readFileSync(file, 'utf8'))
+        if (pid) process.kill(pid)
+    } catch {}
 }
