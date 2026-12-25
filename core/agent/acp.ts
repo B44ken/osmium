@@ -161,6 +161,7 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
     let prompts = 0, detached = false
     let promptError: unknown
     let unprompted = false   // claude starts turns by itself, such as when a background command finishes; no prompt reports their end
+    let compacting = ''   // the call for compacting a chat left idle, which claude also starts by itself. nothing but the call reports its end
     const tool = toolEvents(provider!)
     const connection = acp.client({ name: 'osmium' })
         .onNotification(acp.methods.client.session.update, ({ params: { update } }) => {
@@ -174,6 +175,7 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
                     io.chat({ t: 'end', error: false }); void quota()
                 }
             }
+            const idle = !(prompts || detached || unprompted)
             if (!(prompts || detached) && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(update.sessionUpdate)) unprompted = true
             switch (update.sessionUpdate) {
                 case 'usage_update':   // only the one that closes a turn has a cost
@@ -189,8 +191,14 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
                     break
                 case 'tool_call':
                 case 'tool_call_update': {
-                    const event = tool(update)
+                    const event = tool(update), made = (update._meta?.claudeCode as { toolName?: string } | undefined)?.toolName
                     if (event) io.chat(event)
+                    if (idle && made === 'compact') compacting = update.toolCallId
+                    if (compacting !== update.toolCallId || !['completed', 'failed'].includes(update.status ?? '')) break
+                    compacting = ''
+                    if (prompts || detached) break
+                    unprompted = false
+                    io.chat({ t: 'end', error: false })
                     break
                 }
             }

@@ -909,3 +909,50 @@ test('bypass answers permission requests itself, other modes ask, and a plan kee
         expect(await picked('auto', [once, no])).toEqual({ asked: 1, text: 'picked cancelled' })
     } finally { mock.module('node:child_process', () => real) }
 }, 60_000)
+
+test('claude compacting an idle chat by itself ends again, and one inside a turn does not end the turn', async () => {
+    const real = { ...childProcess }
+    const script = `
+const send = body => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...body }) + '\\n')
+const update = update => send({ method: 'session/update', params: { sessionId: 'fake', update } })
+const _meta = { claudeCode: { toolName: 'compact' } }
+const compact = id => {
+    update({ sessionUpdate: 'tool_call', toolCallId: id, title: 'Compact conversation', kind: 'think', status: 'in_progress', _meta })
+    update({ sessionUpdate: 'tool_call_update', toolCallId: id, status: 'in_progress', _meta })
+    update({ sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed', rawOutput: { trigger: 'auto' }, _meta })
+}
+const text = text => update({ sessionUpdate: 'agent_message_chunk', messageId: text, content: { type: 'text', text } })
+for await (const line of console) {
+    const { id, method, params } = JSON.parse(line)
+    if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentCapabilities: {} } })
+    else if (method === 'session/new') send({ id, result: { sessionId: 'fake', configOptions: [] } })
+    else if (method === 'session/prompt') {
+        const asked = params.prompt[0].text
+        if (asked === 'compact inside') { compact('inside'); text('after') }
+        send({ id, result: { stopReason: 'end_turn' } })
+        if (asked === 'then idle') setTimeout(() => compact('idle'), 50)
+        if (asked === 'then by itself') setTimeout(() => {
+            text('woke'); compact('unprompted'); text('still going')
+            update({ sessionUpdate: 'usage_update', used: 1, size: 2, cost: { amount: 1, currency: 'USD' } })
+        }, 50)
+    }
+    else if (id !== undefined) send({ id, result: { configOptions: [] } })
+}`
+    mock.module('node:child_process', () => ({ ...real, spawn: (_: string, __: string[], options: childProcess.SpawnOptions) => real.spawn(process.execPath, ['-e', script], options) }))
+    const seen = async (prompt: string) => {
+        const events: string[] = [], calls = new Set<string>()
+        const io = { chat: (event: { t: string; id?: string; response?: string }) => {
+            if (event.t === 'end') events.push('end')
+            if (event.t === 'delta') events.push(event.response!)
+            if (event.t === 'tool' && !calls.has(event.id!)) { calls.add(event.id!); events.push('compact') }
+        }, log: () => {}, ask: async () => undefined } as unknown as Io
+        const backend = await start({ cwd: tmpdir(), spec: 'claude/haiku', config: { permissions: 'auto', effort: 'low', model: '', loop: 0 }, stderr: () => {} }, io)
+        try { await backend.say(prompt); await Bun.sleep(400) } finally { await backend.close() }
+        return events
+    }
+    try {
+        expect(await seen('then idle')).toEqual(['end', 'compact', 'end'])
+        expect(await seen('compact inside')).toEqual(['compact', 'after', 'end'])
+        expect(await seen('then by itself')).toEqual(['end', 'woke', 'compact', 'still going', 'end'])
+    } finally { mock.module('node:child_process', () => real) }
+}, 60_000)
