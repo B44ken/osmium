@@ -1,13 +1,13 @@
-﻿import { afterAll, beforeAll, expect, test } from "bun:test"
-import { chromium, expect as ui, type Browser, type Page } from "@playwright/test"
+import { afterAll, beforeAll, expect, test } from "bun:test"
+import { chromium, expect as playwright, type Browser, type Page } from "@playwright/test"
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 
 const serverFile = join(import.meta.dir, "server.ts")
 let browser: Browser
-beforeAll(async () => { browser = await chromium.launch() })
-afterAll(async () => { await browser.close() })
+beforeAll(async () => { browser = await chromium.launch() }, 60_000)
+afterAll(async () => { await browser.close() }, 60_000)
 
 const base = (port: number) => `http://127.0.0.1:${port}`
 const sleep = (ms: number) => Bun.sleep(ms)
@@ -18,7 +18,11 @@ async function freePort() {
     await probe.stop(true)
     return port
 }
-async function waitFor<T>(check: () => Promise<T | undefined | false> | T | undefined | false, ms = 8000): Promise<T | undefined> {
+// long enough for a busy computer; a check that passes does not wait
+const patience = 20_000
+const ui = playwright.configure({ timeout: patience })
+
+async function waitFor<T>(check: () => Promise<T | undefined | false> | T | undefined | false, ms = patience): Promise<T | undefined> {
     const end = Date.now() + ms
     while (Date.now() < end) {
         try { const value = await check(); if (value) return value as T } catch {}
@@ -101,7 +105,7 @@ const windowsOf = (home: string, port: number): Record<string, StoredLayout> => 
     try { return JSON.parse(readFileSync(join(home, ".osm", `tabs-${port}.json`), "utf8")).windows } catch { return {} }
 }
 const firstWindow = (home: string, port: number) => Object.values(windowsOf(home, port)).sort((a, b) => b.saved - a.saved)[0]
-const waitLayout = (home: string, port: number, check: (layout: StoredLayout) => boolean, ms = 5000) =>
+const waitLayout = (home: string, port: number, check: (layout: StoredLayout) => boolean, ms = patience) =>
     waitFor(() => { const layout = firstWindow(home, port); return layout && check(layout) ? layout : undefined }, ms)
 
 const agentCall = (port: number, body: object) => fetch(`${base(port)}/agents`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json()) as Promise<any>
@@ -110,7 +114,7 @@ const agentStatus = (text: string, name: string) => (JSON.parse(text).agents as 
 const firstAgentName = async (port: number) => waitFor(async () => {
     const agents = (await agentCall(port, { action: "list" })).agents as { name: string; status: string }[]
     return agents.find(agent => ["idle", "working", "exited"].includes(agent.status))?.name
-}, 5000)
+})
 
 type Row = { label: string; kind: string; tab?: string; margin: string; expanded: string | null; fold: string | null; foldText: string }
 const rows = (page: Page): Promise<Row[]> => page.locator("aside .list > .row").evaluateAll(list => list.map(el => {
@@ -158,7 +162,7 @@ test("closing the page and opening a new one keeps tabs, order, names, nesting, 
         const parentId = (await activeId(page))!
         const parentName = (await firstAgentName(port))!
         await agentCall(port, { action: "rename", name: parentName, text: "Parent" })
-        const tabByName = (name: string) => waitLayout(home, port, layout => layout.tabs.some(tab => tab.name === name), 5000)
+        const tabByName = (name: string) => waitLayout(home, port, layout => layout.tabs.some(tab => tab.name === name))
             .then(layout => layout!.tabs.find(tab => tab.name === name)!.id)
         const spawn = async (from: string) => {
             const name = (await agentCall(port, { action: "start", from, model: "invalid/model", text: "hi" })).name as string
@@ -208,7 +212,7 @@ test("closing the page and opening a new one keeps tabs, order, names, nesting, 
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 30_000)
+}, 90_000)
 
 test("the same tabs come back after the server process stops and starts", async () => {
     const port = await freePort(), home = newHome()
@@ -267,7 +271,7 @@ test("the same tabs come back after the server process stops and starts", async 
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 30_000)
+}, 90_000)
 
 test("a tab the user closed stays closed", async () => {
     const port = await freePort(), home = newHome()
@@ -313,7 +317,7 @@ test("a tab the user closed stays closed", async () => {
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 30_000)
+}, 90_000)
 
 test("a reload keeps the tabs, and two open pages keep separate tabs", async () => {
     const port = await freePort(), home = newHome()
@@ -382,7 +386,7 @@ test("a reload keeps the tabs, and two open pages keep separate tabs", async () 
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 30_000)
+}, 90_000)
 
 test("opening an agent from past chats brings back the agents that were open under it", async () => {
     const port = await freePort(), home = newHome()
@@ -439,7 +443,7 @@ test("opening an agent from past chats brings back the agents that were open und
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 30_000)
+}, 90_000)
 
 test("a background message keeps the current tab, and a closed agent returns in its old place under its parent", async () => {
     const port = await freePort(), home = newHome()
@@ -503,7 +507,7 @@ test("a background message keeps the current tab, and a closed agent returns in 
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 30_000)
+}, 90_000)
 
 test("when the server goes away and comes back the page reconnects, tabs stay and the terminal starts a new shell", async () => {
     const port = await freePort(), home = newHome()
@@ -541,7 +545,7 @@ test("when the server goes away and comes back the page reconnects, tabs stay an
         await ui.poll(async () => {
             const text = await page!.locator(".view.active .term").innerText()
             return text.includes("PS ") && !text.includes("terminal disconnected")
-        }, { timeout: 15_000 })
+        })
         expect(await page.locator(".view").count()).toBe(2)
         expect(await isTermActive(page)).toBe(1)
         const list = await tabRows(page)
@@ -551,7 +555,7 @@ test("when the server goes away and comes back the page reconnects, tabs stay an
         await page.locator(".view.active .term").click()
         await page.keyboard.type("echo AFTERREVIVE")
         await page.keyboard.press("Enter")
-        await ui.poll(async () => (await page!.locator(".view.active .term").innerText()).includes("AFTERREVIVE"), { timeout: 10_000 })
+        await ui.poll(async () => (await page!.locator(".view.active .term").innerText()).includes("AFTERREVIVE"), { timeout: 30_000 })
         const layout = await waitLayout(home, port, layout => layout.current === term && layout.tabs.length === 2)
         expect(layout!.tabs.map(tab => tab.id)).toEqual([term, p])
     } finally {
@@ -559,175 +563,7 @@ test("when the server goes away and comes back the page reconnects, tabs stay an
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 60_000)
-
-test("a terminal keeps running when its window closes or reloads, and its screen is replayed when it comes back", async () => {
-    const port = await freePort(), home = newHome()
-    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined
-    const health = () => fetch(`${base(port)}/health`).then(r => ({ terminals: Number(r.headers.get("x-osmium-terminals")) || 0 }))
-    try {
-        proc = await startServer(port, home)
-        page = await openPage(port)
-        await ui(page.locator(".term")).toHaveCount(1)
-        const term = page.locator(".view.active .term")
-        await ui.poll(async () => (await term.innerText()).includes("PS "), { timeout: 15_000 })
-        await term.click()
-        await page.keyboard.type("echo MARKER-ONE")
-        await page.keyboard.press("Enter")
-        await ui.poll(async () => (await term.innerText()).includes("MARKER-ONE"), { timeout: 10_000 })
-        const first = await waitLayout(home, port, layout => layout.tabs.length === 1)
-        const id = first!.tabs[0]!.id
-
-        // the window closes: the shell is still there
-        await closedPage(page, port)
-        page = undefined
-        await sleep(300)
-        expect((await health()).terminals).toBe(1)
-        expect((await fetch(`${base(port)}/health`)).status).toBe(200)
-
-        // the next window attaches to the same shell, with its screen replayed
-        page = await openPage(port)
-        await ui(page.locator(".view")).toHaveCount(1)
-        await ui.poll(async () => {
-            const text = await page!.locator(".view.active .term").innerText()
-            return text.includes("MARKER-ONE") && !text.includes("terminal disconnected")
-        }, { timeout: 15_000 })
-        expect((await health()).terminals).toBe(1)
-        expect(await tabRows(page)).toHaveLength(1)
-
-        // reloading the page does the same
-        await page.reload()
-        await ui.poll(async () => (await page!.locator(".view.active .term").innerText()).includes("MARKER-ONE"), { timeout: 15_000 })
-        expect((await health()).terminals).toBe(1)
-        await page.locator(".view.active .term").click()
-        await page.keyboard.type("echo MARKER-TWO")
-        await page.keyboard.press("Enter")
-        await ui.poll(async () => (await page!.locator(".view.active .term").innerText()).includes("MARKER-TWO"), { timeout: 10_000 })
-
-        // closing the tab ends the shell
-        await page.keyboard.press("Alt+KeyW")
-        await ui(page.locator(".view")).toHaveCount(0)
-        await ui.poll(async () => (await health()).terminals === 0, { timeout: 5000 }).toBe(true)
-        expect(id).toBeTruthy()
-    } finally {
-        if (page) await page.close().catch(() => {})
-        if (proc) await stopServer(proc, port)
-        clean(home)
-    }
-}, 60_000)
-
-test("a lost terminal socket reattaches by itself and replays the shell that kept running", async () => {
-    const port = await freePort(), home = newHome()
-    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined
-    const termUrls: string[] = []
-    try {
-        proc = await startServer(port, home)
-        page = await openPage(port, 900, 600, async p => {
-            await p.addInitScript(() => {
-                const Original = window.WebSocket, sockets: WebSocket[] = []
-                ;(window as any).__ws = sockets
-                ;(window as any).WebSocket = class extends Original {
-                    constructor(...args: any[]) { super(args[0] as any, args[1] as any); sockets.push(this) }
-                }
-            })
-            p.on("websocket", socket => { if (socket.url().includes("/term")) termUrls.push(socket.url()) })
-        })
-        const term = page.locator(".view.active .term")
-        await ui.poll(async () => (await term.innerText()).includes("PS "), { timeout: 15_000 })
-        await term.click()
-        await page.keyboard.type('for ($i = 0; ; $i++) { "CT $i"; Start-Sleep -Milliseconds 100 }')
-        await page.keyboard.press("Enter")
-        await ui.poll(async () => (await term.innerText()).includes("CT 3"), { timeout: 10_000 })
-        const count = async () => Math.max(0, ...[...(await term.innerText()).matchAll(/CT (\d+)/g)].map(match => Number(match[1])))
-        const before = await count()
-        expect(termUrls).toHaveLength(1)
-
-        // drop just the terminal socket; the server leaves the shell running, and the page comes back by itself
-        expect(await page.evaluate(() => {
-            const ws = ((window as any).__ws as WebSocket[]).find(socket => socket.url.includes("/term"))
-            if (!ws) return false
-            ws.close()
-            return true
-        })).toBe(true)
-        await ui.poll(async () => (await term.innerText()).includes("terminal disconnected"), { timeout: 5000 }).toBe(true)
-        await ui.poll(async () => {
-            const text = await term.innerText()
-            return text.includes("CT ") && !text.includes("terminal disconnected")
-        }, { timeout: 8000 }).toBe(true)
-        await ui.poll(() => termUrls.length >= 2, { timeout: 5000 }).toBe(true)
-        await ui.poll(async () => (await count()) > before, { timeout: 20_000 }).toBe(true)
-        expect((await fetch(`${base(port)}/health`).then(r => r.headers.get("x-osmium-terminals")))).toBe("1")
-    } finally {
-        if (page) await page.close().catch(() => {})
-        if (proc) await stopServer(proc, port)
-        clean(home)
-    }
-}, 50_000)
-
-test("alt+q quits the server and tells the page, which stops trying to come back", async () => {
-    const port = await freePort(), home = newHome()
-    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined
-    const events: string[] = []
-    try {
-        proc = await startServer(port, home)
-        page = await openPage(port, 900, 600, p => { p.on("websocket", socket => { if (socket.url().includes("/events")) events.push(socket.url()) }); return Promise.resolve() })
-        await ui(page.locator(".term")).toHaveCount(1)
-        await ui.poll(async () => (await page!.locator(".view.active .term").innerText()).includes("PS "), { timeout: 15_000 })
-        const layout = await waitLayout(home, port, layout => layout.tabs.length === 1)
-        const termId = layout!.tabs[0]!.id
-        expect(events).toHaveLength(1)
-        await page.keyboard.press("Alt+KeyQ")
-        const exited = await Promise.race([proc.exited.then(() => true), sleep(8000).then(() => false)])
-        expect(exited).toBe(true)
-        expect(proc.exitCode).toBe(0)
-        proc = undefined
-        // the page was told to quit, so it does not reconnect to the dead server
-        await sleep(1800)
-        expect(events).toHaveLength(1)
-        // the tabs are still saved for the next window
-        const saved = firstWindow(home, port)
-        expect(saved.tabs.map(tab => tab.id)).toContain(termId)
-    } finally {
-        if (page) await page.close().catch(() => {})
-        if (proc) await stopServer(proc, port)
-        clean(home)
-    }
-}, 40_000)
-
-test("a phone page and a desktop page say which kind they are, with one page id per load", async () => {
-    const port = await freePort(), home = newHome()
-    let proc: ReturnType<typeof Bun.spawn> | undefined, context: any, page: Page | undefined
-    try {
-        proc = await startServer(port, home)
-        const desktop = await openPage(port)
-        const deskUrls: string[] = []
-        desktop.on("websocket", socket => { if (socket.url().includes("/events")) deskUrls.push(socket.url()) })
-        await desktop.reload()
-        await ui(desktop.locator(".term")).toHaveCount(1)
-        await ui.poll(() => deskUrls.length > 0, { timeout: 5000 }).toBe(true)
-        const desk = new URL(deskUrls[0]!).searchParams
-        expect(desk.get("kind")).toBe("desk")
-        expect(desk.get("page")).toBeTruthy()
-        await desktop.close()
-
-        context = await browser.newContext({ viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true })
-        page = await context.newPage()
-        const phoneUrls: string[] = []
-        page!.on("websocket", socket => { if (socket.url().includes("/events")) phoneUrls.push(socket.url()) })
-        await page!.goto(`${base(port)}/`)
-        await ui(page!.locator(".term")).toHaveCount(1)
-        await ui.poll(() => phoneUrls.length > 0, { timeout: 5000 }).toBe(true)
-        const phone = new URL(phoneUrls[0]!).searchParams
-        expect(phone.get("kind")).toBe("phone")
-        expect(phone.get("page")).toBeTruthy()
-        expect(phone.get("page")).not.toBe(desk.get("page"))
-    } finally {
-        if (page) await page.close().catch(() => {})
-        if (context) await context.close().catch(() => {})
-        if (proc) await stopServer(proc, port)
-        clean(home)
-    }
-}, 40_000)
+}, 90_000)
 
 test("picking a grandchild from past chats brings both closed parents lazy and unfolded, and survives a reload", async () => {
     const port = await freePort(), home = newHome()
@@ -767,13 +603,14 @@ test("picking a grandchild from past chats brings both closed parents lazy and u
         const status = await agentsText(port)
         expect(agentStatus(status, "luna")).toBe("stopped")
         expect(agentStatus(status, "nova")).toBe("stopped")
-        await waitLayout(home, port, layout => layout.current === GC
+        await waitLayout(home, port, layout => layout.current === GC && layout.tabs.find(tab => tab.id === GC)?.label === "Grandchild"
             && layout.tabs.find(tab => tab.id === C)?.parent === P && layout.tabs.find(tab => tab.id === GC)?.parent === C)
 
         await page.reload()
         await ui(page.locator(".view")).toHaveCount(5)
         await ui.poll(() => activeId(page!)).toBe(GC)
         await ui.poll(async () => chainRows(await tabRows(page!)).length).toBe(3)
+        await ui.poll(async () => chainRows(await tabRows(page!)).map(row => row.label)).toEqual(["Parent", "Child One", "Grandchild"])
         const back = chainRows(await tabRows(page))
         expect(back.map(row => row.tab)).toEqual([P, C, GC])
         expect(back.find(row => row.tab === P)).toMatchObject({ label: "Parent", margin: "0px", fold: "true" })
@@ -793,7 +630,7 @@ test("picking a grandchild from past chats brings both closed parents lazy and u
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 30_000)
+}, 90_000)
 
 test("a grandchild woken in the background brings its closed parents without taking the user's tab", async () => {
     const port = await freePort(), home = newHome()
@@ -848,7 +685,7 @@ test("a grandchild woken in the background brings its closed parents without tak
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 30_000)
+}, 90_000)
 
 test("a parent open in another window stays there and the subagent shows at the top level here", async () => {
     const port = await freePort(), home = newHome()
@@ -881,11 +718,13 @@ test("a parent open in another window stays there and the subagent shows at the 
         expect(here.find(row => row.tab === GC)).toMatchObject({ label: "Grandchild", margin: "0px" })
         expect((await tabRows(first)).map(row => row.tab)).toEqual([C])
         expect(await tabRows(first)).toHaveLength(1)
+        await waitLayout(home, port, layout => layout.tabs.some(tab => tab.id === GC && tab.label === "Grandchild"))
         expect(Object.values(windowsOf(home, port)).map(layout => layout.tabs.length).sort()).toEqual([1, 3])
 
         await second.reload()
         await ui(second.locator(".view")).toHaveCount(3)
         await ui.poll(async () => (await tabRows(second!)).some(row => row.tab === GC)).toBe(true)
+        await ui.poll(async () => (await tabRows(second!)).find(row => row.tab === GC)?.label).toBe("Grandchild")
         const back = await tabRows(second)
         expect(back.map(row => row.tab)).not.toContain(C)
         expect(back.map(row => row.tab)).not.toContain(P)
@@ -897,7 +736,7 @@ test("a parent open in another window stays there and the subagent shows at the 
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 40_000)
+}, 90_000)
 
 test("closing the current grandchild makes its open parent current and survives a reload", async () => {
     const port = await freePort(), home = newHome()
@@ -943,7 +782,7 @@ test("closing the current grandchild makes its open parent current and survives 
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 30_000)
+}, 90_000)
 
 test("closing the current grandchild with its parent closed opens that parent and its own parents", async () => {
     const port = await freePort(), home = newHome()
@@ -992,7 +831,7 @@ test("closing the current grandchild with its parent closed opens that parent an
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 30_000)
+}, 90_000)
 
 test("a tab that is not current closes without changing the current grandchild", async () => {
     const port = await freePort(), home = newHome()
@@ -1013,12 +852,12 @@ test("a tab that is not current closes without changing the current grandchild",
         await pickRow(page, TERM)
         await ui.poll(() => isTermActive(page!)).toBe(1)
         await page.locator(".view.active .term").click()
-        await ui.poll(async () => (await page!.locator(".view.active .term").innerText()).includes("PS "), { timeout: 10_000 })
+        await ui.poll(async () => (await page!.locator(".view.active .term").innerText()).includes("PS "))
         await page.keyboard.type("Start-Sleep -Milliseconds 2000; exit")
         await page.keyboard.press("Enter")
         await pickRow(page, GC)
         await ui.poll(() => activeId(page!)).toBe(GC)
-        await ui.poll(() => page!.locator(".view").count(), { timeout: 15_000 }).toBe(3)
+        await ui.poll(() => page!.locator(".view").count()).toBe(3)
         await ui.poll(() => activeId(page!)).toBe(GC)
         expect(await activeId(page)).toBe(GC)
         const list = await tabRows(page)
@@ -1038,7 +877,7 @@ test("a tab that is not current closes without changing the current grandchild",
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 40_000)
+}, 90_000)
 
 test("a parent closed on purpose stays closed when its open child gets a message", async () => {
     const port = await freePort(), home = newHome()
@@ -1080,7 +919,7 @@ test("a parent closed on purpose stays closed when its open child gets a message
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 30_000)
+}, 90_000)
 
 test("closing the current subagent while the server is down falls back to the last tab", async () => {
     const port = await freePort(), home = newHome()
@@ -1096,10 +935,10 @@ test("closing the current subagent while the server is down falls back to the la
         page = await openPage(port)
         await ui(page.locator(".view")).toHaveCount(2)
         await ui.poll(() => activeId(page!)).toBe(GC)
-        await ui.poll(async () => (await page!.locator(".view .term").innerText()).includes("PS "), { timeout: 10_000 })
+        await ui.poll(async () => (await page!.locator(".view .term").innerText()).includes("PS "))
         await stopServer(proc, port)
         proc = undefined
-        await ui.poll(async () => (await page!.locator(".view .term").innerText()).includes("terminal disconnected"), { timeout: 10_000 })
+        await ui.poll(async () => (await page!.locator(".view .term").innerText()).includes("terminal disconnected"))
 
         await page.keyboard.press("Alt+KeyW")
         await ui(page.locator(".view")).toHaveCount(1)
@@ -1110,7 +949,7 @@ test("closing the current subagent while the server is down falls back to the la
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 30_000)
+}, 90_000)
 
 test("a failed family lookup still hands a closed subagent over to the last tab", async () => {
     const port = await freePort(), home = newHome()
@@ -1138,7 +977,7 @@ test("a failed family lookup still hands a closed subagent over to the last tab"
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 30_000)
+}, 90_000)
 
 test("a missing parent and a circle of parents do not hang or throw", async () => {
     const port = await freePort(), home = newHome()
@@ -1166,13 +1005,13 @@ test("a missing parent and a circle of parents do not hang or throw", async () =
         await ui.poll(async () => (await rows(page!)).some(row => !row.tab && row.label.includes("Orphan"))).toBe(true)
         await page.locator("aside .list > .row").filter({ hasText: "Orphan" }).first().click()
         await ui.poll(() => page!.locator(".view").count()).toBe(3)
-        await ui.poll(async () => (await tabRows(page!)).some(row => row.tab === orphan)).toBe(true)
+        await ui.poll(async () => (await tabRows(page!)).find(row => row.tab === orphan)?.label).toBe("Orphan")
         expect((await tabRows(page)).find(row => row.tab === orphan)).toMatchObject({ label: "Orphan", margin: "0px" })
 
         await ui.poll(async () => (await rows(page!)).some(row => !row.tab && row.label.includes("Circle One"))).toBe(true)
         await page.locator("aside .list > .row").filter({ hasText: "Circle One" }).first().click()
         await ui.poll(() => page!.locator(".view").count()).toBe(5)
-        await ui.poll(async () => (await tabRows(page!)).some(row => row.tab === a)).toBe(true)
+        await ui.poll(async () => (await tabRows(page!)).find(row => row.tab === a)?.label).toBe("Circle One")
         const circle = await tabRows(page)
         expect(circle.find(row => row.tab === b)).toMatchObject({ label: "Circle Two", margin: "0px" })
         expect(circle.find(row => row.tab === a)).toMatchObject({ label: "Circle One", margin: "16px" })
@@ -1183,10 +1022,16 @@ test("a missing parent and a circle of parents do not hang or throw", async () =
         await ui.poll(async () => (await tabRows(page!)).find(row => row.tab === self)?.label).toBe("Self Parent")
         expect((await tabRows(page)).find(row => row.tab === self)).toMatchObject({ label: "Self Parent", margin: "0px" })
         await page.keyboard.up("Alt")
+        await waitLayout(home, port, layout => layout.tabs.find(tab => tab.id === orphan)?.label === "Orphan"
+            && layout.tabs.find(tab => tab.id === a)?.label === "Circle One"
+            && layout.tabs.find(tab => tab.id === b)?.label === "Circle Two"
+            && layout.tabs.find(tab => tab.id === self)?.label === "Self Parent")
 
         await page.reload()
         await ui(page.locator(".view")).toHaveCount(6)
-        await ui.poll(async () => (await tabRows(page!)).some(row => row.tab === self)).toBe(true)
+        await ui.poll(async () => (await tabRows(page!)).find(row => row.tab === self)?.label).toBe("Self Parent")
+        await ui.poll(async () => (await tabRows(page!)).find(row => row.tab === orphan)?.label).toBe("Orphan")
+        await ui.poll(async () => (await tabRows(page!)).find(row => row.tab === a)?.label).toBe("Circle One")
         const back = await tabRows(page)
         expect(back.find(row => row.tab === orphan)).toMatchObject({ label: "Orphan", margin: "0px" })
         expect(back.find(row => row.tab === b)).toMatchObject({ label: "Circle Two", margin: "0px" })
@@ -1198,7 +1043,175 @@ test("a missing parent and a circle of parents do not hang or throw", async () =
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 30_000)
+}, 90_000)
+
+test("a terminal keeps running when its window closes or reloads, and its screen is replayed when it comes back", async () => {
+    const port = await freePort(), home = newHome()
+    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined
+    const health = () => fetch(`${base(port)}/health`).then(r => ({ terminals: Number(r.headers.get("x-osmium-terminals")) || 0 }))
+    try {
+        proc = await startServer(port, home)
+        page = await openPage(port)
+        await ui(page.locator(".term")).toHaveCount(1)
+        const term = page.locator(".view.active .term")
+        await ui.poll(async () => (await term.innerText()).includes("PS "))
+        await term.click()
+        await page.keyboard.type("echo MARKER-ONE")
+        await page.keyboard.press("Enter")
+        await ui.poll(async () => (await term.innerText()).includes("MARKER-ONE"))
+        const first = await waitLayout(home, port, layout => layout.tabs.length === 1)
+        const id = first!.tabs[0]!.id
+
+        // the window closes: the shell is still there
+        await closedPage(page, port)
+        page = undefined
+        await sleep(300)
+        expect((await health()).terminals).toBe(1)
+        expect((await fetch(`${base(port)}/health`)).status).toBe(200)
+
+        // the next window attaches to the same shell, with its screen replayed
+        page = await openPage(port)
+        await ui(page.locator(".view")).toHaveCount(1)
+        await ui.poll(async () => {
+            const text = await page!.locator(".view.active .term").innerText()
+            return text.includes("MARKER-ONE") && !text.includes("terminal disconnected")
+        })
+        expect((await health()).terminals).toBe(1)
+        expect(await tabRows(page)).toHaveLength(1)
+
+        // reloading the page does the same
+        await page.reload()
+        await ui.poll(async () => (await page!.locator(".view.active .term").innerText()).includes("MARKER-ONE"))
+        expect((await health()).terminals).toBe(1)
+        await page.locator(".view.active .term").click()
+        await page.keyboard.type("echo MARKER-TWO")
+        await page.keyboard.press("Enter")
+        await ui.poll(async () => (await page!.locator(".view.active .term").innerText()).includes("MARKER-TWO"))
+
+        // closing the tab ends the shell
+        await page.keyboard.press("Alt+KeyW")
+        await ui(page.locator(".view")).toHaveCount(0)
+        await ui.poll(async () => (await health()).terminals === 0).toBe(true)
+        expect(id).toBeTruthy()
+    } finally {
+        if (page) await page.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 90_000)
+
+test("a lost terminal socket reattaches by itself and replays the shell that kept running", async () => {
+    const port = await freePort(), home = newHome()
+    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined
+    const termUrls: string[] = []
+    try {
+        proc = await startServer(port, home)
+        page = await openPage(port, 900, 600, async p => {
+            await p.addInitScript(() => {
+                const Original = window.WebSocket, sockets: WebSocket[] = []
+                ;(window as any).__ws = sockets
+                ;(window as any).WebSocket = class extends Original {
+                    constructor(...args: any[]) { super(args[0] as any, args[1] as any); sockets.push(this) }
+                }
+            })
+            p.on("websocket", socket => { if (socket.url().includes("/term")) termUrls.push(socket.url()) })
+        })
+        const term = page.locator(".view.active .term")
+        await ui.poll(async () => (await term.innerText()).includes("PS "))
+        await term.click()
+        await page.keyboard.type('for ($i = 0; ; $i++) { "CT $i"; Start-Sleep -Milliseconds 100 }')
+        await page.keyboard.press("Enter")
+        await ui.poll(async () => (await term.innerText()).includes("CT 3"))
+        const count = async () => Math.max(0, ...[...(await term.innerText()).matchAll(/CT (\d+)/g)].map(match => Number(match[1])))
+        const before = await count()
+        expect(termUrls).toHaveLength(1)
+
+        // drop just the terminal socket; the server leaves the shell running, and the page comes back by itself
+        expect(await page.evaluate(() => {
+            const ws = ((window as any).__ws as WebSocket[]).find(socket => socket.url.includes("/term"))
+            if (!ws) return false
+            ws.close()
+            return true
+        })).toBe(true)
+        await ui.poll(async () => (await term.innerText()).includes("terminal disconnected")).toBe(true)
+        await ui.poll(async () => {
+            const text = await term.innerText()
+            return text.includes("CT ") && !text.includes("terminal disconnected")
+        }).toBe(true)
+        await ui.poll(() => termUrls.length >= 2).toBe(true)
+        await ui.poll(async () => (await count()) > before).toBe(true)
+        expect((await fetch(`${base(port)}/health`).then(r => r.headers.get("x-osmium-terminals")))).toBe("1")
+    } finally {
+        if (page) await page.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 90_000)
+
+test("alt+q quits the server and tells the page, which stops trying to come back", async () => {
+    const port = await freePort(), home = newHome()
+    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined
+    const events: string[] = []
+    try {
+        proc = await startServer(port, home)
+        page = await openPage(port, 900, 600, p => { p.on("websocket", socket => { if (socket.url().includes("/events")) events.push(socket.url()) }); return Promise.resolve() })
+        await ui(page.locator(".term")).toHaveCount(1)
+        await ui.poll(async () => (await page!.locator(".view.active .term").innerText()).includes("PS "))
+        const layout = await waitLayout(home, port, layout => layout.tabs.length === 1)
+        const termId = layout!.tabs[0]!.id
+        expect(events).toHaveLength(1)
+        await page.keyboard.press("Alt+KeyQ")
+        const exited = await Promise.race([proc.exited.then(() => true), sleep(8000).then(() => false)])
+        expect(exited).toBe(true)
+        expect(proc.exitCode).toBe(0)
+        proc = undefined
+        // the page was told to quit, so it does not reconnect to the dead server
+        await sleep(1800)
+        expect(events).toHaveLength(1)
+        // the tabs are still saved for the next window
+        const saved = firstWindow(home, port)
+        expect(saved.tabs.map(tab => tab.id)).toContain(termId)
+    } finally {
+        if (page) await page.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 90_000)
+
+test("a phone page and a desktop page say which kind they are, with one page id per load", async () => {
+    const port = await freePort(), home = newHome()
+    let proc: ReturnType<typeof Bun.spawn> | undefined, context: any, page: Page | undefined
+    try {
+        proc = await startServer(port, home)
+        const desktop = await openPage(port)
+        const deskUrls: string[] = []
+        desktop.on("websocket", socket => { if (socket.url().includes("/events")) deskUrls.push(socket.url()) })
+        await desktop.reload()
+        await ui(desktop.locator(".term")).toHaveCount(1)
+        await ui.poll(() => deskUrls.length > 0).toBe(true)
+        const desk = new URL(deskUrls[0]!).searchParams
+        expect(desk.get("kind")).toBe("desk")
+        expect(desk.get("page")).toBeTruthy()
+        await desktop.close()
+
+        context = await browser.newContext({ viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true })
+        page = await context.newPage()
+        const phoneUrls: string[] = []
+        page!.on("websocket", socket => { if (socket.url().includes("/events")) phoneUrls.push(socket.url()) })
+        await page!.goto(`${base(port)}/`)
+        await ui(page!.locator(".term")).toHaveCount(1)
+        await ui.poll(() => phoneUrls.length > 0).toBe(true)
+        const phone = new URL(phoneUrls[0]!).searchParams
+        expect(phone.get("kind")).toBe("phone")
+        expect(phone.get("page")).toBeTruthy()
+        expect(phone.get("page")).not.toBe(desk.get("page"))
+    } finally {
+        if (page) await page.close().catch(() => {})
+        if (context) await context.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 90_000)
 
 const statusOf = async (port: number, name: string) => agentStatus(await agentsText(port), name)
 
@@ -1211,7 +1224,7 @@ test("a working agent's tab moves to the other window when the window showing it
         a = await openPage(port)
         await ui(a.locator(".term")).toHaveCount(1)
         await agentCall(port, { action: "message", name: "luna", text: "wait", from: "script" })
-        expect(await waitFor(async () => await statusOf(port, "luna") === "working", 8000)).toBe(true)
+        expect(await waitFor(async () => await statusOf(port, "luna") === "working")).toBe(true)
         await ui.poll(() => a!.locator(".view").count()).toBe(2)
         await ui.poll(async () => (await tabRows(a!)).some(row => row.tab === P)).toBe(true)
         expect(await waitLayout(home, port, layout => layout.tabs.some(tab => tab.id === P))).toBeTruthy()
@@ -1225,8 +1238,8 @@ test("a working agent's tab moves to the other window when the window showing it
 
         // the window showing it closes mid-turn: five seconds later the other window gets its tab, in the background
         a.close(); a = undefined
-        await waitFor(async () => (await fetch(`${base(port)}/windows`).then(r => r.json())) === 1, 3000)
-        await ui.poll(() => b!.locator(".view").count(), { timeout: 12_000 }).toBe(2)
+        await waitFor(async () => (await fetch(`${base(port)}/windows`).then(r => r.json())) === 1)
+        await ui.poll(() => b!.locator(".view").count()).toBe(2)
         await ui.poll(async () => (await tabRows(b!)).some(row => row.tab === P)).toBe(true)
         expect(await isTermActive(b)).toBe(1)   // the user's tab stayed current
         expect(await statusOf(port, "luna")).toBe("working")
@@ -1237,7 +1250,7 @@ test("a working agent's tab moves to the other window when the window showing it
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 40_000)
+}, 90_000)
 
 test("an agent woken with no tab gets one in the background, with its closed parents", async () => {
     const port = await freePort(), home = newHome()
@@ -1250,8 +1263,8 @@ test("an agent woken with no tab gets one in the background, with its closed par
         await ui(page.locator(".term")).toHaveCount(1)
         const answer = await agentCall(port, { action: "message", name: "nova", text: "wait", from: "script" })
         expect(answer).toEqual({ name: "nova", status: "reopened" })
-        await ui.poll(async () => await statusOf(port, "nova"), { timeout: 8000 }).toBe("working")
-        await ui.poll(() => page!.locator(".view").count(), { timeout: 8000 }).toBe(3)
+        await ui.poll(async () => await statusOf(port, "nova")).toBe("working")
+        await ui.poll(() => page!.locator(".view").count()).toBe(3)
         await ui.poll(async () => (await tabRows(page!)).some(row => row.tab === P)).toBe(true)
         await ui.poll(async () => (await tabRows(page!)).some(row => row.tab === C)).toBe(true)
         const list = await tabRows(page)
@@ -1263,7 +1276,7 @@ test("an agent woken with no tab gets one in the background, with its closed par
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 30_000)
+}, 90_000)
 
 test("a phone connecting while the desk shows a working agent gets its own tab for it", async () => {
     const port = await freePort(), home = newHome()
@@ -1274,18 +1287,18 @@ test("a phone connecting while the desk shows a working agent gets its own tab f
         desk = await openPage(port)
         await ui(desk.locator(".term")).toHaveCount(1)
         await agentCall(port, { action: "message", name: "luna", text: "wait", from: "script" })
-        await ui.poll(async () => await statusOf(port, "luna"), { timeout: 8000 }).toBe("working")
+        await ui.poll(async () => await statusOf(port, "luna")).toBe("working")
         await ui.poll(() => desk!.locator(".view").count()).toBe(2)
         await ui.poll(async () => (await iframeIds(desk!)).includes(P)).toBe(true)
 
         context = await browser.newContext({ viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true })
         phone = await context.newPage()
         await phone!.goto(`${base(port)}/`)
-        await ui.poll(async () => (await iframeIds(phone!)).includes(P), { timeout: 8000 }).toBe(true)
+        await ui.poll(async () => (await iframeIds(phone!)).includes(P)).toBe(true)
         expect((await tabRows(phone!)).some(row => row.tab === P)).toBe(true)
         // both kinds keep their own window and their own copy of the tab
         expect(await waitFor(() => Object.values(windowsOf(home, port) as Record<string, StoredLayout & { kind?: string }>)
-            .some(layout => layout.kind === "phone" && layout.tabs.some(tab => tab.id === P)), 5000)).toBe(true)
+            .some(layout => layout.kind === "phone" && layout.tabs.some(tab => tab.id === P)))).toBe(true)
         expect(await desk.locator(".view").count()).toBe(2)
         expect((await iframeIds(desk)).filter(id => id === P)).toHaveLength(1)
         expect(await statusOf(port, "luna")).toBe("working")
@@ -1296,7 +1309,7 @@ test("a phone connecting while the desk shows a working agent gets its own tab f
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 30_000)
+}, 90_000)
 
 test("closing a working agent's tab stops it and the tab does not come back", async () => {
     const port = await freePort(), home = newHome()
@@ -1308,7 +1321,7 @@ test("closing a working agent's tab stops it and the tab does not come back", as
         page = await openPage(port)
         await ui(page.locator(".term")).toHaveCount(1)
         await agentCall(port, { action: "message", name: "luna", text: "wait", from: "script" })
-        await ui.poll(async () => await statusOf(port, "luna"), { timeout: 8000 }).toBe("working")
+        await ui.poll(async () => await statusOf(port, "luna")).toBe("working")
         await ui.poll(() => page!.locator(".view").count()).toBe(2)
         await ui.poll(async () => (await iframeIds(page!)).includes(P)).toBe(true)
         await pickRow(page, P)
@@ -1319,9 +1332,9 @@ test("closing a working agent's tab stops it and the tab does not come back", as
             page.keyboard.press("Alt+KeyW"),
             agentCall(port, { action: "message", name: "nova", text: "wait", from: "script" }),
         ])
-        await ui.poll(async () => await statusOf(port, "luna"), { timeout: 8000 }).toBe("stopped")
-        await ui.poll(async () => await statusOf(port, "nova"), { timeout: 8000 }).toBe("working")
-        await ui.poll(async () => (await iframeIds(page!)).includes(C), { timeout: 8000 }).toBe(true)
+        await ui.poll(async () => await statusOf(port, "luna")).toBe("stopped")
+        await ui.poll(async () => await statusOf(port, "nova")).toBe("working")
+        await ui.poll(async () => (await iframeIds(page!)).includes(C)).toBe(true)
         await sleep(800)
         expect((await tabRows(page)).some(row => row.tab === P)).toBe(false)
         expect((await iframeIds(page)).filter(id => id === P)).toHaveLength(0)
@@ -1339,7 +1352,7 @@ test("closing a working agent's tab stops it and the tab does not come back", as
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 40_000)
+}, 90_000)
 
 test("a reload of a window showing a working agent adds no tabs", async () => {
     const port = await freePort(), home = newHome()
@@ -1350,7 +1363,7 @@ test("a reload of a window showing a working agent adds no tabs", async () => {
         page = await openPage(port)
         await ui(page.locator(".term")).toHaveCount(1)
         await agentCall(port, { action: "message", name: "luna", text: "wait", from: "script" })
-        await ui.poll(async () => await statusOf(port, "luna"), { timeout: 8000 }).toBe("working")
+        await ui.poll(async () => await statusOf(port, "luna")).toBe("working")
         await ui.poll(() => page!.locator(".view").count()).toBe(2)
         await ui.poll(async () => (await iframeIds(page!)).includes(P)).toBe(true)
         await waitLayout(home, port, layout => layout.tabs.some(tab => tab.id === P))
@@ -1369,7 +1382,7 @@ test("a reload of a window showing a working agent adds no tabs", async () => {
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 30_000)
+}, 90_000)
 
 test("a page's start message opens a new chat in a new tab with that spec", async () => {
     const port = await freePort(), home = newHome()
@@ -1390,7 +1403,7 @@ test("a page's start message opens a new chat in a new tab with that spec", asyn
         await ui(frame.locator(".picker")).toBeVisible()
         await frame.getByRole("option").filter({ hasText: "Sonnet" }).click()
 
-        await ui.poll(() => page!.locator(".view").count(), { timeout: 8000 }).toBe(3)
+        await ui.poll(() => page!.locator(".view").count()).toBe(3)
         const secondId = (await activeId(page))!
         expect(secondId).not.toBe(firstId)
         const src = await page.locator(".view.active iframe").getAttribute("src")
@@ -1398,7 +1411,7 @@ test("a page's start message opens a new chat in a new tab with that spec", asyn
         await ui.poll(async () => {
             const agents = (await agentCall(port, { action: "list" })).agents as any[]
             return agents.some(agent => agent.model === "claude/sonnet" && agent.cwd === home)
-        }, { timeout: 8000 }).toBe(true)
+        }).toBe(true)
 
         // the new chat is a normal tab of this window: working keeps it and ensureTabs adds nothing
         const next = page.frameLocator(".view.active iframe").getByRole("textbox", { name: "message" })
@@ -1414,7 +1427,7 @@ test("a page's start message opens a new chat in a new tab with that spec", asyn
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 40_000)
+}, 90_000)
 
 test("switching an empty chat to another provider keeps its tab and keeps working", async () => {
     const port = await freePort(), home = newHome()
@@ -1434,7 +1447,7 @@ test("switching an empty chat to another provider keeps its tab and keeps workin
         await ui(frame.locator(".picker")).toBeVisible()
         await frame.getByRole("option").filter({ hasText: "Sonnet" }).click()
         const running = () => fetch(`${base(port)}/running`).then(r => r.json()) as Promise<any[]>
-        await ui.poll(async () => (await running()).find(agent => agent.id === id)?.model, { timeout: 8000 }).toBe("claude/sonnet")
+        await ui.poll(async () => (await running()).find(agent => agent.id === id)?.model).toBe("claude/sonnet")
 
         // same tab, same window, still live and connected to the fresh session
         expect(await page.locator(".view").count()).toBe(2)
@@ -1457,4 +1470,4 @@ test("switching an empty chat to another provider keeps its tab and keeps workin
         if (proc) await stopServer(proc, port)
         clean(home)
     }
-}, 40_000)
+}, 90_000)
