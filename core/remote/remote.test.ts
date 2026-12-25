@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRemote, type RemoteOptions } from './remote'
-import { readStore, setPassword, updateStore } from './password'
+import { createDevice, hashPassword, readStore, setPassword, updateStore, verifyPassword } from './password'
 import type { Tunnel, TunnelOptions } from './tunnel'
 
 const home = () => mkdtempSync(join(tmpdir(), 'osmium-remote-'))
@@ -26,7 +26,7 @@ const reachable = (port: number) => fetch(`http://127.0.0.1:${port}/manifest.web
 
 async function setup(config: { tunnel: string; host: string }, extra: Partial<RemoteOptions> = {}) {
     const dir = home()
-    const target = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('target') })
+    const target = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request, server) { if (request.headers.get('upgrade')?.toLowerCase() === 'websocket' && server.upgrade(request, { data: {} })) return; return new Response('target') }, websocket: { data: {} as Record<string, never>, message() {} } })
     const doorPort = await freePort()
     const sleeps: string[] = []
     const options: RemoteOptions = {
@@ -151,5 +151,159 @@ test('POST /remote is the only accepted call, and sync tells the door to close r
         await post(s.control, { cmd: 'on' })
         expect((await post(s.control, { cmd: 'sync' })).ok).toBe(true)
         expect((await post(s.control, { cmd: 'nonsense' })).status).toBe(400)
+    } finally { await s.done() }
+})
+
+test('server-side password, revoke and token commands write remote.json and close sockets at once', async () => {
+    const s = await setup({ tunnel: 'none', host: 'http://127.0.0.1:$DOOR' })
+    try {
+        await setPassword(s.dir, 'correct horse battery')
+        expect((await post(s.control, { cmd: 'on' })).ok).toBe(true)
+        const door = `http://127.0.0.1:${s.doorPort}`
+        const old = await createDevice(s.dir, 'old phone')
+        const ws = await new Promise<WebSocket>((resolve, reject) => {
+            const socket = new WebSocket(`ws://127.0.0.1:${s.doorPort}/ws`, { headers: { Cookie: `osmium_session=${old.token}` } } as any)
+            socket.onopen = () => resolve(socket)
+            socket.onerror = () => reject(new Error('ws failed'))
+            setTimeout(() => reject(new Error('ws timed out')), 3000)
+        })
+        const closed = new Promise<{ code: number; reason: string }>(resolve => { ws.onclose = event => resolve({ code: event.code, reason: event.reason }) })
+        expect(await fetch(`${door}/agents`, { headers: { Cookie: `osmium_session=${old.token}` } }).then(r => r.status)).toBe(200)
+
+        expect((await post(s.control, { cmd: 'password', hash: 'not a hash' })).status).toBe(400)
+        expect(await verifyPassword(readStore(s.dir).password!, 'correct horse battery')).toBe(true)
+        const hash = await hashPassword('new correct horse')
+        const changed = await post(s.control, { cmd: 'password', hash })
+        expect(changed.ok).toBe(true)
+        const done = await Promise.race([closed, sleep(1000).then(() => ({ code: -1, reason: 'timeout' }))])
+        expect(done).toEqual({ code: 4000, reason: 'signed out' })
+        expect(readStore(s.dir).devices).toEqual([])
+        expect(await verifyPassword(readStore(s.dir).password!, 'new correct horse')).toBe(true)
+        expect(await verifyPassword(readStore(s.dir).password!, 'correct horse battery')).toBe(false)
+        expect((await fetch(`${door}/agents`, { headers: { Cookie: `osmium_session=${old.token}` } })).status).toBe(401)
+        expect(JSON.stringify(changed)).not.toContain(hash)
+
+        expect((await post(s.control, { cmd: 'token', token: '' })).status).toBe(400)
+        expect((await post(s.control, { cmd: 'token', token: 'stored-tunnel-token' })).ok).toBe(true)
+        expect(readStore(s.dir).token).toBe('stored-tunnel-token')
+
+        const fresh = await createDevice(s.dir, 'new phone')
+        expect((await fetch(`${door}/agents`, { headers: { Cookie: `osmium_session=${fresh.token}` } })).status).toBe(200)
+        expect((await post(s.control, { cmd: 'revoke', device: '' })).status).toBe(400)
+        const revoked = await post(s.control, { cmd: 'revoke', device: fresh.device.hash })
+        expect(revoked.ok).toBe(true)
+        expect(readStore(s.dir).devices).toEqual([])
+        expect((await fetch(`${door}/agents`, { headers: { Cookie: `osmium_session=${fresh.token}` } })).status).toBe(401)
+        const again = await post(s.control, { cmd: 'revoke', device: fresh.device.hash })
+        expect(again.status).toBe(404)
+        expect(again.ok).toBe(false)
+    } finally { await s.done() }
+})
+
+test('restoring keeps trying when the tunnel cannot start yet, 1s doubling to 60s, and off stops it', async () => {
+    const attempts: number[] = []
+    let remaining = 2
+    const make = (options: TunnelOptions): Tunnel => {
+        attempts.push(Date.now())
+        const state = { kind: 'quick' as const, address: null as string | null, restarts: 0, running: false }
+        return {
+            kind: 'quick',
+            get state() { return { ...state } },
+            async start() {
+                if (remaining > 0) { remaining--; throw new Error('network not up') }
+                state.running = true
+                state.address = 'https://recovered.example'
+            },
+            async stop() { state.running = false; state.address = null },
+        }
+    }
+    const s = await setup({ tunnel: 'quick', host: '' }, { makeTunnel: make, retry: { initial: 25, max: 60 } })
+    try {
+        await setPassword(s.dir, 'correct horse battery')
+        await updateStore(s.dir, store => { store.enabled = true })
+        await s.control.start()
+        expect(s.control.state.on).toBe(false)
+        expect(s.control.state.error).toMatch(/network not up/)
+        for (let i = 0; i < 100 && !s.control.state.on; i++) await sleep(10)
+        expect(s.control.state.on).toBe(true)
+        expect(s.control.state.address).toBe('https://recovered.example')
+        expect(attempts.length).toBe(3)
+        expect(attempts[1]! - attempts[0]!).toBeGreaterThanOrEqual(18)
+        expect(attempts[2]! - attempts[1]!).toBeGreaterThanOrEqual(35)
+        await post(s.control, { cmd: 'off' })
+        expect(readStore(s.dir).enabled).toBe(false)
+    } finally { await s.done() }
+})
+
+test('off stops a restore that is still waiting to retry', async () => {
+    let attempts = 0
+    const make = (): Tunnel => {
+        attempts++
+        const state = { kind: 'quick' as const, address: null, restarts: 0, running: false }
+        return { kind: 'quick', get state() { return { ...state } }, async start() { throw new Error('still down') }, async stop() {} }
+    }
+    const s = await setup({ tunnel: 'quick', host: '' }, { makeTunnel: make, retry: { initial: 25, max: 60 } })
+    try {
+        await setPassword(s.dir, 'correct horse battery')
+        await updateStore(s.dir, store => { store.enabled = true })
+        await s.control.start()
+        for (let i = 0; i < 100 && attempts < 2; i++) await sleep(10)
+        expect(attempts).toBeGreaterThanOrEqual(2)
+        await post(s.control, { cmd: 'off' })
+        const seen = attempts
+        await sleep(120)
+        expect(attempts).toBe(seen)
+        expect(readStore(s.dir).enabled).toBe(false)
+    } finally { await s.done() }
+})
+
+test('remote on again switches to another tunnel or host when already on', async () => {
+    let config = { tunnel: 'quick', host: 'one.example.com' }
+    const events: string[] = []
+    let count = 0
+    const make = (options: TunnelOptions): Tunnel => {
+        const n = ++count
+        const state = { kind: options.kind, address: `https://${n}.example` as string | null, restarts: 0, running: false }
+        return {
+            kind: options.kind,
+            get state() { return { ...state } },
+            async start() { state.running = true; events.push(`start:${n}:${options.kind}:${options.host}`) },
+            async stop() { state.running = false; state.address = null; events.push(`stop:${n}`) },
+        }
+    }
+    const s = await setup({ tunnel: 'quick', host: 'one.example.com' }, { makeTunnel: make, load: () => ({ remote: config }) })
+    try {
+        await setPassword(s.dir, 'correct horse battery')
+        const first = await post(s.control, { cmd: 'on' })
+        expect(first.ok).toBe(true)
+        expect(first.state.address).toBe('https://1.example')
+        expect(first.state.kind).toBe('quick')
+        expect(events).toEqual(['start:1:quick:one.example.com'])
+        const again = await post(s.control, { cmd: 'on' })
+        expect(again.ok).toBe(true)
+        expect(count).toBe(1)
+        expect(events.length).toBe(1)
+
+        config = { tunnel: 'none', host: 'two.example.com' }
+        const switched = await post(s.control, { cmd: 'on' })
+        expect(switched.ok).toBe(true)
+        expect(count).toBe(2)
+        expect(switched.state.on).toBe(true)
+        expect(switched.state.kind).toBe('none')
+        expect(switched.state.address).toBe('https://2.example')
+        expect(events).toEqual(['start:1:quick:one.example.com', 'start:2:none:two.example.com', 'stop:1'])
+        expect(await reachable(s.doorPort)).toBe(200)
+
+        await post(s.control, { cmd: 'on' })
+        expect(count).toBe(2)
+        config = { tunnel: 'bogus', host: '' }
+        const bad = await post(s.control, { cmd: 'on' })
+        expect(bad.ok).toBe(false)
+        expect(bad.state.on).toBe(true)
+        expect(bad.state.kind).toBe('none')
+        expect(bad.state.address).toBe('https://2.example')
+        expect(count).toBe(2)
+        await post(s.control, { cmd: 'off' })
+        expect(events.at(-1)).toBe('stop:2')
     } finally { await s.done() }
 })

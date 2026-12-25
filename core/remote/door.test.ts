@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { connect as tcp } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDoor } from './door'
@@ -110,7 +111,7 @@ function expectDoorHeaders(response: Response) {
     expect(response.headers.get('cache-control')).toBe('no-store')
     expect(response.headers.get('x-content-type-options')).toBe('nosniff')
     expect(response.headers.get('referrer-policy')).toBe('no-referrer')
-    expect(response.headers.get('content-security-policy')).toContain("frame-ancestors 'none'")
+    expect(response.headers.get('content-security-policy')).toBe("default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 }
 
 test('without a session no protected path or spelling of it ever reaches the target', async () => {
@@ -279,16 +280,34 @@ test('Origin and Sec-Fetch-Site are checked on every request and upgrade', async
         // no Origin is fine (curl, same-site GET)
         expect((await fetch(s.url('/agents'), { headers: { Host: REMOTE, Cookie: s.signed().Cookie! } })).status).toBe(200)
 
-        // cross-site: refused except a top-level GET navigation
+        // cross-site: refused except a top-level GET of / or /login
+        const nav = { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document', accept: 'text/html' }
         const crossPost = await fetch(s.url('/agents'), { method: 'POST', headers: s.signed({ 'sec-fetch-site': 'cross-site' }), body: JSON.stringify({ action: 'list' }) })
         expect(crossPost.status).toBe(403)
         const crossFetch = await fetch(s.url('/agents'), { headers: s.signed({ 'sec-fetch-site': 'cross-site' }) })
         expect(crossFetch.status).toBe(403)
-        const crossNav = await fetch(s.url('/agents'), { headers: s.signed({ 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document', accept: 'text/html' }) })
+        const hitsBefore = s.target.state.hits.length
+        const crossAgents = await fetch(s.url('/agents'), { headers: s.signed({ 'sec-fetch-site': 'cross-site', ...nav }) })
+        expect(crossAgents.status).toBe(403)
+        const crossManifest = await fetch(s.url('/manifest.webmanifest'), { headers: s.remote({ 'sec-fetch-site': 'cross-site', ...nav }) })
+        expect(crossManifest.status).toBe(403)
+        const crossRootPost = await fetch(s.url('/'), { method: 'POST', headers: s.signed({ 'sec-fetch-site': 'cross-site' }), body: 'x' })
+        expect(crossRootPost.status).toBe(403)
+        const crossRootFetch = await fetch(s.url('/'), { headers: s.signed({ 'sec-fetch-site': 'cross-site' }) })
+        expect(crossRootFetch.status).toBe(403)
+        expect(s.target.state.hits.length).toBe(hitsBefore)
+
+        // a link from another site to / still opens osmium, and the app sees same-origin
+        const crossNav = await fetch(s.url('/'), { headers: s.signed({ 'sec-fetch-site': 'cross-site', ...nav }) })
         expect(crossNav.status).toBe(200)
-        expect(await crossNav.text()).toBe('target:/agents')
-        const same = await fetch(s.url('/agents'), { headers: s.signed({ 'sec-fetch-site': 'same-origin' }) })
+        expect(await crossNav.text()).toBe('target:/')
+        expect(s.target.state.hits.at(-1)!.headers['sec-fetch-site']).toBe('same-origin')
+        const crossLogin = await fetch(s.url('/login?next=%2Fagents'), { headers: s.remote({ 'sec-fetch-site': 'cross-site', ...nav }) })
+        expect(crossLogin.status).toBe(200)
+        expect(await crossLogin.text()).toContain('autocomplete=current-password')
+        const same = await fetch(s.url('/agents'), { headers: s.signed({ 'sec-fetch-site': 'same-site' }) })
         expect(same.status).toBe(200)
+        expect(s.target.state.hits.at(-1)!.headers['sec-fetch-site']).toBe('same-origin')
 
         // wrong Origin on a websocket upgrade with a valid cookie is refused before upgrade
         const status = await new Promise<number>((resolve, reject) => {
@@ -505,4 +524,48 @@ test('signed-in devices are not affected while password guesses wait, and too ma
         const results = await Promise.all(attempts)
         for (const response of results) expect(response.status).toBe(401)
     } finally { release(); await s.done() }
+})
+
+test('login refuses bodies over 64 KB by content-length and stops reading chunked bodies at 64 KB', async () => {
+    const s = await setup()
+    try {
+        const before = readStore(s.dir).devices!.length
+        const form = (password: string) => new URLSearchParams({ password, next: '/' }).toString()
+        // content-length alone is enough to refuse, without waiting for the rest of the body
+        const rawStatus = await new Promise<number>((resolve, reject) => {
+            const socket = tcp({ host: '127.0.0.1', port: s.door.port }, () => {
+                socket.write(`POST /login HTTP/1.1\r\nHost: ${REMOTE}\r\nOrigin: ${ORIGIN}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 100000\r\nConnection: close\r\n\r\n${form('correct horse battery')}`)
+            })
+            const timer = setTimeout(() => { socket.destroy(); resolve(-1) }, 800)
+            let data = ''
+            socket.on('data', chunk => { data += chunk; const m = /^HTTP\/1\.1 (\d+)/.exec(data); if (m) { clearTimeout(timer); socket.destroy(); resolve(Number(m[1])) } })
+            socket.on('error', error => { clearTimeout(timer); reject(error) })
+        })
+        expect(rawStatus).toBe(413)
+        expect(readStore(s.dir).devices!.length).toBe(before)
+        const big = form('correct horse battery') + '&pad=' + 'x'.repeat(70 * 1024)
+        const byLength = await fetch(s.url('/login'), { method: 'POST', redirect: 'manual', headers: s.remote({ 'content-type': 'application/x-www-form-urlencoded' }), body: big })
+        expect(byLength.status).toBe(413)
+        expectDoorHeaders(byLength)
+        expect(readStore(s.dir).devices!.length).toBe(before)
+
+        const encoder = new TextEncoder()
+        const chunked = new ReadableStream<Uint8Array>({
+            start(controller) {
+                const piece = encoder.encode(big.slice(0, 4096))
+                for (let i = 0; i < Math.ceil(big.length / 4096); i++) controller.enqueue(piece)
+                controller.close()
+            },
+        })
+        const streamed = await fetch(s.url('/login'), { method: 'POST', redirect: 'manual', headers: s.remote({ 'content-type': 'application/x-www-form-urlencoded' }), body: chunked, duplex: 'half' } as any)
+        expect(streamed.status).toBe(413)
+        expectDoorHeaders(streamed)
+        expect(readStore(s.dir).devices!.length).toBe(before)
+
+        const small = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(encoder.encode(form('correct horse battery'))); controller.close() } })
+        const ok = await fetch(s.url('/login'), { method: 'POST', redirect: 'manual', headers: s.remote({ 'content-type': 'application/x-www-form-urlencoded' }), body: small, duplex: 'half' } as any)
+        expect(ok.status).toBe(303)
+        expect(ok.headers.get('set-cookie')).toContain('__Host-osmium=')
+        expect(readStore(s.dir).devices!.length).toBe(before + 1)
+    } finally { await s.done() }
 })

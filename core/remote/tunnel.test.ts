@@ -3,17 +3,17 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { makeTunnel, cloudflareSignerOk, ensureCloudflared, parseTailscaleAddress, quickUrl, type TunnelOptions } from './tunnel'
-import { readStore, setPassword, writeStore } from './password'
+import { readStore, setPassword, updateStore } from './password'
 
 const home = () => mkdtempSync(join(tmpdir(), 'osmium-tunnel-'))
 const cleanup = (dir: string) => rmSync(dir, { recursive: true, force: true })
 const enc = new TextEncoder()
 
 type Call = { cmd: string; args: string[]; env: Record<string, string | undefined>; opts: any }
-type FakeProc = { exited: Promise<number>; stdout: ReadableStream<Uint8Array>; stderr: ReadableStream<Uint8Array>; kill(): void }
+type FakeProc = { pid?: number; exited: Promise<number>; stdout: ReadableStream<Uint8Array>; stderr: ReadableStream<Uint8Array>; kill(): void }
 type Plan = (call: Call) => FakeProc
 
-function fakeProcess({ lines = [], stdout = '', stderr = '', stay = false, life, code = 0 }: { lines?: string[]; stdout?: string; stderr?: string; stay?: boolean; life?: number; code?: number } = {}): FakeProc {
+function fakeProcess({ lines = [], stdout = '', stderr = '', stay = false, life, code = 0, pid }: { lines?: string[]; stdout?: string; stderr?: string; stay?: boolean; life?: number; code?: number; pid?: number } = {}): FakeProc {
     let resolveExit!: (code: number) => void
     const exited = new Promise<number>(resolve => { resolveExit = resolve })
     let outControl!: ReadableStreamDefaultController<Uint8Array>
@@ -30,7 +30,7 @@ function fakeProcess({ lines = [], stdout = '', stderr = '', stay = false, life,
     }
     if (life !== undefined) setTimeout(() => finish(code), life)
     else if (!stay) queueMicrotask(() => finish(code))
-    return { exited, stdout: out, stderr: err, kill() { finish(0) } }
+    return { pid, exited, stdout: out, stderr: err, kill() { finish(0) } }
 }
 
 function recorder(plan: Plan) {
@@ -134,7 +134,7 @@ test('cloudflare named tunnel takes its token from env, never argv, and uses hos
 
         // the token can live in remote.json; a missing token or host refuses
         await setPassword(dir, 'correct horse battery')
-        await writeStore(dir, { ...readStore(dir), token: 'stored-token' })
+        await updateStore(dir, store => { store.token = 'stored-token' })
         const fromStore = makeTunnel(options(dir, spawn, { kind: 'cloudflare', host: 'https://osm.example.com', cloudflared: '/fake/cloudflared' }))
         await fromStore.start()
         expect(fromStore.state.address).toBe('https://osm.example.com')
@@ -242,4 +242,50 @@ test('helpers parse quick addresses and tailscale status', () => {
     expect(parseTailscaleAddress(JSON.stringify({ Self: { DNSName: 'box.tail.ts.net.' } }))).toBe('https://box.tail.ts.net')
     expect(parseTailscaleAddress('warning\n{"Self":{"DNSName":"a.b.ts.net"}}')).toBe('https://a.b.ts.net')
     expect(parseTailscaleAddress('not json')).toBeNull()
+})
+
+test('the cloudflared pid is remembered in remote.json and cleared on clean stop', async () => {
+    const dir = home()
+    try {
+        const { spawn } = recorder(() => fakeProcess({ pid: 4321, stay: true }))
+        const tunnel = makeTunnel(options(dir, spawn, { cloudflared: '/fake/cloudflared' }))
+        await tunnel.start()
+        expect(await waitFor(() => readStore(dir).tunnelPid === 4321)).toBe(true)
+        expect(readStore(dir).tunnelPath).toBe('/fake/cloudflared')
+        await tunnel.stop()
+        expect(readStore(dir).tunnelPid).toBeUndefined()
+        expect(readStore(dir).tunnelPath).toBeUndefined()
+    } finally { cleanup(dir) }
+})
+
+test('a stale cloudflared pid is ended before a new one starts, only if it is still cloudflared from the same path', async () => {
+    const scenarios: { stored: string; info: { name?: string; path?: string } | null; killed: boolean }[] = [
+        { stored: '/fake/cloudflared', info: { name: 'cloudflared.exe', path: '/fake/cloudflared' }, killed: true },
+        { stored: '/other/cloudflared', info: { name: 'cloudflared.exe', path: '/fake/cloudflared' }, killed: false },
+        { stored: '/fake/cloudflared', info: { name: 'notepad.exe', path: 'C:/Windows/notepad.exe' }, killed: false },
+        { stored: '/fake/cloudflared', info: null as { name?: string; path?: string } | null, killed: false },
+    ]
+    for (const scenario of scenarios) {
+        const dir = home()
+        try {
+            await updateStore(dir, store => { store.tunnelPid = 4242; store.tunnelPath = scenario.stored })
+            const events: string[] = []
+            let inspected: number[] = []
+            const { spawn } = recorder(() => { events.push('spawn'); return fakeProcess({ pid: 5555, stay: true }) })
+            const tunnel = makeTunnel(options(dir, spawn, {
+                cloudflared: '/fake/cloudflared',
+                inspectProcess: async pid => { inspected.push(pid); return scenario.info },
+                killProcess: pid => { events.push(`kill:${pid}`) },
+            }))
+            await tunnel.start()
+            if (scenario.killed) expect(events).toEqual(['kill:4242', 'spawn'])
+            else expect(events).toEqual(['spawn'])
+            if (scenario.stored === '/fake/cloudflared') expect(inspected).toEqual([4242])
+            else expect(inspected).toEqual([])
+            expect(await waitFor(() => readStore(dir).tunnelPid === 5555)).toBe(true)
+            expect(readStore(dir).tunnelPath).toBe('/fake/cloudflared')
+            await tunnel.stop()
+            expect(readStore(dir).tunnelPid).toBeUndefined()
+        } finally { cleanup(dir) }
+    }
 })

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import {
     PasswordGate, SESSION_DAYS, authenticate, cookieName, createDevice, deviceLabel, generatePassword,
     hashPassword, isLocalHost, listDevices, readStore, revokeAllDevices, revokeDevice, safeNext,
-    sessionCookie, setPassword, signInPage, storeFile, verifyPassword, writeStore,
+    sessionCookie, setPassword, setPasswordHash, signInPage, storeFile, updateStore, verifyPassword,
 } from './password'
 
 const home = () => mkdtempSync(join(tmpdir(), 'osmium-password-'))
@@ -105,9 +105,7 @@ test('forged, expired and revoked cookies are refused', async () => {
         expect(await authenticate(dir, `__Host-osmium=${'f'.repeat(43)}`, 'osmium.example.com')).toBeUndefined()
 
         // expired
-        const store = readStore(dir)
-        store.devices![0]!.lastUsed = Date.now() - (SESSION_DAYS + 1) * 86400 * 1000
-        await writeStore(dir, store)
+        await updateStore(dir, current => { current.devices![0]!.lastUsed = Date.now() - (SESSION_DAYS + 1) * 86400 * 1000 })
         expect(await authenticate(dir, `osmium_session=${token}`, host)).toBeUndefined()
 
         // revoked
@@ -175,4 +173,32 @@ test('password gate checks one at a time, delays wrong guesses 1s then doubles t
     release()
     await Promise.all([running, ...queued])
     expect(await gate.attempt(async () => true)).toEqual({ ok: true })
+})
+
+test('a password change racing 50 touches and sign-ins never comes back and never loses a new sign-in', async () => {
+    const dir = home()
+    try {
+        await setPassword(dir, 'old correct horse')
+        const old = await createDevice(dir, 'old phone', 1)
+        const newHash = await hashPassword('new correct horse')
+        const base = Date.now() + 10 * 60_000
+        const touches = Array.from({ length: 50 }, (_, i) => authenticate(dir, `osmium_session=${old.token}`, '127.0.0.1:7225', base + i * 120_000, 1000))
+        const change = setPasswordHash(dir, newHash)
+        const signIns = change.then(async () => {
+            const fresh = await Promise.all(Array.from({ length: 10 }, (_, i) => createDevice(dir, `new phone ${i}`, base + i)))
+            const touched = await Promise.all(fresh.map((device, i) => authenticate(dir, `osmium_session=${device.token}`, '127.0.0.1:7225', base + 60 * 60_000 + i * 120_000, 1000)))
+            return { fresh, touched }
+        })
+        const lateOld = Array.from({ length: 50 }, (_, i) => authenticate(dir, `osmium_session=${old.token}`, '127.0.0.1:7225', base + 5 * 60_000 + i * 120_000, 1000))
+        const [, , late, signed] = await Promise.all([Promise.all(touches), change, Promise.all(lateOld), signIns])
+        expect(late.every(result => result === undefined)).toBe(true)
+        expect(signed.touched.every(result => result !== undefined)).toBe(true)
+        const store = readStore(dir)
+        expect(store.password).toBe(newHash)
+        expect(await verifyPassword(store.password!, 'new correct horse')).toBe(true)
+        expect(await verifyPassword(store.password!, 'old correct horse')).toBe(false)
+        expect(store.devices!.length).toBe(10)
+        expect(store.devices!.every(device => device.label.startsWith('new phone'))).toBe(true)
+        expect(await authenticate(dir, `osmium_session=${old.token}`, '127.0.0.1:7225', base + 2 * 60 * 60_000, 1000)).toBeUndefined()
+    } finally { cleanup(dir) }
 })

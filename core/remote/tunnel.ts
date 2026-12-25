@@ -1,9 +1,9 @@
 // runs the tunnel that puts the door on the internet, and learns its address.
-import { existsSync } from 'node:fs'
+import { existsSync, readlinkSync } from 'node:fs'
 import { mkdir, rename, rm, chmod } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
-import { readStore } from './password'
+import { join, resolve } from 'node:path'
+import { readStore, updateStore } from './password'
 
 export type TunnelKind = 'quick' | 'cloudflare' | 'tailscale' | 'none'
 export type TunnelTimings = { initial: number; max: number; stable: number }
@@ -26,6 +26,66 @@ export type TunnelOptions = {
     fetch?: typeof fetch
     verify?: (path: string) => Promise<boolean>
     ensureCloudflared?: typeof ensureCloudflared
+    inspectProcess?: (pid: number) => Promise<{ name?: string; path?: string } | null>
+    killProcess?: (pid: number) => void | Promise<void>
+}
+
+export type ProcessInfo = { name?: string; path?: string } | null
+
+const normPath = (value: string) => {
+    try { const full = resolve(value); return process.platform === 'win32' ? full.toLowerCase() : full }
+    catch { return value }
+}
+
+export async function inspectProcess(pid: number): Promise<ProcessInfo> {
+    if (process.platform === 'win32') {
+        try {
+            const script = "$p = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $env:OSM_PID) -ErrorAction SilentlyContinue; if ($p) { [pscustomobject]@{ name = [string]$p.Name; path = [string]$p.ExecutablePath } | ConvertTo-Json -Compress }"
+            const proc = Bun.spawn(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script], {
+                env: { ...process.env, OSM_PID: String(pid) }, stdin: 'ignore', stdout: 'pipe', stderr: 'ignore', windowsHide: true,
+            })
+            const [out, code] = await Promise.all([new Response(proc.stdout as any).text(), proc.exited])
+            if (code !== 0) return null
+            const line = out.trim().split(/\r?\n/).pop() ?? ''
+            if (!line) return null
+            const parsed = JSON.parse(line)
+            if (!parsed?.path && !parsed?.name) return null
+            return { name: String(parsed.name ?? ''), path: String(parsed.path ?? '') }
+        } catch { return null }
+    }
+    try {
+        const path = readlinkSync(`/proc/${pid}/exe`)
+        return { name: path.split('/').pop(), path }
+    } catch {}
+    try {
+        const proc = Bun.spawn(['ps', '-p', String(pid), '-o', 'comm='], { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' })
+        const [out, code] = await Promise.all([new Response(proc.stdout as any).text(), proc.exited])
+        const path = out.trim()
+        if (code === 0 && path) return { name: path.split('/').pop(), path }
+    } catch {}
+    return null
+}
+
+// end an old cloudflared left behind when the server was killed, but only if it is still cloudflared from the same path
+export async function stopStaleCloudflared(
+    home: string, bin: string,
+    inspect: (pid: number) => Promise<ProcessInfo> = inspectProcess,
+    kill: (pid: number) => void | Promise<void> = pid => void process.kill(pid),
+) {
+    const store = readStore(home)
+    const pid = store.tunnelPid
+    if (!pid || !Number.isInteger(pid) || pid <= 0) return false
+    let stopped = false
+    const recorded = store.tunnelPath
+    if (recorded && normPath(recorded) === normPath(bin)) {
+        const info = await inspect(pid).catch(() => null)
+        const path = info?.path ?? ''
+        if (info && path && normPath(path) === normPath(bin) && /cloudflared/i.test(info.name || path)) {
+            try { await kill(pid); stopped = true } catch {}
+        }
+    }
+    await updateStore(home, saved => { if (saved.tunnelPid === pid) { delete saved.tunnelPid; delete saved.tunnelPath } }).catch(() => {})
+    return stopped
 }
 
 export type Tunnel = { readonly kind: TunnelKind; readonly state: TunnelState; start(): Promise<void>; stop(): Promise<void> }
@@ -162,6 +222,7 @@ export function makeTunnel(options: TunnelOptions): Tunnel {
     const doorUrl = `http://127.0.0.1:${options.doorPort}`
     const state: TunnelState = { kind, address: null, restarts: 0, running: false }
     let started = false, stopping = false, current: any, wake: (() => void) | undefined
+    let activePid: number | undefined
     let loop: Promise<void> | undefined
 
     const pause = (ms: number) => new Promise<void>(resolve => {
@@ -200,6 +261,11 @@ export function makeTunnel(options: TunnelOptions): Tunnel {
             }
             const out = collectStream(proc.stdout, onData)
             const err = collectStream(proc.stderr, onData)
+            const pid = Number(proc?.pid)
+            if (Number.isInteger(pid) && pid > 0) {
+                activePid = pid
+                await updateStore(home, saved => { saved.tunnelPid = pid; saved.tunnelPath = cmd }).catch(() => {})
+            }
             let code = -1
             try { code = Number(await proc.exited) } catch {}
             await Promise.allSettled([out, err])
@@ -255,6 +321,7 @@ export function makeTunnel(options: TunnelOptions): Tunnel {
                     args = ['tunnel', '--no-autoupdate', 'run']
                     extra.TUNNEL_TOKEN = token
                 }
+                await stopStaleCloudflared(home, cmd, options.inspectProcess, options.killProcess)
                 state.running = true
                 state.error = undefined
                 loop = supervise(cmd, args, extra)
@@ -274,6 +341,13 @@ export function makeTunnel(options: TunnelOptions): Tunnel {
                 loop = undefined
             }
             current = undefined
+            if (kind === 'quick' || kind === 'cloudflare') {
+                const pid = activePid
+                activePid = undefined
+                if (pid !== undefined) await updateStore(home, saved => {
+                    if (saved.tunnelPid === pid) { delete saved.tunnelPid; delete saved.tunnelPath }
+                }).catch(() => {})
+            }
             if (kind === 'tailscale' && started) {
                 try {
                     const bin = options.which ? options.which('tailscale') : Bun.which('tailscale')
