@@ -1,19 +1,14 @@
 import { expect, test } from 'bun:test'
 import { chromium, expect as ui } from '@playwright/test'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { load } from '../config'
+import { launch } from './launch'
 import { serveAgent } from './web/server'
 
 test.skipIf(!process.env.OSMIUM_LIVE_TESTS)('gpt async questions work during and after a turn in the browser', async () => {
     const cwd = await mkdtemp('/tmp/osmium-acp-browser-')
-    const launcher = join(cwd, 'bridge.ts')
-    await Bun.write(launcher, `import config from ${JSON.stringify(join(import.meta.dir, '../config.ts'))}
-config.agent.model = 'codex/gpt-6-sol'
-config.agent.effort = 'low'
-config.agent.permissions = 'auto'
-await import(${JSON.stringify(join(import.meta.dir, 'index.ts'))})
-`)
-    const app = serveAgent({ port: 0, home: cwd, bridge: launcher })
+    const config = { ...load().agent, model: 'codex/gpt-6-sol', effort: 'low', permissions: 'auto' }
+    const app = serveAgent({ port: 0, home: cwd, launch: (options, emit) => launch({ ...options, config }, emit) })
     const browser = await chromium.launch()
     try {
         const page = await browser.newPage()

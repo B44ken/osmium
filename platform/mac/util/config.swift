@@ -32,7 +32,7 @@ private let home = URL(filePath: ("~/.osm/osm.yaml" as NSString).expandingTildeI
 // repo osm.yaml is tracked defaults; ~/.osm/osm.yaml is this machine's overrides and keys
 let cfg: Config = {
     let repo = URL(filePath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appending(path: "osm.yaml")
     return try! YAMLDecoder().decode(Config.self, from: Yams.dump(object: deep(read(repo), read(home))))
 }()

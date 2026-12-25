@@ -1,6 +1,6 @@
 import Foundation
 
-let logPath = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "log.txt").path
+let logPath = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appending(path: "log.txt").path
 freopen(logPath, "a", stdout)
 freopen(logPath, "a", stderr)
 setvbuf(stdout, nil, _IOLBF, 0)

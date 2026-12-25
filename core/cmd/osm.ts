@@ -9,9 +9,18 @@ const help = `osmium\n  osm term\n  osm edit PATH\n  osm web URL\n  osm agent`
 const types = ["term", "edit", "web", "agent"]
 const [sub, arg] = process.argv.slice(2)
 
+if (process.platform === 'win32' && sub === 'start') await (await import('../shell/open')).start(), process.exit(0)
+if (process.platform === 'win32' && sub === 'stop') await (await import('../shell/open')).stop(), process.exit(0)
 if((!types.includes(sub))) console.log(help), process.exit(0)
 
 const type = sub ?? "term"
+
+// windows has no swift shell: everything runs in the one-page webview instead
+if (process.platform === 'win32') {
+  const { open } = await import('../shell/open')
+  await open(type, arg)
+  process.exit(0)
+}
 
 const establish = async (): Promise<boolean> => {
   if (!await file(`/tmp/osm.fifo`).exists())
@@ -19,11 +28,11 @@ const establish = async (): Promise<boolean> => {
 
   try { await $`pgrep -a Osmium`.quiet(); return false }
   catch {
-    await $`swift build --package-path ${base}mac`.quiet().catch(p => {
+    await $`swift build --package-path ${base}platform/mac`.quiet().catch(p => {
       console.log(p.stdout.toString())
       process.exit(1)
     })
-    spawn([`${base}mac/.build/debug/Osmium`], { stdout: 'inherit' })
+    spawn([`${base}platform/mac/.build/debug/Osmium`], { stdout: 'inherit' })
     await sleep(500)
     return true
   }

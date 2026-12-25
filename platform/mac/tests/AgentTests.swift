@@ -9,7 +9,7 @@ private final class AgentServer {
 
     init() throws {
         try FileManager.default.createDirectory(at: home.appending(path: ".osm/chats"), withIntermediateDirectories: true)
-        let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let output = Foundation.Pipe()
         process.executableURL = URL(filePath: "/usr/bin/env")
         process.currentDirectoryURL = root

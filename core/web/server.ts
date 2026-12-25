@@ -31,13 +31,12 @@ const html = () => {
 
 type Sock = Bun.ServerWebSocket<{ lang: string; proc?: ChildProcess; writer?: StreamMessageWriter }>
 
-Bun.serve<{ lang: string }>({
-  port: 7223,
-  async fetch(req, server) {
+export const editor = {
+  async fetch(req: Request, server: Bun.Server<any>): Promise<Response | 'upgraded'> {
     const { pathname, searchParams } = new URL(req.url)
     if (pathname === "/lsp") {
-      const up = server.upgrade(req, { data: { lang: searchParams.get("lang")! } })
-      return new Response(null, { status: up ? 101 : 400 })
+      const up = server.upgrade(req, { data: { lang: searchParams.get("lang")!, handler: editor.websocket } as any })
+      return up ? "upgraded" : new Response(null, { status: 400 })
     }
     if (pathname === "/client.js")
       return new Response(await clientJS(), { headers: { "content-type": "text/javascript", "cache-control": "no-store" } })
@@ -55,12 +54,24 @@ Bun.serve<{ lang: string }>({
     open(ws: Sock) {
       if (!servers[ws.data.lang]) return ws.close(1008, `no lsp for ${ws.data.lang}`)
       const [cmd, ...args] = servers[ws.data.lang]
-      const proc = spawn(cmd, args, { stdio: ["pipe", "pipe", "inherit"] })
+      const proc = spawn(cmd, args, { windowsHide: true, stdio: ["pipe", "pipe", "inherit"] })
       new StreamMessageReader(proc.stdout!).listen(msg => ws.send(JSON.stringify(msg)))
       ws.data.proc = proc
       ws.data.writer = new StreamMessageWriter(proc.stdin!)
     },
-    message(ws: Sock, raw) { ws.data.writer!.write(JSON.parse(raw.toString())) },
+    message(ws: Sock, raw: string | Buffer) { ws.data.writer?.write(JSON.parse(raw.toString())) },
     close(ws: Sock) { ws.data.proc?.kill() },
   },
+}
+
+// this endpoint reads and writes any file, so only this machine's own pages may talk to it
+if (import.meta.main) Bun.serve<any>({
+  hostname: '127.0.0.1', port: 7223,
+  async fetch(req, server) {
+    const url = new URL(req.url), origin = req.headers.get('origin')
+    if (!['127.0.0.1:7223', 'localhost:7223'].includes(url.host) || (origin && origin !== url.origin)) return new Response('forbidden', { status: 403 })
+    const response = await editor.fetch(req, server)
+    return response === 'upgraded' ? undefined : response
+  },
+  websocket: editor.websocket,
 })

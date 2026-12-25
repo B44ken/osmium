@@ -1,0 +1,448 @@
+import { Terminal } from '@xterm/xterm'
+import { FitAddon } from '@xterm/addon-fit'
+import '@xterm/xterm/css/xterm.css'
+import './style.css'
+import type { Layout, Places, Saved } from './tabs'
+import { usageBars } from './usage-bars'
+
+type Type = Saved['type']
+type Tab = {
+    parent?: string // the agent that started this one
+    path: string; at: number // tabs stand in the order they were first opened, so one that comes back finds its place
+    id: string; type: Type; title: string; cwd: string; el: HTMLElement
+    focus(): void; font(size: number): void; close(): void; name?: string; label?: string; model?: string; busy?: boolean; unseen?: boolean
+    load?(): void   // an agent whose page, and so process, has not been started yet
+    revive?(): void // a terminal whose server went away
+}
+const settings: { home: string; mono: string; size: number; sizes: Record<string, number>; sidebar: { width: number; slidedelay: number; slideduration: number } } =
+    await fetch('/shell.json').then(r => r.json())
+const views = document.querySelector<HTMLElement>('#views')!, aside = document.querySelector('aside')!, edge = document.querySelector<HTMLElement>('#edge')!, list = aside.querySelector<HTMLElement>('.list')!, menu = document.querySelector('dialog')!
+document.documentElement.style.setProperty('--sidebar-width', `${settings.sidebar.width}px`)
+document.documentElement.style.setProperty('--slide-duration', `${settings.sidebar.slideduration}s`)
+const bars = usageBars(aside)
+
+let tabs: Tab[] = [], current: Tab | undefined, restored = false
+let events: WebSocket, places: Places = {}, sent = ''
+const tell = (message: object) => { if (events?.readyState === WebSocket.OPEN) events.send(JSON.stringify(message)) }
+const size = (type: Type) => settings.sizes[type] ?? settings.size
+const parent = (path: string) => path.replace(/[\\/][^\\/]*$/, '') || path
+const tilde = (path: string) => path.startsWith(settings.home) ? `~${path.slice(settings.home.length)}` : path
+
+// one dark, same palette as the mac app
+const theme = {
+    background: '#282c34', foreground: '#abb2bf', cursor: '#528bff', selectionBackground: '#3e4451',
+    black: '#1e2127', red: '#e06c75', green: '#98c379', yellow: '#d19a66', blue: '#61afef', magenta: '#c678dd', cyan: '#56b6c2', white: '#abb2bf',
+    brightBlack: '#5c6370', brightRed: '#e06c75', brightGreen: '#98c379', brightYellow: '#d19a66', brightBlue: '#61afef', brightMagenta: '#c678dd', brightCyan: '#56b6c2', brightWhite: '#ffffff',
+}
+
+function makeTerm(tab: Tab) {
+    const box = document.createElement('div')
+    box.className = 'term'
+    tab.el.append(box)
+    const term = new Terminal({ theme, scrollback: 10_000, fontSize: size('term'), fontFamily: `${JSON.stringify(settings.mono)}, Consolas, monospace` })
+    const fit = new FitAddon()
+    term.loadAddon(fit); term.open(box); fit.fit()
+    let socket: WebSocket
+    const send = (message: object) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)) }
+    const connect = () => {
+        const url = new URL('/term', location.href)
+        url.protocol = 'ws:'
+        url.search = new URLSearchParams({ cwd: tab.cwd, cols: String(term.cols), rows: String(term.rows) }).toString()
+        socket = new WebSocket(url)
+        socket.binaryType = 'arraybuffer'
+        socket.onopen = () => send({ size: [term.cols, term.rows] })
+        socket.onmessage = event => term.write(new Uint8Array(event.data))
+        // a clean exit closes the tab like the mac app; a lost server leaves the scrollback readable
+        socket.onclose = event => {
+            if (event.code === 1000) return remove(tab)
+            term.write('\r\n\x1b[31mterminal disconnected\x1b[0m\r\n')
+            // a new shell once the server is back. it clears the screen as it starts, so the old one is scrolled away first
+            tab.revive = () => { term.write(`${'\r\n'.repeat(term.rows)}\x1b[H`, connect) }
+        }
+    }
+    connect()
+    term.onData(input => send({ input }))
+    term.onResize(({ cols, rows }) => send({ size: [cols, rows] }))
+    term.parser.registerOscHandler(9, data => {
+        if (!data.startsWith('9;')) return false
+        tab.cwd = tab.title = tab.path = data.slice(2)
+        draw()
+        return true
+    })
+    const observer = new ResizeObserver(() => fit.fit())
+    observer.observe(box)
+    tab.focus = () => term.focus()
+    tab.font = value => { term.options.fontSize = value; fit.fit() }
+    tab.close = () => { observer.disconnect(); socket.onclose = null; socket.close(); term.dispose() }
+}
+
+function makeFrame(tab: Tab, src: string, sandbox?: string) {
+    const frame = document.createElement('iframe')
+    let loaded = false
+    frame.addEventListener('load', () => {
+        loaded = true
+        // our own pages share this origin, so shortcuts keep working while they have focus
+        try { listen(frame.contentWindow!) } catch {}
+        if (tab === current) tab.focus()
+    })
+    if (sandbox) frame.setAttribute('sandbox', sandbox)
+    frame.src = src
+    tab.el.append(frame)
+    // before it loads there is nothing to type into, and focus there would swallow the shell's shortcuts
+    tab.focus = () => { if (loaded) frame.contentWindow?.focus() }
+    tab.font = value => (frame.contentWindow as any).osmFont?.(value)
+    return frame
+}
+
+// loading the frame resumes the chat, so a stopped agent waits until its tab is first looked at
+function makeAgent(tab: Tab) {
+    tab.load = () => {
+        tab.load = undefined
+        makeFrame(tab, `/agent?${new URLSearchParams({ id: tab.id, cwd: tab.cwd, embedded: '1' })}`)
+    }
+    tab.close = () => void fetch(`/session?${new URLSearchParams({ id: tab.id, cwd: tab.cwd })}`, { method: 'DELETE' })
+}
+
+function makeWeb(tab: Tab, address: string) {
+    const bar = document.createElement('form'), input = document.createElement('input'), out = document.createElement('button')
+    bar.className = 'address'
+    input.placeholder = 'url'; input.setAttribute('aria-label', 'url'); input.spellcheck = false
+    out.type = 'button'; out.textContent = 'open in new window'
+    const note = document.createElement('p')
+    bar.append(input, out); tab.el.append(bar, note)
+    let frame: HTMLIFrameElement | undefined, shown = ''
+    const go = async (value: string) => {
+        value = value.trim()
+        if (!value) return
+        const local = /^file:\/\//i.test(value)
+        const url = local || /^https?:\/\//i.test(value) ? value : `${/^(localhost|127\.|\[::1\])/.test(value) ? 'http' : 'https'}://${value}`
+        shown = input.value = tab.title = tab.path = url
+        note.textContent = ''
+        frame?.remove(); frame = undefined
+        draw()
+        if (!local && !(await fetch('/framable', { method: 'POST', body: JSON.stringify({ url }) }).then(r => r.json())).ok) {
+            if (shown === url) note.textContent = 'this site refuses to be embedded in another page. use “open in new window”.'
+            return
+        }
+        if (shown !== url) return
+        // sites keep their own origin but cannot navigate the shell away
+        frame = makeFrame(tab, local ? `/local/${new URL(url).pathname.slice(1)}` : url,
+            local ? 'allow-scripts allow-forms allow-popups' : 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads')
+        tab.focus = focus
+    }
+    bar.onsubmit = event => { event.preventDefault(); void go(input.value) }
+    out.onclick = () => { if (/^https?:/i.test(shown)) window.open(shown, '_blank', 'noopener,noreferrer') }
+    // focus stays on the bar until the page is clicked, because shortcuts die inside other origins
+    const focus = () => input.focus()
+    tab.focus = focus
+    void go(address)
+}
+
+function add({ type, path, id, parent: from, at, label, name }: Saved) {
+    const el = document.createElement('section')
+    el.className = 'view'
+    el.inert = true
+    views.append(el)
+    const tab: Tab = { id, type, path, at, label, name, parent: from, el, title: path || (type === 'web' ? 'new page' : settings.home), focus() {}, font() {}, close() {},
+        cwd: type === 'edit' ? parent(path) : type === 'web' ? current?.cwd ?? settings.home : path || settings.home }
+    const after = tabs.findIndex(other => other.at > at)
+    tabs.splice(after < 0 ? tabs.length : after, 0, tab)
+    if (type === 'term') makeTerm(tab)
+    if (type === 'edit') makeFrame(tab, `/edit?${new URLSearchParams({ path })}`)
+    if (type === 'agent') makeAgent(tab)
+    if (type === 'web') makeWeb(tab, path)
+    return tab
+}
+
+function open(type: Type, path: string, id: string = crypto.randomUUID(), background = false, from?: string, name?: string) {
+    const existing = tabs.find(tab => tab.id === id)
+    // in the background it is an agent that is running again, which must not take the user from their tab
+    if (existing) { if (!background) return pick(existing); existing.load?.(); return draw() }
+    const place = places[id]
+    const tab = add({ type, path, id, name, parent: from ?? place?.parent, at: place?.at ?? Math.max(Date.now(), (tabs.at(-1)?.at ?? 0) + 1) })
+    if (background && current) { tab.load?.(); draw() } else pick(tab)
+}
+
+// a chat opened again brings the agents that were open under it, from windows since closed
+function reopen(chat: { id: string; cwd: string }) {
+    open('agent', chat.cwd, chat.id)
+    tell({ family: chat.id })
+}
+
+function pick(tab: Tab | undefined, unfold = true) {
+    current = tab
+    tab?.load?.()
+    for (let up = tab; unfold && up?.type === 'agent'; up = tabs.find(other => other.id === up!.parent)) closed.delete(up.parent ?? 'agents')
+    for (const other of tabs) {
+        const active = other === tab
+        other.el.classList.toggle('active', active); other.el.inert = !active
+        if (other.type === 'agent') activate(other)
+    }
+    if (tab) { tab.unseen = false; tab.focus() }
+    document.title = tab ? `${titled(tab)} · osmium` : 'osmium'
+    draw()
+    if (shown) void loadList()
+}
+const activate = (tab: Tab) => (tab.el.querySelector('iframe')?.contentWindow as any)?.osmActive?.(tab === current && !document.hidden)
+document.addEventListener('visibilitychange', () => tabs.filter(tab => tab.type === 'agent').forEach(activate))
+
+function remove(tab: Tab) {
+    if (tab.type === 'agent') places[tab.id] = { at: tab.at, parent: tab.parent }
+    tab.close(); tab.el.remove()
+    tabs = tabs.filter(other => other !== tab)
+    if (current === tab) pick(tabs.at(-1)); else draw()
+}
+
+window.addEventListener('message', event => {
+    if (event.origin !== location.origin) return
+    const tab = tabs.find(tab => tab.id === event.data?.agent)
+    if (!tab) return
+    if (event.data.ready) return activate(tab)
+    if (event.data.link) { if (/^https?:/i.test(event.data.link)) open('web', event.data.link); return }
+    tab.name = event.data.name; tab.label = event.data.title; tab.model = event.data.model; tab.busy = event.data.busy; tab.unseen = event.data.unseen && tab !== current
+    if (tab === current) document.title = `${titled(tab)} · osmium`
+    draw()
+})
+
+// sidebar
+type Entry = { name: string; path: string; isDir: boolean }
+// collapsed sections and agents, by heading or tab id
+const closed = new Set<string>()
+const toggle = (key: string) => { if (!closed.delete(key)) closed.add(key); draw() }
+const titled = (tab: Tab) => tab.label || (tab.name ? `${tab.name} · ` : '') + tilde(tab.title)
+// a model id without its provider and version: vercel/deepseek/deepseek-v4.1-flash is deepseek
+const brand = ({ model = '' }: Tab) => {
+    const id = model.split('/').at(-1)!.replace(/^claude-/, '')
+    return id === 'default' ? 'claude' : /^[a-z]+(-[a-z]{2,})*?(?=-?[a-z]?\d|\[|$)/i.exec(id)?.[0] ?? id
+}
+const children = (tab: Tab) => tabs.filter(other => other.parent === tab.id)
+const family = (tab: Tab): Tab[] => [tab, ...children(tab).flatMap(family)]
+const roots = () => tabs.filter(tab => tab.type === 'agent' && !tabs.some(other => other.id === tab.parent))
+const ordered = () => [...tabs.filter(tab => tab.type !== 'agent'), ...roots().flatMap(family)]
+let shown = false, dismissed = false, listing: { up: string | null; entries: Entry[] } | undefined, past: { id: string; title: string; cwd: string; name?: string }[] = []
+let renaming: Tab | undefined // the sidebar stays open, and is not redrawn, while a name is being typed
+let timer: ReturnType<typeof setTimeout> | undefined
+async function loadList(dir?: string) {
+    const tab = current
+    if (tab?.type === 'agent') {
+        const found = await fetch(`/chats?${new URLSearchParams({ cwd: tab.cwd })}`).then(r => r.json())
+        if (tab === current) { past = found; listing = undefined }
+    } else {
+        const found = await fetch(`/ls?${new URLSearchParams({ dir: dir ?? tab?.cwd ?? settings.home })}`).then(r => r.json())
+        if (tab === current) { listing = found; past = [] }
+    }
+    draw()
+}
+function sidebar(on: boolean) {
+    if (on === shown || renaming) return
+    shown = on
+    aside.classList.toggle('visible', on); aside.inert = !on
+    if (!on) edge.classList.remove('wide')
+    clearTimeout(timer)
+    if (on) timer = setTimeout(() => void loadList(), settings.sidebar.slidedelay * 1000)
+}
+// the server keeps what this window shows, for when it reloads or is opened again
+function save() {
+    if (!restored || events.readyState !== WebSocket.OPEN) return
+    const layout: Layout = { current: current?.id, folded: [...closed].filter(key => sections.includes(key) || tabs.some(tab => tab.id === key)),
+        tabs: tabs.map(({ id, type, path, at, parent, label, name }) => ({ id, type, path, at, parent, label, name })) }
+    const message = JSON.stringify({ save: layout })
+    if (message !== sent) events.send(sent = message)
+}
+function draw() {
+    save()
+    if (renaming) return
+    const row = (text: string, click: (event: MouseEvent) => void, kind = '') => {
+        const button = document.createElement('button'), label = document.createElement('span')
+        button.className = `row ${kind}`; label.textContent = text; button.append(label)
+        button.onmousedown = event => event.preventDefault() // keep focus, and so held keys, where they are
+        button.onclick = click
+        return button
+    }
+    // a collapsible heading and, while it is open, what is under it
+    const section = (name: string, rows: () => HTMLElement[]) => {
+        const head = row(name, () => toggle(name), 'heading')
+        head.setAttribute('aria-expanded', String(!closed.has(name)))
+        head.append(icon('chevron'))
+        return [head, ...(closed.has(name) ? [] : rows())]
+    }
+    const tabRow = (tab: Tab, depth = 0): HTMLElement[] => {
+        const item = row(titled(tab), event => event.detail === 2 ? rename(tab) : pick(tab), tab === current ? 'selected' : '')
+        item.title = [tab.name, tab.title].filter(Boolean).join(' · ')
+        item.dataset.tab = tab.id
+        const below = children(tab), folded = closed.has(tab.id)
+        item.style.marginLeft = `${depth * 16}px`
+        if (below.length) {
+            const fold = document.createElement('span')
+            fold.className = 'fold'; fold.title = folded ? 'show the agents it started' : 'hide the agents it started'
+            fold.setAttribute('aria-expanded', String(!folded))
+            if (folded) fold.append(icon('branch'), String(family(tab).length - 1)); else fold.append(icon('chevron'))
+            fold.onclick = event => { event.stopPropagation(); toggle(tab.id) }
+            item.append(fold)
+        }
+        // a folded agent also speaks for the ones it hides
+        const speaks = folded ? family(tab) : [tab], working = speaks.filter(t => t.busy), loud = working.length ? working : speaks.filter(t => t.unseen)
+        if (loud.length) {
+            const names = [...new Set(loud.map(brand))].filter(Boolean).join(' '), mark = document.createElement(names ? 'b' : 'i')
+            mark.textContent = names; mark.className = working.length ? 'busy' : ''
+            // rows are redrawn with every piece of a reply, so the glow picks up where it was
+            mark.style.animationDelay = `-${performance.now() % 2200}ms`
+            item.append(mark)
+        }
+        return [item, ...(folded ? [] : below.flatMap(child => tabRow(child, depth + 1)))]
+    }
+    const items = tabs.filter(tab => tab.type !== 'agent').flatMap(tab => tabRow(tab)), agents = roots(), files = listing
+    if (agents.length) items.push(...section('agents', () => agents.flatMap(tab => tabRow(tab))))
+    if (past.length) items.push(...section('past chats', () => past.map(chat => row(chat.name ? `${chat.name} · ${chat.title}` : chat.title, () => reopen(chat)))))
+    if (files) items.push(...section('files', () => [
+        ...(files.up ? [row('../', () => void loadList(files.up!), 'dim')] : []),
+        ...files.entries.map(e => row(e.isDir ? `${e.name}/` : e.name, () => e.isDir ? void loadList(e.path) : open('edit', e.path), e.isDir ? 'dim' : '')),
+    ]))
+    list.replaceChildren(...items)
+}
+function rename(tab: Tab) {
+    if (renaming) return
+    if (current !== tab || !list.querySelector(`[data-tab="${tab.id}"]`)) pick(tab)
+    sidebar(true)
+    const row = list.querySelector<HTMLElement>(`[data-tab="${tab.id}"]`)!, input = document.createElement('input')
+    input.className = 'rename'; input.value = titled(tab); input.setAttribute('aria-label', 'tab name'); input.spellcheck = false
+    input.style.marginLeft = row.style.marginLeft
+    row.replaceWith(input); renaming = tab
+    window.focus(); input.focus(); input.select()
+    const before = input.value
+    const finish = (save: boolean) => {
+        if (!renaming) return
+        renaming = undefined
+        const label = input.value.trim()
+        if (save && label !== before) {
+            tab.label = label
+            if (tab.type === 'agent') void fetch(`/agents/${tab.id}`, { method: 'PUT', body: label })
+        }
+        dismissed = false
+        document.title = `${titled(current!)} · osmium`
+        draw(); sidebar(false); current?.focus()
+    }
+    input.onkeydown = event => { if (event.key === 'Enter') finish(true); if (event.key === 'Escape') finish(false) }
+    input.onblur = () => finish(true)
+}
+const sections = ['agents', 'past chats', 'files']
+const icon = (name: 'chevron' | 'branch') => {
+    const span = document.createElement('span')
+    span.className = `icon ${name}`
+    span.innerHTML = name === 'chevron' ? '<svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg>'
+        : '<svg viewBox="0 0 16 16"><circle cx="4" cy="3" r="1.7"/><circle cx="4" cy="13" r="1.7"/><circle cx="12" cy="10" r="1.7"/><path d="M4 4.7v6.6M4 6c0 3 2 4 6.300 4"/></svg>'
+    return span
+}
+
+// new tab menu
+const kinds: { type: Type; label: string; key: string }[] = [
+    { type: 'term', label: 'terminal', key: 't' }, { type: 'agent', label: 'agent', key: 'a' },
+    { type: 'web', label: 'web', key: 'w' }, { type: 'edit', label: 'editor', key: 'e' },
+]
+const make = (type: Type) => {
+    menu.close()
+    const cwd = current?.cwd ?? settings.home
+    open(type, type === 'web' ? '' : type === 'edit' ? `${cwd}/untitled.txt` : cwd)
+}
+menu.append(...kinds.map(({ type, label, key }) => {
+    const button = document.createElement('button'), hint = document.createElement('kbd')
+    hint.textContent = key
+    button.append(label, hint); button.onclick = () => make(type)
+    return button
+}))
+menu.onkeydown = event => {
+    const buttons = [...menu.querySelectorAll('button')], at = buttons.indexOf(document.activeElement as HTMLButtonElement)
+    const offset = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+    if (offset) { event.preventDefault(); buttons[(at + offset + buttons.length) % buttons.length].focus(); return }
+    // by position, so it works with alt still held: alt+t t is a new terminal
+    const kind = kinds.find(({ key }) => event.code === `Key${key.toUpperCase()}`)
+    if (kind && !event.repeat && !event.ctrlKey) { event.preventDefault(); make(kind.type) }
+}
+menu.onclick = event => { if (event.target === menu) menu.close() } // the backdrop
+menu.oncancel = () => setTimeout(() => current?.focus())
+const showMenu = () => { sidebar(false); window.focus(); menu.showModal() }
+aside.querySelector<HTMLElement>('.new')!.onclick = showMenu
+
+// pages from other sites swallow the keyboard, so the left edge opens the sidebar by mouse too
+// while it is open the edge widens to cover the page, since frames also swallow the mouse leaving
+edge.onmousemove = event => {
+    if (!shown && event.clientX <= 6) { sidebar(true); edge.classList.add('wide') }
+    else if (shown && event.clientX > aside.getBoundingClientRect().right) sidebar(false)
+}
+aside.onmouseleave = event => { if (event.clientX > 6) sidebar(false) }
+document.documentElement.onmouseleave = () => { if (edge.classList.contains('wide')) sidebar(false) }
+
+const step = (offset: number) => { const all = ordered(); if (current) pick(all[(all.indexOf(current) + offset + all.length) % all.length]) }
+const bump = (delta: number) => {
+    const type = current?.type
+    if (!type || type === 'web') return
+    const next = settings.sizes[type] = Math.min(48, Math.max(6, size(type) + delta))
+    for (const tab of tabs) if (tab.type === type) tab.font(next)
+    void fetch('/font', { method: 'POST', body: JSON.stringify({ type, size: next }) })
+}
+const keys: Record<string, () => void> = {
+    KeyT: showMenu, KeyW: () => { if (current) remove(current) },
+    KeyR: () => { if (current) rename(current) },
+    BracketLeft: () => step(-1), BracketRight: () => step(1), Equal: () => bump(1), Minus: () => bump(-1),
+}
+function listen(target: Window) {
+    target.addEventListener('keydown', event => {
+        if (menu.open || renaming) { if (event.key === 'Alt') event.preventDefault(); return }
+        if (!event.altKey || event.ctrlKey) return // ctrl+alt is altgr, which types characters
+        if (event.key === 'Alt') { event.preventDefault(); if (!event.repeat && !dismissed) sidebar(true); return }
+        const action = keys[event.code]
+        if (!event.code.startsWith('Bracket')) { dismissed = true; sidebar(false) }
+        // the agent page handles this itself when focused; forward it when the shell has focus
+        if (event.code === 'KeyM' && target === window && current?.type === 'agent' && !event.repeat) {
+            event.preventDefault()
+            current.focus()
+            ;(current.el.querySelector('iframe')?.contentWindow as any)?.osmModels?.()
+        }
+        if (!action) return
+        event.preventDefault(); event.stopImmediatePropagation()
+        if (!event.repeat) action()
+    }, true)
+    target.addEventListener('keyup', event => {
+        if (event.key !== 'Alt') return
+        event.preventDefault(); dismissed = false; sidebar(false)
+    }, true)
+    // focus moving between our own frames is not leaving the window
+    target.addEventListener('blur', () => setTimeout(() => { if (!document.hasFocus()) { dismissed = false; sidebar(false) } }))
+}
+listen(window)
+aside.inert = true
+
+// the same tabs as last time: running agents reattach, stopped ones resume when picked, terminals start again in their directory
+function restore({ folded, tabs: kept, current: at }: Layout, running: string[]) {
+    for (const key of folded) closed.add(key)
+    for (const saved of kept) { const tab = add(saved); if (running.includes(tab.id)) tab.load?.() }
+    restored = true
+    pick(tabs.find(tab => tab.id === at) ?? tabs.at(-1), false)
+    // the server sends anything the cli queued right after this; otherwise start with a terminal
+    setTimeout(() => { if (!tabs.length) open('term', settings.home) }, 150)
+}
+
+// the window's id survives a reload, and goes with the window
+function connect() {
+    const url = new URL('/events', location.href)
+    url.protocol = 'ws:'
+    url.search = new URLSearchParams({ window: sessionStorage.window ?? '', held: restored ? '1' : '' }).toString()
+    events = new WebSocket(url)
+    events.onmessage = event => {
+        const message = JSON.parse(event.data)
+        if (message.window) {
+            sessionStorage.window = message.window
+            places = { ...message.places, ...places }
+            if (!restored) return restore(message.layout, message.running)
+            // the server is back: tell it what is here, and start new shells where the old ones died
+            sent = ''; save()
+            for (const tab of tabs) { const revive = tab.revive; tab.revive = undefined; revive?.() }
+        } else if (message.family) {
+            for (const saved of message.family as Saved[]) if (!tabs.some(tab => tab.id === saved.id)) add(saved)
+            draw()
+        } else if (message.usage) bars.show(message.usage)
+        else open(message.type, message.path, message.id, message.background, message.parent, message.name)
+    }
+    events.onclose = () => setTimeout(connect, 1000)
+}
+connect()

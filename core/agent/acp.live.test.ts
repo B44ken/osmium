@@ -3,34 +3,28 @@ import { EventEmitter, once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { msgIn, msgOut } from './proto'
+import { load } from '../config'
+import { launch } from './launch'
 
 // uses the real adapter and existing codex login. opt in to subscription usage.
 test.skipIf(!process.env.OSMIUM_LIVE_TESTS)('codex bridge: tools, resume, cancellation, and another turn', async () => {
     const cwd = await mkdtemp('/tmp/osmium-acp-test-')
-    const launcher = join(cwd, 'bridge.ts')
-    await Bun.write(launcher, `import config from ${JSON.stringify(join(import.meta.dir, '../config.ts'))}
-config.agent.effort = 'low'
-config.agent.permissions = 'ask'
-await import(${JSON.stringify(join(import.meta.dir, 'index.ts'))})
-`)
+    const config = { ...load().agent, effort: 'low', permissions: 'ask' }
     const boot = (resume = '') => {
         const events: msgOut[] = [], changed = new EventEmitter()
-        const proc = Bun.spawn([process.execPath, launcher, cwd, resume, 'codex/gpt-6-luna'], {
-            cwd, stdin: 'ignore', stdout: 'ignore', stderr: Bun.file(join(cwd, `bridge-${resume || 'new'}.log`)),
-            ipc: (event: msgOut) => { events.push(event); changed.emit('message') },
-        })
-        return { events, proc,
-            send: (message: msgIn) => proc.send(message),
+        const agent = launch({ cwd, resume, spec: 'codex/gpt-6-luna', config }, event => { events.push(event); changed.emit('message') })
+        return { events,
+            send: (message: msgIn) => agent.send(message),
             wait: async <T extends msgOut['t']>(t: T, after = 0): Promise<Extract<msgOut, { t: T }>> => {
                 for (;;) {
                     const found = events.slice(after).find(e => e.t === t)
                     if (found) return found as Extract<msgOut, { t: T }>
-                    await Promise.race([once(changed, 'message'), proc.exited.then(code => {
-                        throw new Error(`bridge exited ${code}; see ${cwd}`)
+                    await Promise.race([once(changed, 'message'), agent.exited.then(reason => {
+                        throw new Error(reason)
                     })])
                 }
             },
-            close: async () => { proc.kill(); expect(await proc.exited).toBe(0) },
+            close: () => agent.close(),
         }
     }
     let bridge = boot()
@@ -70,3 +64,22 @@ await import(${JSON.stringify(join(import.meta.dir, 'index.ts'))})
         await rm(cwd, { recursive: true })
     }
 }, 180_000)
+
+// uses the existing claude login
+test.skipIf(!process.env.OSMIUM_LIVE_TESTS)('a turn claude starts by itself reports its end', async () => {
+    const cwd = await mkdtemp('/tmp/osmium-acp-test-'), events: msgOut[] = []
+    const agent = launch({ cwd, spec: 'claude/haiku', config: { ...load().agent, effort: 'low', permissions: 'bypass' } }, event => { events.push(event) })
+    const wait = async (t: msgOut['t'], after = 0) => {
+        while (!events.slice(after).some(e => e.t === t)) await Bun.sleep(50)
+        return events.findIndex((e, i) => i >= after && e.t === t) + 1
+    }
+    try {
+        await wait('ready')
+        agent.send({ t: 'say', text: 'Run "sleep 5" in the shell as a background command, then end your turn right away. When you are notified that it finished, use a tool to list the files here, then say "all finished".' })
+        const prompted = await wait('end')
+        await wait('end', await wait('tool', prompted))
+    } finally {
+        await agent.close()
+        await rm(cwd, { recursive: true })
+    }
+}, 60_000)

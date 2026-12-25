@@ -7,6 +7,7 @@ font:
     edit: 14
     agent: 14
 window:
+  open: 'app'
   width: 900
   height: 600
   sidebar:
@@ -17,3 +18,4 @@ agent:
   permissions: 'auto'
   effort: 'xhigh'
   model: 'claude/opus'
+  loop: 10

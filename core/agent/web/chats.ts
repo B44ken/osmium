@@ -1,22 +1,38 @@
-import { rename } from "node:fs/promises"
-import { resolve } from "node:path"
-import type { PastChat, Row } from "./state"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { rename, rm, stat, utimes } from "node:fs/promises"
+import { basename, join, resolve } from "node:path"
+import type { PastChat, Row, State } from "./state"
 
-export type Stored = PastChat & { session: string; spec: string; rows: Omit<Row, "id">[] }
-export const toolLine = (name: string, input: Record<string, unknown> = {}) => {
-    const preview = ["command", "file_path", "path", "pattern", "url", "query"]
-        .map(key => input?.[key]).find(value => typeof value === "string") as string | undefined
-    return Array.from(preview ? `[${name}] ${preview.replaceAll('\n', ' ')}` : name).slice(0, 120).join('')
+export type Stored = PastChat & { session: string; spec: string; renamed?: string; rows: Omit<Row, "id">[]; queued?: State["queued"]; loop?: boolean; name?: string; parent?: string }
+// the arguments that say what a call does, so one reads best on its own; a description says more than its command, a search's pattern more than its path
+const mainArguments = ["description", "command", "file_path", "filePath", "notebook_path", "url", "query", "pattern", "path", "skill", "prompt"]
+const shown = (value: unknown) => typeof value === "string" ? value : JSON.stringify(value) ?? ""
+export const toolLine = (name: string, input: unknown = {}) => {
+    const named = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : undefined
+    const args = mainArguments.map(key => named?.[key]).find(value => typeof value === "string" && value) as string | undefined
+        ?? (named ? Object.entries(named).filter(([, value]) => value != null && value !== "").map(([key, value]) => `${key}: ${shown(value)}`).join(", ")
+            : shown(input ?? ""))
+    // one row whatever the arguments hold. the pane cuts it to its width, so this only bounds what is kept and what agents read
+    const line = Array.from((args ? `[${name}] ${args}` : name).replace(/\s+/g, " ").trim())
+    return line.length > 500 ? `${line.slice(0, 497).join("")}...` : line.join("")
 }
 export const atomicWrite = async (path: string, text: string) => {
     const temporary = `${path}.${crypto.randomUUID()}.tmp`
     await Bun.write(temporary, text)
-    await rename(temporary, path)
+    // windows refuses to replace a file while anything has it open, even for a moment to read it
+    for (let tries = 0; ; tries++) {
+        try { return await rename(temporary, path) }
+        catch (error) {
+            if (tries >= 40 || !['EPERM', 'EACCES', 'EBUSY'].includes((error as NodeJS.ErrnoException).code!)) { await rm(temporary, { force: true }); throw error }
+            await Bun.sleep(25)
+        }
+    }
 }
 
 // a fresh install has neither history directory; other filesystem errors still surface.
-async function files(pattern: string) {
-    try { return await Array.fromAsync(new Bun.Glob(pattern).scan()) }
+// scanning from a cwd keeps windows backslashes out of the glob, where they would be escapes.
+async function files(dir: string, pattern: string) {
+    try { return (await Array.fromAsync(new Bun.Glob(pattern).scan({ cwd: dir }))).map(name => join(dir, name)) }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error }
 }
 
@@ -24,7 +40,17 @@ export class Chats {
     constructor(readonly home: string) {}
     cwd(path: string) { return resolve(path === '~' || !path ? this.home : path.startsWith('~/') ? `${this.home}/${path.slice(2)}` : path) }
     file(id: string) { return Bun.file(`${this.home}/.osm/chats/${id}.json`) }
-    legacyDir(cwd: string) { return `${this.home}/.claude/projects/${this.cwd(cwd).replaceAll(/[/.]/g, '-')}` }
+    image(name: string) { return `${this.home}/.osm/chats/images/${name}` }
+    // synchronous, so a message never overtakes the one before it while its images are written
+    keep(url: string) {
+        const head = /^data:image\/(png|jpeg|gif|webp);base64,/.exec(url)
+        if (!head) throw new Error('not a png, jpeg, gif or webp image')
+        const name = `${crypto.randomUUID()}.${head[1]}`
+        mkdirSync(this.image(''), { recursive: true })
+        writeFileSync(this.image(name), Buffer.from(url.slice(head[0].length), 'base64'))
+        return name
+    }
+    legacyDir(cwd: string) { return `${this.home}/.claude/projects/${this.cwd(cwd).replaceAll(process.platform === 'win32' ? /[^a-zA-Z0-9]/g : /[/.]/g, '-')}` }
 
     async load(id: string, cwd: string): Promise<Stored | undefined> {
         if (await this.file(id).exists()) return this.file(id).json()
@@ -35,23 +61,47 @@ export class Chats {
     }
 
     async save(chat: Omit<Stored, 'title' | 'updated'>) {
-        const first = chat.rows.find(r => r.kind === 'user')
+        const sent = chat.rows.find(r => r.kind === 'user' || r.kind === 'peer'), first = sent ?? chat.queued?.[0]
         if (!first) return
-        const stored: Stored = { ...chat, title: Array.from(first.text).slice(0, 80).join(''), updated: new Date().toISOString(), rows: chat.rows.map(({ kind, text }) => ({ kind, text })) }
+        // claude cannot resume a session that nothing was ever said to
+        const stored: Stored = { ...chat, session: sent ? chat.session : '', title: Array.from(first.text || '[image]').slice(0, 80).join(''), updated: new Date().toISOString(), rows: chat.rows.map(({ kind, text, images }) => ({ kind, text, images })) }
         await atomicWrite(this.file(chat.id).name!, JSON.stringify(stored))
+    }
+
+    // the id can come straight off a url, so only one that stays in the folder is read
+    async stored(id: string): Promise<Stored | undefined> {
+        if (/^[\w-]+$/.test(id) && await this.file(id).exists()) return this.file(id).json()
+    }
+
+    // chats of agents that ran since then, the latest first: these can be found by name once stopped
+    async agents(since: number) {
+        const found = await Promise.all((await files(`${this.home}/.osm/chats`, '*.json')).map(async path => {
+            const ran = (await stat(path).catch(() => undefined))?.mtimeMs ?? 0
+            const chat: Stored | undefined = ran < since ? undefined : await Bun.file(path).json().catch(() => undefined)
+            return chat?.name ? { ran, chat: chat as Stored & { name: string } } : undefined
+        }))
+        return found.filter(entry => !!entry).sort((a, b) => b.ran - a.ran).map(entry => entry.chat)
+    }
+
+    // records when it last ran, without moving it up the past chats
+    async touch(id: string) { const now = new Date(); await utimes(this.file(id).name!, now, now).catch(() => {}) }
+
+    async amend(id: string, change: Partial<Stored>) {
+        const chat = await this.stored(id)
+        if (chat) await atomicWrite(this.file(id).name!, JSON.stringify({ ...chat, ...change }))
     }
 
     async list(cwd: string): Promise<PastChat[]> {
         const want = this.cwd(cwd)
         const ours: Stored[] = []
-        for (const path of await files(`${this.home}/.osm/chats/*.json`)) {
+        for (const path of await files(`${this.home}/.osm/chats`, '*.json')) {
             const chat: Stored = await Bun.file(path).json()
             if (chat.cwd === want) ours.push(chat)
         }
-        const taken = new Set(ours.map(c => c.id))
-        const past: PastChat[] = ours.map(({ id, title, cwd, updated }) => ({ id, title, cwd, updated }))
-        for (const path of await files(`${this.legacyDir(want)}/*.jsonl`)) {
-            const id = path.slice(path.lastIndexOf('/') + 1, -6)
+        const taken = new Set(ours.flatMap(chat => [chat.id, chat.session]))
+        const past: PastChat[] = ours.map(({ id, title, renamed, cwd, updated, name }) => ({ id, title: renamed || title, cwd, updated, name }))
+        for (const path of await files(this.legacyDir(want), '*.jsonl')) {
+            const id = basename(path, '.jsonl')
             if (taken.has(id)) continue
             const file = Bun.file(path)
             const first = records(await file.slice(0, 128 << 10).text())

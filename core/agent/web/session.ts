@@ -1,115 +1,287 @@
-import type { ServerWebSocket, Subprocess } from "bun"
-import type { msgIn, msgOut } from "../proto"
+import type { ServerWebSocket } from "bun"
+import type { msgIn, msgOut, Picture, Usage } from "../proto"
+import type { Agent, Launch } from "../launch"
+import { load } from "../../config"
 import { Chats, toolLine } from "./chats"
 import type { Command, Row, State } from "./state"
+import { primer } from "./peers"
 
-export type Client = ServerWebSocket<{ session: Session; viewing: boolean }>
+export type Client = ServerWebSocket<{ session: Session; viewing: boolean; drafting?: boolean }>
+const slash = ({ from, text }: State['queued'][number]) => !from && text.startsWith('/')
 export class Session {
     state: State
     session = ''
     spec = ''
+    parent?: string
     clients = new Set<Client>()
-    process!: Subprocess
+    agent!: Agent
     private ready = false
     private messageId?: string
+    private ended = false   // text after a finished turn starts its own row
     private queue: msgIn[] = []
+    private steering = new Map<string, { id: string; from: string; text: string; images?: string[] }>()
+    private held?: State['queued'][number]   // shown as sent while the agent starts, but not sent yet
+    private closing = false
     private saving = Promise.resolve()
+    private url = ''
+    private primed = false
+    private timer?: ReturnType<typeof setTimeout>
 
-    constructor(readonly id: string, readonly cwd: string, readonly chats: Chats) {
-        this.state = { id, cwd, rows: [], buttonState: 'send', ask: null, askq: null, unseen: false }
+    // wait is the minutes of quiet after which a looping agent is woken, 0 for never
+    constructor(readonly id: string, readonly cwd: string, readonly chats: Chats, readonly name = 'agent', private wait = load().agent.loop, parent?: string,
+        private onUsage?: (usage: Usage) => void, private onTurn?: (session: Session) => void) {
+        this.state = { id, name, title: '', cwd, rows: [], buttonState: 'send', ask: null, askq: null, unseen: false, loop: false, models: null, queued: [] }
+        this.parent = parent
     }
 
-    async start(bridge: string) {
+    async start(launch: Launch, url = '') {
+        this.url = url
         const stored = await this.chats.load(this.id, this.cwd)
         if (stored) {
-            this.session = stored.session; this.spec = stored.spec
+            this.session = stored.session; this.spec = stored.spec; this.state.title = stored.renamed ?? ''
+            this.parent = stored.parent ?? this.parent
             this.state.rows = stored.rows.map(row => ({ ...row, id: crypto.randomUUID() }))
+            this.state.queued = stored.queued ?? []
+            this.state.loop = !!stored.loop && this.wait > 0
         }
-        const proc = this.process = Bun.spawn([process.execPath, bridge, this.cwd, this.session, this.spec], {
-            cwd: this.cwd, stdin: 'ignore', stdout: 'ignore', stderr: 'pipe',
-            ipc: (event: msgOut) => this.handle(event),
-        })
-        const stderr = (async () => {
-            let tail = ''
-            for await (const chunk of proc.stderr.pipeThrough(new TextDecoderStream())) {
-                process.stderr.write(chunk)
-                tail = (tail + chunk).slice(-64 * 1024) // keep recent diagnostics without retaining a whole chat's logs
-            }
-            return tail.trim()
-        })()
-        // drain stderr before reporting exit so the final error and stack aren't lost.
-        Promise.all([proc.exited, stderr]).then(([code, details]) => {
+        this.agent = launch({ cwd: this.cwd, resume: this.session, spec: this.spec }, event => this.handle(event))
+        void this.agent.exited.then(reason => {
+            const cut = this.ready && this.state.buttonState !== 'send'   // no end comes for a turn cut off like this
             this.state.buttonState = 'send'
-            this.row('error', [`agent exited (code ${code})`, details].filter(Boolean).join('\n\n'))
+            this.state.ask = this.state.askq = null
+            this.requeue()
+            this.row('error', reason)
+            if (cut && !this.closing) this.save()
             this.publish()
         })
         return this
     }
 
-    row(kind: Row['kind'], text: string) { this.state.rows.push({ id: crypto.randomUUID(), kind, text }) }
+    row(kind: Row['kind'], text: string, id: string = crypto.randomUUID(), images?: string[]) { this.state.rows.push({ id, kind, text, images }) }
     publish() { for (const client of this.clients) client.send(JSON.stringify(this.state)) }
 
     command(command: Command, client: Client) {
+        if (command.t === 'draft') {   // only the wait cares, so no page is told
+            if (!!client.data.drafting !== command.on) { client.data.drafting = command.on; this.rest() }
+            return
+        }
+        if (command.t === 'unqueue') {
+            const at = this.state.queued.findIndex(message => message.id === command.id)
+            if (at >= 0) { this.state.queued.splice(at, 1); this.save(); this.publish() }
+            return
+        }
+        let images: string[] | undefined
+        if (command.t === 'say' && command.images?.length) {
+            try { images = command.images.map(url => this.chats.keep(url)) }
+            catch (error) {
+                this.row('user', command.text)
+                this.row('error', `not sent, an image could not be saved: ${error}`)
+                return this.publish()
+            }
+        }
+        // what the person says turns the loop on, and stopping them means stop
+        if (command.t === 'say') this.state.loop = this.wait > 0
+        if (command.t === 'stop' || command.t === 'cancel') { this.state.loop = false; this.save() }
         if (command.t === 'viewing') {
             client.data.viewing = command.active
             if (command.active) this.state.unseen = false
+        } else if (command.t === 'say' && this.ready && this.status === 'working' && !command.queue && !command.text.startsWith('/')) {
+            // steering joins the running turn: a normal user row at once, and older queued messages keep waiting
+            const id = crypto.randomUUID()
+            this.row('user', command.text, id, images)
+            this.steering.set(id, { id, from: '', text: command.text, images })
+            this.agent.send(this.say(command.text, this.pictures(images, command.text.length), true, id))
+        } else if (command.t === 'say' && (command.queue || command.text.startsWith('/') || this.status !== 'idle' || this.state.queued.some(message => !message.from))) {
+            // behind a running reply or an earlier message of theirs. one for an agent that has exited is kept for reopening
+            this.enqueue('', command.text, images)
+            if (!this.agent.alive) this.row('error', 'agent not running')
+            this.deliver()
         } else {
             if (command.t === 'say') {
-                this.row('user', command.text)
+                this.row('user', command.text, undefined, images)
                 this.state.buttonState = 'pending'
             }
             if (command.t === 'perm') this.state.ask = null
             if (command.t === 'answer' || command.t === 'cancel') this.state.askq = null
-            const message: msgIn = command.t === 'cancel' ? { t: 'stop' } : command
-            if (this.process.exitCode !== null) {
+            const message: msgIn = command.t === 'cancel' ? { t: 'stop' } : command.t === 'say' ? this.say(command.text, this.pictures(images, command.text.length)) : command
+            if (!this.agent.alive) {
                 this.state.buttonState = 'send'
                 this.row('error', 'agent not running')
-            } else if (this.ready) this.process.send(message)
-            else this.queue.push(message)
+            } else if (this.ready) this.agent.send(message)
+            else {
+                this.queue.push(message)
+                if (command.t === 'say') this.held = { id: this.state.rows.at(-1)!.id, from: '', text: command.text, images }
+            }
         }
+        if (command.t !== 'viewing') this.rest()
         this.publish()
     }
 
     private handle(event: msgOut) {
+        if (event.t === 'usage') return this.onUsage?.(event)
         switch (event.t) {
             case 'ready':
                 this.ready = true
-                for (const command of this.queue.splice(0)) this.process.send(command)
+                this.held = undefined
+                for (const command of this.queue.splice(0)) this.agent.send(command)
+                this.deliver()
                 break
-            case 'session': this.session = event.id; this.spec = event.spec; break
-            case 'reply': this.row('user', event.text); this.state.buttonState = 'pending'; break
+            case 'session': {
+                const switched = this.session === event.id && this.spec !== event.spec
+                this.session = event.id; this.spec = event.spec
+                if (switched) this.save()   // a resumed chat keeps the model it was switched to
+                break
+            }
+            case 'models': this.state.models = event.models; break
+            case 'reply': this.row('user', event.text); this.state.buttonState = 'pending'; this.state.loop = this.wait > 0; break
             case 'delta': {
-                this.state.buttonState = 'thinking'
+                // a notice outside a turn has no end event, so it must not look like a running reply
+                if (this.state.buttonState !== 'send') this.state.buttonState = 'thinking'
                 const text = event.think || event.response || ''
                 if (!text) break
                 const last = this.state.rows.at(-1)
-                if (last?.kind === 'assistant' && (!event.id || this.messageId === event.id)) last.text += text
+                if (last?.kind === 'assistant' && !this.ended && (!event.id || this.messageId === event.id)) last.text += text
                 else this.row('assistant', text)
                 this.messageId = event.id
+                this.ended = false
                 break
             }
-            case 'tool': this.state.buttonState = 'thinking'; this.row('tool', toolLine(event.name, event.input)); break
+            case 'tool': {
+                const text = toolLine(event.name, event.input), row = this.state.rows.findLast(r => r.id === event.id)
+                // arguments can follow their call's row, even after the turn has ended
+                if (row) row.text = text
+                else { this.state.buttonState = 'thinking'; this.row('tool', text, event.id) }
+                break
+            }
             case 'ask': this.state.ask = { id: event.id, name: event.name }; break
             case 'askq': this.state.buttonState = 'thinking'; this.state.askq = { id: event.id, title: event.title, questions: event.questions }; break
             case 'dismiss':
                 if (this.state.ask?.id === event.id) this.state.ask = null
                 if (this.state.askq?.id === event.id) this.state.askq = null
                 break
+            case 'steerFailed': {
+                const key = event.id ?? [...this.steering.keys()].at(-1)
+                const pending = key === undefined ? undefined : this.steering.get(key)
+                if (!pending) break
+                this.steering.delete(key!)
+                this.state.rows = this.state.rows.filter(row => row.id !== pending.id)
+                this.enqueue(pending.from, pending.text, pending.images, true)
+                this.deliver()
+                break
+            }
             case 'end': {
+                this.ended = true
                 this.state.buttonState = 'send'
                 if (![...this.clients].some(c => c.data.viewing)) this.state.unseen = true
                 if (event.error) this.row('error', event.message ?? 'turn failed')
-                const saved = { id: this.id, cwd: this.cwd, session: this.session, spec: this.spec, rows: structuredClone(this.state.rows) }
-                this.saving = this.saving.then(() => this.chats.save(saved))
+                this.save()
+                this.deliver()
+                this.onTurn?.(this)
                 break
             }
         }
+        this.rest()
         this.publish()
     }
 
+    get status() { return !this.agent.alive ? 'exited' : this.state.buttonState === 'send' ? 'idle' : 'working' }
+
+    // a message from another agent waits for the current turn, then starts one of its own. interrupt ends that turn now
+    receive(from: string, text: string, interrupt = false) {
+        const stop = interrupt && this.ready && this.status === 'working'   // checked first: delivering starts a turn
+        this.state.loop = this.wait > 0
+        const message = this.enqueue(from, text, undefined, interrupt)
+        if (stop) {
+            this.state.ask = this.state.askq = null   // stopping cancels whatever the turn was waiting on
+            this.agent.send({ t: 'stop' })
+        }
+        this.deliver()
+        this.rest()
+        this.publish()
+        return this.state.queued.includes(message) ? 'queued until it is ready' : 'delivered'
+    }
+
+    private enqueue(from: string, text: string, images?: string[], first = false) {
+        const message = { id: crypto.randomUUID(), from, text, images }
+        if (first) this.state.queued.unshift(message); else this.state.queued.push(message)
+        this.save()   // the agent or the app may be gone before any turn ends
+        return message
+    }
+
+    // what never reached the agent goes back to waiting
+    private requeue() {
+        const held = this.held
+        if (!held) return
+        this.held = undefined
+        this.state.rows = this.state.rows.filter(row => row.id !== held.id)
+        this.state.queued.unshift(held)
+        this.save()
+    }
+
+    // one prompt takes as many as read clearly together: a slash command goes alone, and the person's bare text never follows an agent's
+    private deliver() {
+        const { queued } = this.state
+        if (!queued.length || !this.ready || this.status !== 'idle') return
+        let count = 1
+        while (count < queued.length && !slash(queued[0]!) && !slash(queued[count]!) && (queued[count]!.from || !queued[count - 1]!.from)) count++
+        const batch = queued.splice(0, count)
+        for (const { from, text, images } of batch) this.row(from ? 'peer' : 'user', from ? `${from}: ${text}` : text, undefined, images)
+        this.state.buttonState = 'pending'
+        const parts = batch.map(({ from, text }) => from ? `[message from ${from}]\n${text}` : text)
+        // each message's images go right after its own text
+        this.agent.send(this.say(parts.join('\n\n'), batch.flatMap((message, i) => this.pictures(message.images, parts.slice(0, i + 1).join('\n\n').length))))
+        this.state.loop = this.wait > 0   // the agent may have ended it while these were waiting
+        this.save()   // or reopening the chat would send these again
+    }
+
+    // anything that happens starts the wait over
+    private rest() {
+        clearTimeout(this.timer)
+        if (this.state.loop && !this.closing) this.timer = setTimeout(() => this.wake(), this.wait * 60_000)
+    }
+
+    private wake() {
+        if ([...this.clients].some(client => client.data.drafting)) return this.rest()
+        // busy, or waiting on an answer: whatever ends that starts the wait over
+        if (!this.ready || this.status !== 'idle' || this.state.ask || this.state.askq) return
+        const text = `Continue any unfinished work that does not need an answer from the user. If nothing is left, end your loop: curl -X DELETE ${this.url}/agents/${this.name}/loop`
+        this.state.queued.push({ id: crypto.randomUUID(), from: 'osmium', text })
+        this.deliver()
+        this.publish()
+    }
+
+    endLoop() { this.state.loop = false; this.rest(); this.save(); this.publish() }
+
+    private pictures(names: string[] = [], at: number): Picture[] {
+        return names.map(name => ({ at, path: this.chats.image(name), mimeType: `image/${name.split('.')[1]}` }))
+    }
+
+    private say(text: string, images: Picture[], steer = false, id?: string): msgIn {
+        const primed = this.prime(text), shift = primed.length - text.length   // the primer goes in front, so the images move along
+        return { t: 'say', text: primed, images: images.length ? images.map(image => ({ ...image, at: image.at + shift })) : undefined,
+            ...(steer ? { steer: true } : {}), ...(id ? { id } : {}) }
+    }
+
+    private prime(text: string) {
+        if (this.primed || text.startsWith('/')) return text   // a slash command only works at the very start
+        this.primed = true
+        return primer(this.name, this.url, this.wait > 0) + text
+    }
+
+    // an empty title goes back to the default
+    rename(title: string) { this.state.title = title; this.save(); this.publish() }
+
+    private save() {
+        const saved = { id: this.id, cwd: this.cwd, name: this.name, parent: this.parent, session: this.session, spec: this.spec, renamed: this.state.title, loop: this.state.loop, rows: structuredClone(this.state.rows), queued: structuredClone(this.state.queued) }
+        // one failed save must not stop the later ones
+        this.saving = this.saving.then(() => this.chats.save(saved)).catch(error => console.error('could not save chat', this.id, error))
+    }
+
     async close() {
-        this.process.kill()
-        await this.process.exited
-        await this.saving
+        this.closing = true
+        clearTimeout(this.timer)   // a stopped agent is not woken
+        this.requeue()
+        this.save()   // mid-turn rows, the session id and the queue are kept as they are now
+        try { await this.agent.close() } finally { await this.saving }
     }
 }

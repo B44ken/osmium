@@ -1,17 +1,19 @@
 import { spawn } from 'node:child_process'
-import { once } from 'node:events'
+import { existsSync, readFileSync } from 'node:fs'
 import { Readable, Writable } from 'node:stream'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as acp from '@agentclientprotocol/sdk'
 import { z } from 'zod'
-import config from '../config'
-import type { Io, Question, Start } from './proto'
+import type { Backend, Io, Picture, Question, Start } from './proto'
 
 const agents = {
     claude: { package: 'claude-agent-acp', modes: { auto: 'auto', bypass: 'bypassPermissions', ask: 'default' } },
     codex: { package: 'codex-acp', modes: { auto: 'agent', bypass: 'agent-full-access', ask: 'read-only' } },
+    opencode: { package: '', modes: { auto: 'build', bypass: 'build', ask: 'build' } },
 }
+// opencode has no permission modes; its rules come from config instead
+const opencodeRules: Record<string, object> = { auto: {}, bypass: { permission: 'allow' }, ask: { permission: { edit: 'ask', bash: 'ask' } } }
 const ladder = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
 type CodexMeta = {
     asyncUserInput?: { itemId: string, questions: { title: string, options: string[] | null }[] }
@@ -51,21 +53,90 @@ export async function elicit(params: acp.CreateElicitationRequest, io: Io, signa
     return { action: 'accept', content }
 }
 
-export const start: Start = async ({ spec, resume }, io) => {
-    const [provider, model] = spec.split('/')
+type ToolUpdate = Extract<acp.SessionUpdate, { sessionUpdate: 'tool_call' | 'tool_call_update' }>
+// opencode titles a first report with the tool's name, or a shell's with its command. codex's kind stands in for a name, except where the title says more
+const toolName = (provider: string, { name, kind, title, _meta }: acp.ToolCall) =>
+    name ?? (provider === 'opencode' ? kind === 'execute' ? 'bash' : title
+        : _meta?.is_mcp_tool_call || kind === 'other' || kind === 'think' ? title : kind ?? title)
+// codex wraps some arguments, and for reads and edits sends none, only paths or a title
+function toolInput(provider: string, name: string, { rawInput, locations, content, title }: ToolUpdate) {
+    if (rawInput === undefined) {
+        const files = [...locations ?? [], ...content?.filter(c => c.type === 'diff') ?? []]
+        return [...new Set(files.map(f => f.path))].join(', ') || (title === name ? undefined : title)
+    }
+    const input = rawInput as any
+    if (provider !== 'codex') return input
+    if (input?.type === 'webSearch') return { query: input.query || input.action?.url || input.action?.query || input.action?.queries?.join(', ') }
+    return input?.arguments !== undefined && !input.command ? input.arguments : input
+}
+// claude reports a call before it has written the arguments. later reports of it carry the same id here, to fill in its row
+export function toolEvents(provider: string) {
+    const calls = new Map<string, { id: string, name: string }>()
+    return (update: ToolUpdate) => {
+        if (update.sessionUpdate === 'tool_call') calls.set(update.toolCallId, { id: crypto.randomUUID(), name: toolName(provider, update) })
+        else if (update.rawInput === undefined) return
+        const call = calls.get(update.toolCallId)
+        return call && { t: 'tool' as const, ...call, input: toolInput(provider, call.name, update) }
+    }
+}
+
+// the five-hour plan window of claude's quota snapshot, in the shape the sidebar shows
+export function fiveHour(status: any): { percent: number, resets: number } | undefined {
+    const meter = status?.pools?.find((p: any) => p?.poolId === 'plan')?.meters?.find((m: any) => m?.meterId === 'five_hour')
+    const percent = meter?.usedPercent, resets = typeof meter?.resetsAt === 'string' ? Date.parse(meter.resetsAt) : NaN
+    return typeof percent === 'number' && Number.isFinite(percent) && Number.isFinite(resets) ? { percent, resets } : undefined
+}
+
+// text and images take turns, so each image stays with the words it came with. a text block of only spaces is refused
+export function promptContent(text: string, images: Picture[]) {
+    const content: acp.ContentBlock[] = []
+    let from = 0
+    for (const { at, path, mimeType } of images) {
+        const before = text.slice(from, at)
+        if (before.trim()) content.push({ type: 'text', text: before })
+        content.push({ type: 'image', data: readFileSync(path, 'base64'), mimeType })
+        from = at
+    }
+    const rest = text.slice(from)
+    if (rest.trim() || !content.length) content.push({ type: 'text', text: rest })
+    return content
+}
+
+export const start: Start = async ({ cwd, spec, resume, config, stderr }, io) => {
+    const [provider, ...rest] = spec.split('/'), model = rest.join('/')   // opencode's own model ids contain slashes
     const agent = agents[provider as keyof typeof agents]
-    if (!agent) throw new Error(`unsupported agent: ${provider}; use claude/model or codex/model`)
-    const mode = agent.modes[config.agent.permissions as keyof typeof agent.modes]
+    if (!agent) throw new Error(`unsupported agent: ${provider}; use claude/model, codex/model or opencode/model`)
+    const mode = agent.modes[config.permissions as keyof typeof agent.modes]
     if (!mode) throw new Error('agent.permissions must be auto, ask, or bypass')
-    const entry = join(dirname(fileURLToPath(import.meta.resolve(`@agentclientprotocol/${agent.package}/package.json`))), 'dist/index.js')
-    const proc = spawn('node', [entry], { stdio: ['pipe', 'pipe', 'inherit'], cwd: process.cwd() })
-    const exited = once(proc, 'exit')
+    if (!existsSync(cwd)) throw new Error(`no such directory: ${cwd}`)
+    const folder = (name: string) => dirname(fileURLToPath(import.meta.resolve(`${name}/package.json`)))
+    const command = provider === 'opencode' ? [join(folder('opencode-ai'), 'bin/opencode.exe'), 'acp']   // named .exe on every platform
+        : ['node', join(folder(`@agentclientprotocol/${agent.package}`), 'dist/index.js')]
+    const env = provider === 'opencode' ? { OPENCODE_CONFIG_CONTENT: JSON.stringify(opencodeRules[config.permissions]) } : {}
+    const proc = spawn(command[0]!, command.slice(1), { windowsHide: true, env: { ...process.env, ...env }, stdio: 'pipe', cwd })
+    proc.stderr.setEncoding('utf8').on('data', stderr)
+    proc.stdin.on('error', () => {})   // a dead adapter is reported by its exit
     let closing = false
-    let running = false, detached = false, threadStatus = ''
-    let questions = new AbortController()
-    proc.on('exit', (code, signal) => {
-        if (!closing) throw new Error(`${provider} adapter exited (${signal ?? code})`)
+    const { promise: died, reject: die } = Promise.withResolvers<never>()
+    died.catch(() => {})
+    // close follows exit once stderr has drained, so its last words are included
+    const exited = new Promise<void>(resolve => {
+        proc.once('error', error => { die(error); resolve() })
+        proc.once('close', (code, signal) => { if (!closing) die(new Error(`${provider} adapter exited (${signal ?? code})`)); resolve() })
     })
+    const shutdown = async () => {
+        closing = true
+        proc.stdin.end()
+        const timer = setTimeout(() => proc.kill(), 3000)
+        await exited
+        clearTimeout(timer)
+        connection.close()
+    }
+    let prompts = 0, detached = false, threadStatus = ''
+    let promptError: unknown
+    let unprompted = false   // claude starts turns by itself, such as when a background command finishes; no prompt reports their end
+    let questions = new AbortController()
+    const tool = toolEvents(provider!)
     const connection = acp.client({ name: 'osmium' })
         .onNotification(acp.methods.client.session.update, ({ params: { update } }) => {
             const meta = update._meta?.codex as CodexMeta | undefined
@@ -80,18 +151,34 @@ export const start: Start = async ({ spec, resume }, io) => {
                 threadStatus = meta.threadStatus.type
                 if (detached && threadStatus === 'idle') {
                     detached = false
-                    io.chat({ t: 'end', error: false })
+                    io.chat({ t: 'end', error: false }); void quota()
                 }
             }
+            if (!(prompts || detached) && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(update.sessionUpdate)) unprompted = true
             switch (update.sessionUpdate) {
+                case 'usage_update':   // only the one that closes a turn has a cost
+                    if (!unprompted || prompts || detached || !update.cost) break
+                    unprompted = false
+                    io.chat({ t: 'end', error: false }); void quota()
+                    break
                 case 'agent_message_chunk':
                 case 'agent_thought_chunk':
                     if (update.content.type === 'text') io.chat({ t: 'delta',
                         id: update.messageId ? `${update.sessionUpdate}:${update.messageId}` : undefined,
                         [update.sessionUpdate === 'agent_message_chunk' ? 'response' : 'think']: update.content.text })
                     break
-                case 'tool_call': io.chat({ t: 'tool', name: update.name ?? update.kind ?? update.title, input: update.rawInput }); break
+                case 'tool_call':
+                case 'tool_call_update': {
+                    const event = tool(update)
+                    if (event) io.chat(event)
+                    break
+                }
             }
+        })
+        .onNotification('quota/status_update', (params: unknown) => params, ({ params }) => {
+            if (provider !== 'claude') return
+            const value = fiveHour(params)
+            if (value) io.chat({ t: 'usage', provider: 'claude', ...value })
         })
         .onRequest(acp.methods.client.session.requestPermission, async ({ params, signal }) => {
             const allow = await io.ask({ t: 'ask', name: params.toolCall.title ?? 'tool', input: params.toolCall.rawInput }, signal)
@@ -102,23 +189,71 @@ export const start: Start = async ({ spec, resume }, io) => {
         .onRequest(acp.methods.client.elicitation.create, ({ params, signal }) => elicit(params, io, signal, provider!))
         .connect(acp.ndJsonStream(Writable.toWeb(proc.stdin), Readable.toWeb(proc.stdout) as unknown as ReadableStream<Uint8Array>))
     const remote = connection.agent
-    let sessionId: string
-    const say = async (text: string) => {
-        const params: acp.PromptRequest = { sessionId, prompt: [{ type: 'text', text }] }
-        if (running) {
-            const result = await remote.request<{ outcome: string }>('_session/steering', params)
-            if (result.outcome === 'failed') throw new Error('could not deliver the answer')
+    // a failed quota read only costs the bar its freshness; it must never disturb the turn
+    const quota = async () => {
+        if (provider !== 'claude') return
+        try {
+            const value = fiveHour(await remote.request<unknown>('quota/status', {}))
+            if (value) io.chat({ t: 'usage', provider: 'claude', ...value })
+        } catch (error) { io.log('quota error', String(error)) }
+    }
+    // a request cut off because the agent is gone is not a failed turn: the next queued message would follow it in and be lost. died reports it
+    const orDied = <T>(request: Promise<T>) => request.catch(error => {
+        // claude's adapter outlives the claude process under it, but that session is gone for good
+        if (error.code === -32002 || /start a new session/.test(error.message)) { die(error); proc.kill() }
+        else if (!connection.signal.aborted) throw error
+        return died
+    })
+    // the pipe can close before the exit is known. one with no exit to follow is reported anyway
+    void connection.closed.then(() => { if (!closing) setTimeout(() => { die(new Error(`${provider} adapter closed its connection`)); proc.kill() }, 3000) })
+    let sessionId: string, takesImages: boolean | undefined
+    const steerFailed = (error: unknown) => Object.assign(new Error(error instanceof Error ? error.message : String(error)), { steer: true })
+    const once = async (params: acp.PromptRequest) => {
+        prompts++; unprompted = false
+        // cleared before end goes out: its handler sends the next queued message, which must be a prompt and not a steer
+        const result = await orDied(remote.request(acp.methods.agent.session.prompt, params)).finally(() => { prompts-- })
+        io.chat({ t: 'end', error: result.stopReason !== 'end_turn' && result.stopReason !== 'cancelled', message: result.stopReason })
+        void quota()
+    }
+    // opencode has no steering request: a second prompt joins the running turn, and both end together
+    const counted = async (params: acp.PromptRequest) => {
+        prompts++; unprompted = false
+        let result: { stopReason: string } | undefined, failure: unknown
+        try { result = await orDied(remote.request(acp.methods.agent.session.prompt, params)) }
+        catch (error) { failure = error }
+        prompts--
+        if (failure) {
+            if (prompts) { promptError ??= failure; return }
+            const error = promptError ?? failure; promptError = undefined
+            throw error
+        }
+        if (prompts) return
+        if (promptError) { const error = promptError; promptError = undefined; throw error }
+        io.chat({ t: 'end', error: result!.stopReason !== 'end_turn' && result!.stopReason !== 'cancelled', message: result!.stopReason })
+        void quota()
+    }
+    const say = async (text: string, images: Picture[] = [], steer = false) => {
+        if (images.length && !takesImages) throw new Error(`${provider} cannot take images, so the message was not sent`)
+        const params: acp.PromptRequest = { sessionId, prompt: promptContent(text, images) }
+        if (steer && (prompts || detached)) {
+            if (provider === 'opencode') { await counted(params); return }
+            const request = provider === 'claude'
+                ? { ...params, _meta: { steering: { idleBehavior: 'promptRequired' } } } as acp.PromptRequest
+                : params
+            let result: { outcome: string }
+            try { result = await orDied(remote.request<{ outcome: string }>('_session/steering', request)) }
+            catch (error) { throw steerFailed(error) }
+            if (result.outcome === 'injected') return
+            // the turn ended just before this came. its end already went out, so the message goes back to start a turn of its own
+            if (result.outcome === 'promptRequired') throw steerFailed(new Error('the turn had ended'))
             if (result.outcome === 'startedNewTurn') {
                 detached = threadStatus !== 'idle'
-                if (!detached) io.chat({ t: 'end', error: false })
+                if (!detached) { io.chat({ t: 'end', error: false }); void quota() }
+                return
             }
-            return
+            throw steerFailed(new Error('could not deliver the answer'))
         }
-        running = true
-        try {
-            const result = await remote.request(acp.methods.agent.session.prompt, params)
-            io.chat({ t: 'end', error: result.stopReason !== 'end_turn' && result.stopReason !== 'cancelled', message: result.stopReason })
-        } finally { running = false }
+        return provider === 'opencode' ? counted(params) : once(params)
     }
     const askAsync = async (request: NonNullable<CodexMeta['asyncUserInput']>) => {
         const fields = request.questions.map((q, i) => ({ id: String(i), question: q.title,
@@ -127,14 +262,15 @@ export const start: Start = async ({ spec, resume }, io) => {
         if (answers === undefined) return
         const text = fields.map(q => `${q.question}\n${answers === null ? '(skipped)' : [answers[q.id]].flat().join(', ')}`).join('\n\n')
         io.chat({ t: 'reply', text })
-        await say(text)
+        await say(text, [], true)
     }
-    try {
-        await remote.request(acp.methods.agent.initialize, {
+    const setup = async (): Promise<Backend> => {
+        const { agentCapabilities } = await remote.request(acp.methods.agent.initialize, {
             protocolVersion: acp.PROTOCOL_VERSION, clientInfo: { name: 'osmium', version: '0.1' },
             clientCapabilities: { elicitation: { form: {} } },
         })
-        const params: acp.NewSessionRequest = { cwd: process.cwd(), mcpServers: [] }
+        takesImages = agentCapabilities?.promptCapabilities?.image
+        const params: acp.NewSessionRequest = { cwd, mcpServers: [] }
         const session = resume
             ? { ...await remote.request(acp.methods.agent.session.resume, { ...params, sessionId: resume }), sessionId: resume }
             : await remote.request(acp.methods.agent.session.new, params)
@@ -143,35 +279,56 @@ export const start: Start = async ({ spec, resume }, io) => {
         const set = async (configId: string, value: string) => {
             options = (await remote.request(acp.methods.agent.session.setConfigOption, { sessionId, configId, value })).configOptions
         }
-        await set('model', model!)
+        const choices = (option: acp.SessionConfigOption | undefined) => option?.type === 'select'
+            ? option.options.flatMap(o => 'options' in o ? o.options : [o]) : []
+        // each model publishes its own effort ladder, so this is redone whenever the model changes
+        const models = choices(options.find(o => o.id === 'model'))
+        // no model means the provider's default, and opencode/big-pickle is short for opencode/opencode/big-pickle
+        if (model) await set('model', models.some(o => o.value === model) ? model : models.find(o => o.value.endsWith(`/${model}`))?.value ?? model)
         await set('mode', mode)
-        const effort = options.find(o => o.category === 'thought_level')
-        if (effort?.type === 'select') {
-            const values = effort.options.flatMap(o => 'options' in o ? o.options : [o]).map(o => o.value)
+        const setEffort = async () => {
+            const effort = options.find(o => o.category === 'thought_level')
+            if (effort?.type !== 'select') return
+            const values = choices(effort).map(o => o.value)
             const supported = values.filter(v => ladder.includes(v))
-            const distance = (v: string) => Math.abs(ladder.indexOf(v) - ladder.indexOf(config.agent.effort))
-            await set(effort.id, values.includes(config.agent.effort) ? config.agent.effort
+            const distance = (v: string) => Math.abs(ladder.indexOf(v) - ladder.indexOf(config.effort))
+            await set(effort.id, values.includes(config.effort) ? config.effort
                 : supported.reduce((a, b) => distance(b) < distance(a) ? b : a))
         }
+        const sendModels = () => {
+            const option = options.find(o => o.id === 'model')
+            if (option?.type === 'select') io.chat({ t: 'models', models: { current: option.currentValue,
+                list: choices(option).map(({ value, name }) => ({ value, name })) } })
+        }
+        await setEffort()
         io.chat({ t: 'session', id: sessionId, spec })
+        sendModels()
+        void quota()
         return {
+            died,
             say,
+            model: async (value: string) => {
+                await set('model', value)
+                // some models lack a permission mode and drop it; restore ours once it is offered again
+                const current = options.find(o => o.id === 'mode')
+                if (current?.type === 'select' && current.currentValue !== mode && choices(current).some(o => o.value === mode)) await set('mode', mode)
+                await setEffort()
+                io.chat({ t: 'session', id: sessionId, spec: `${provider}/${value}` })
+                sendModels()
+            },
             stop: () => {
                 questions.abort(); questions = new AbortController()
-                return remote.notify(acp.methods.agent.session.cancel, { sessionId })
+                return orDied(remote.notify(acp.methods.agent.session.cancel, { sessionId }))
             },
             close: async () => {
                 closing = true
                 questions.abort()
-                try { await remote.request(acp.methods.agent.session.close, { sessionId }) }
-                finally { proc.stdin.end(); await exited; connection.close() }
+                // ask politely, but never let a stuck agent hold up closing its tab
+                await Promise.race([remote.request(acp.methods.agent.session.close, { sessionId }).catch(() => {}), exited, new Promise(resolve => setTimeout(resolve, 3000))])
+                await shutdown()
             },
         }
-    } catch (error) {
-        closing = true
-        proc.stdin.end()
-        await exited
-        connection.close()
-        throw error
     }
+    try { return await Promise.race([setup(), died]) }
+    catch (error) { await shutdown(); throw error }
 }

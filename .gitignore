@@ -3,5 +3,6 @@
 osm.fifo
 log.txt
 node_modules
-mac/.build
-Package.resolvedlog.txt
+.tools
+platform/win/build
+platform/mac/.build

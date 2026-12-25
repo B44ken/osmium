@@ -1,26 +1,30 @@
 import { writeSync } from "node:fs"
+import type { load } from "../config"
 
+export type Models = { current: string, list: { value: string, name: string }[] }
 export type msgOut =
+    | { t: "models", models: Models }
     | { t: "ready" }
     | { t: "dismiss", id: string }
     | { t: "reply", text: string }
     | { t: "delta", id?: string, think?: string, response?: string }
-    | { t: "tool", name: string, input: any }
+    | { t: "tool", id?: string, name: string, input: any }   // the same id again replaces that call's row
     | { t: "end", error: boolean, message?: string }
     | { t: "ask", id: string, name: string, title?: string, input: any }
     | { t: "askq", id: string, title?: string, questions: Question[] }
+    | { t: "steerFailed", id?: string }
     | { t: "session", id: string, spec: string }   // native session id, so the app can resume this chat later
+    | { t: "usage", provider: "claude", percent: number, resets: number }
 
-export const log = (...a: any[]) => { writeSync(2, `[bridge ${new Date().toISOString()}] ${a.map(x => typeof x === "string" ? x : JSON.stringify(x)).join(" ")}\n`) }
-export const chat = (o: msgOut) => {
-    if (o.t !== "delta") log("out", o)
-    if (process.send) process.send(o)
-    else writeSync(1, JSON.stringify(o) + "\n")
-}
+export type Usage = Extract<msgOut, { t: "usage" }>
 
+export const log = (...a: any[]) => { writeSync(2, `[agent ${new Date().toISOString()}] ${a.map(x => typeof x === "string" ? x : JSON.stringify(x)).join(" ")}\n`) }
+
+export type Picture = { at: number, path: string, mimeType: string }   // at: how far into the text it belongs
 export type msgIn =
-    | { t: "say", text: string }
+    | { t: "say", text: string, images?: Picture[], steer?: boolean, id?: string }
     | { t: "stop" }
+    | { t: "model", value: string }
     | { t: "perm", id: string, allow: boolean }
     | { t: "answer", id: string, answers: Answers }
 
@@ -31,6 +35,6 @@ export type Ask = {
     (o: { t: "askq", title?: string, questions: Question[] }, signal: AbortSignal): Promise<Answers>
 }
 
-export type Io = { chat: typeof chat, log: typeof log, ask: Ask }
-export type Backend = { say: (text: string) => Promise<void>, stop: () => Promise<void>, close: () => Promise<void> }
-export type Start = (opts: { spec: string, resume?: string }, io: Io) => Promise<Backend>
+export type Io = { chat: (o: msgOut) => void, log: typeof log, ask: Ask }
+export type Backend = { say: (text: string, images?: Picture[], steer?: boolean) => Promise<void>, stop: () => Promise<void>, model: (value: string) => Promise<void>, close: () => Promise<void>, died: Promise<never> }   // died rejects if the agent goes away by itself
+export type Start = (opts: { cwd: string, spec: string, resume?: string, config: ReturnType<typeof load>["agent"], stderr: (text: string) => void }, io: Io) => Promise<Backend>

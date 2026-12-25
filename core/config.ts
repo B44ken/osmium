@@ -4,8 +4,8 @@ import { homedir } from 'node:os'
 
 type Cfg = {
     font: { mono: string; sans: string; size: number; sizes: Record<string, number> }
-    agent: { permissions: string; effort: string; model: string }
-    window: { width: number; height: number; sidebar: { width: number; slidedelay: number; slideduration: number } }
+    agent: { permissions: string; effort: string; model: string; loop: number }
+    window: { open: 'app' | 'browser'; width: number; height: number; sidebar: { width: number; slidedelay: number; slideduration: number } }
 }
 
 const deep = (base: any, over: any): any => {

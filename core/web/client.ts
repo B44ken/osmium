@@ -17,11 +17,13 @@ declare global {
 
 const fontComp = new Compartment()
 const fontTheme = (size: number) =>
-    EditorView.theme({ '&': { fontSize: `${size}px` }, '.cm-scroller': { fontFamily: window.FONT.mono } })
+    EditorView.theme({ '&': { fontSize: `${size}px` }, '.cm-scroller': { fontFamily: `${JSON.stringify(window.FONT.mono)}, Consolas, monospace` } })
 
-const path = new URLSearchParams(location.search).get("path") ?? "/tmp/untitled.ts"
+const path = new URLSearchParams(location.search).get("path")?.replaceAll('\\', '/') ?? "/tmp/untitled.ts"
 const ext = path.slice(path.lastIndexOf(".") + 1)
 const dir = path.slice(0, path.lastIndexOf("/"))
+// windows paths start with a drive letter, and a file uri needs a slash before it
+const uri = (p: string) => 'file://' + encodeURI(p.startsWith('/') ? p : '/' + p)
 
 // lsp language ids, not file extensions: this is what `textDocument/didOpen` must carry, and it is
 // also what server.ts keys its language servers on — so the mapping lives here only
@@ -43,7 +45,7 @@ const lang = await language?.load()
 // an extension with no server gets no socket at all — opening one only to be closed 1008 leaves a
 // half-wired client that then writes didOpen into a dead socket
 const ls = id ? languageServer({
-    serverUri: `ws://${location.host}/lsp?lang=${id}`, rootUri: `file://${dir}`, documentUri: `file://${path}`, languageId: id, workspaceFolders: [{ name: dir, uri: `file://${dir}` }]
+    serverUri: `ws://${location.host}/lsp?lang=${id}`, rootUri: uri(dir), documentUri: uri(path), languageId: id, workspaceFolders: [{ name: dir, uri: uri(dir) }]
 }) : []
 
 const save = (view: EditorView) =>

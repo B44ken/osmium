@@ -1,15 +1,40 @@
 // a real child process replaying the provider protocol, without model calls or credentials.
 import type { msgIn, msgOut } from "../../proto"
 const emit = (event: msgOut) => process.send!(event)
+const session = process.argv[3] || 'backend-session'
+const models = (current: string) => emit({ t: 'models', models: { current, list: [{ value: 'small', name: 'Small' }, { value: 'large', name: 'Large' }] } })
 const end = () => emit({ t: 'end', error: false })
 const delta = (response: string) => emit({ t: 'delta', response })
+// each allow streams the next piece, so a test can look at a reply that has only partly arrived
+const pieces: string[] = []
+const stream = () => { delta(pieces.shift()!); if (pieces.length) emit({ t: 'ask', id: 'table', name: 'Read', input: {} }); else end() }
 
 process.on('message', async (message: msgIn) => {
     if (message.t === 'stop') { delta('stopped'); end(); return }
-    if (message.t === 'perm') { delta(message.allow ? 'allowed' : 'denied'); end(); return }
+    if (message.t === 'perm') {
+        if (message.id === 'table') { stream(); return }
+        if (message.id === 'tools') {
+            const long = { t: 'tool', id: 'one', name: 'PowerShell', input: { command: `echo start\necho ${'long '.repeat(200)}` } } as const
+            emit({ t: 'tool', id: 'two', name: 'Grep', input: { pattern: 'needle', path: '/tmp' } }); emit(long)
+            end(); emit(long); return
+        }
+        delta(message.allow ? 'allowed' : 'denied'); end(); return
+    }
     if (message.t === 'answer') { delta(JSON.stringify(message.answers)); end(); return }
+    if (message.t === 'model') { emit({ t: 'session', id: session, spec: `fixture/${message.value}` }); models(message.value); delta('model notice'); return }
     if (message.t !== 'say') return
-    switch (message.text) {
+    if (message.steer) {
+        if (message.text.includes('steer fails')) emit({ t: 'steerFailed', id: message.id })
+        return
+    }
+    // with images, answer with the blocks the agent would be given, the primer aside
+    if (message.images) {
+        const { promptContent } = await import('../../acp')
+        const blocks = promptContent(message.text, message.images).map(block => block.type === 'text' ? block.text.replace(/^<osmium>.*?<\/osmium>\n\n/s, '')
+            : block.type === 'image' ? `${block.mimeType} ${block.data}` : block.type)
+        delta(JSON.stringify(blocks.filter(Boolean))); end(); return
+    }
+    switch (message.text.replace(/^<osmium>.*?<\/osmium>\n\n/s, '')) {
         case 'show me how the agent works':
             delta('the agent streams **responses** and `tool calls`.\nhere is a [link](https://example.com).\n\n# heading\n- first item\n- second item')
             emit({ t: 'tool', name: 'Read', input: { path: '/Users/brad/git/osmium/core/agent/index.ts' } })
@@ -31,6 +56,8 @@ process.on('message', async (message: msgIn) => {
             emit({ t: 'ask', id: 'dismissed', name: 'Read', input: {} })
             await Bun.sleep(200)
             emit({ t: 'dismiss', id: 'dismissed' }); end(); return
+        case 'ask later':   // codex can ask and end its turn, leaving the question open
+            emit({ t: 'askq', id: 'later', questions: [{ question: 'which one?', options: [{ label: 'this' }] }] }); end(); return
         case 'wait': delta('working'); return
         case 'exit': process.exit(7)
         case 'stderr exit': {
@@ -41,6 +68,12 @@ process.on('message', async (message: msgIn) => {
         case 'resume': delta(`${process.argv[3]}|${process.argv[4]}`); end(); return
         case 'cwd': delta(process.cwd()); end(); return
         case 'unsafe': delta('<img src=x onerror=alert(1)> [click](javascript:alert(1)) **safe**'); end(); return
+        case 'table':
+            pieces.push('intro\n| name | note |\n|:--', `|--:|\n| **a** | ${'w'.repeat(200)}`, ' |\n| b', ' | 2 |\n\nafter the table')
+            stream(); return
+        case 'tools':   // calls made at once, whose arguments are yet to arrive
+            for (const [id, name] of [['one', 'PowerShell'], ['two', 'Grep'], ['three', 'EnterPlanMode']] as const) emit({ t: 'tool', id, name, input: {} })
+            emit({ t: 'ask', id: 'tools', name: 'Read', input: {} }); return
         case 'long':
             for (let i = 0; i < 70; i++) { delta(`line ${i}\n`); emit({ t: 'tool', name: 'Read', input: { path: `/tmp/${i}.txt` } }) }
             return
@@ -58,4 +91,5 @@ process.on('message', async (message: msgIn) => {
 })
 await Bun.sleep(100)
 emit({ t: 'session', id: process.argv[3] || 'backend-session', spec: process.argv[4] || 'fixture/model' })
+models('small')
 emit({ t: 'ready' })
