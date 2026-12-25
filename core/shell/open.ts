@@ -1,9 +1,11 @@
 // `osm` on windows: make sure the server is up, then hand the tab to an open window or start one.
 import { execFileSync } from 'node:child_process'
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readdirSync, statSync } from 'node:fs'
+import { connect as connectSocket } from 'node:net'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { load } from '../config'
+import { controlAddress } from './daemon'
 
 const port = () => Number(process.env.OSM_PORT) || 7222
 const base = () => `http://127.0.0.1:${port()}`
@@ -73,16 +75,27 @@ export async function ensureServer() {
     await waitUp()
 }
 
-function openWindow(address?: string) {
+export type ConnectWindow = { exited: Promise<unknown> }
+
+function openWindow(address?: string, keep = false): ConnectWindow | undefined {
     const { open, width, height } = load().window
-    if (open === 'browser') return void Bun.spawn(['rundll32.exe', 'url.dll,FileProtocolHandler', address ?? `http://localhost:${port()}/`], { detached: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).unref()
+    if (open === 'browser') {
+        Bun.spawn(['rundll32.exe', 'url.dll,FileProtocolHandler', address ?? `http://localhost:${port()}/`], { detached: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).unref()
+        return undefined
+    }
     const app = join(root, 'platform/win/build/Osmium.exe')   // built by platform/win/build.ps1
-    if (existsSync(app)) return void Bun.spawn(address ? [app, '--url', address, String(width), String(height)] : [app], { detached: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).unref()
+    if (existsSync(app)) {
+        const proc = Bun.spawn(address ? [app, '--url', address, String(width), String(height)] : [app], { detached: !keep, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
+        if (keep) return { exited: proc.exited }
+        proc.unref()
+        return undefined
+    }
     const edge = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA]
         .filter(Boolean).map(dir => join(dir!, 'Microsoft/Edge/Application/msedge.exe')).find(existsSync)
-    if (!edge) return console.log(`open ${address ?? `${base()}/`} in a browser`)
+    if (!edge) { console.log(`open ${address ?? `${base()}/`} in a browser`); return undefined }
     Bun.spawn([edge, `--app=${address ?? `${base()}/`}`, `--user-data-dir=${join(homedir(), '.osm', 'edge')}`, `--window-size=${width},${height}`, '--no-first-run', '--no-default-browser-check'],
         { detached: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).unref()
+    return undefined
 }
 
 export async function open(type: string, arg?: string) {
@@ -111,31 +124,38 @@ async function freePort() {
     return found
 }
 
-export type ConnectOptions = { port?: number; open?: (url: string) => unknown; ssh?: string[]; timeout?: number }
+export type ConnectOptions = {
+    port?: number
+    open?: (url: string) => ConnectWindow | undefined | Promise<ConnectWindow | undefined>
+    ssh?: string[]
+    timeout?: number
+    log?: (line: string) => void
+}
 
-// an http(s) address opens a window on it; an ssh host is tunneled locally for as long as that window lives
-export async function connect(target: string, { port = 7222, open = openWindow, ssh = ['ssh'], timeout = 120_000 }: ConnectOptions = {}) {
-    if (/^https?:\/\//i.test(target)) return open(target)
+// an http(s) address opens a window on it; an ssh host is tunneled locally for as long as that Osmium window runs
+export async function connect(target: string, { port = 7222, open, ssh = ['ssh'], timeout = 120_000, log = (line: string) => console.log(line) }: ConnectOptions = {}) {
+    if (/^https?:\/\//i.test(target)) return (open ?? ((url: string) => openWindow(url)))(target)
     const free = await freePort(), local = `http://127.0.0.1:${free}`
     const proc = Bun.spawn([...ssh, '-N', '-L', `${free}:127.0.0.1:${port}`, '-o', 'ExitOnForwardFailure=yes', target],
         { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })
     const gone = () => proc.exitCode !== null
-    const count = async () => {
-        try { const value = await fetch(`${local}/windows`, { signal: AbortSignal.timeout(500) }).then(r => r.json()); return typeof value === 'number' ? value : undefined }
-        catch { return undefined }
-    }
     try {
         const up = await waitFor(async () => {
             if (gone()) return true
             try { return await fetch(`${local}/health`, { signal: AbortSignal.timeout(500) }).then(r => r.text()) === 'osmium agent' } catch { return false }
         }, timeout)
         if (gone() || !up) throw new Error(`could not reach ${target}; is an osmium server on port ${port} there?`)
-        const before = (await count()) ?? 0
-        open(`${local}/`)
-        // the tunnel stays only while the window we opened is connected
-        const shown = await waitFor(async () => { if (gone()) return true; const now = await count(); return now !== undefined && now > before }, 60_000)
-        if (shown && !gone())
-            await waitFor(async () => { if (gone()) return true; const now = await count(); return now !== undefined && now <= before }, 24 * 60 * 60_000)
+        const window = await (open ?? ((url: string) => openWindow(url, true)))(`${local}/`)
+        if (window) {
+            // the address is a fresh port, so this Osmium.exe process is the one window for it
+            const ended = await Promise.race([window.exited.then(() => 'window'), proc.exited.then(() => 'ssh')])
+            if (ended === 'ssh') throw new Error(`connection to ${target} was lost`)
+        } else {
+            // the browser fallback has no process to wait for; keep the tunnel until ctrl+c or the ssh ends
+            log(`tunnel to ${target} is open; press ctrl+c to close it`)
+            await proc.exited
+            throw new Error(`connection to ${target} was lost`)
+        }
     } finally {
         if (proc.exitCode === null) proc.kill()
         await proc.exited
@@ -156,8 +176,18 @@ const windowsRegistry: Registry = {
     remove(name) { try { execFileSync('reg', ['delete', RUN_KEY, '/v', name, '/f'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }) } catch {} },
 }
 
-export function always(mode?: string, registry: Registry = windowsRegistry, exe = join(root, 'platform/win/build/Osmium.exe')): boolean {
+// the build waits here: an old exe would not know --background and would open a window at login
+const runBuild = (script: string) => {
+    execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], {
+        cwd: dirname(dirname(script)), windowsHide: true, stdio: 'ignore',
+    })
+}
+
+export function always(mode?: string, registry: Registry = windowsRegistry, exe = join(root, 'platform/win/build/Osmium.exe'), build: (script: string) => void = runBuild): boolean {
     if (mode === 'on') {
+        const win = dirname(exe)
+        const source = join(win, '..', 'Osmium.cs'), script = join(win, '..', 'build.ps1')
+        if (Math.max(mtime(source), mtime(script)) > mtime(exe)) build(script)
         if (!existsSync(exe)) throw new Error(`no ${exe}; build it with platform/win/build.ps1 first`)
         registry.set('Osmium', `"${exe}" --background`)
         return true
@@ -186,12 +216,20 @@ export async function start() {
     console.log(`http://localhost:${port()}/ ${width} ${height}`)
 }
 
+export function stopSupervisor(at = Number(process.env.OSM_PORT) || 7222, home = homedir()): Promise<boolean> {
+    return new Promise(resolveStop => {
+        const socket = connectSocket(controlAddress(at, home))
+        let done = false
+        const finish = (ok: boolean) => { if (done) return; done = true; clearTimeout(timer); if (!ok) socket.destroy(); resolveStop(ok) }
+        const timer = setTimeout(() => finish(false), 1500)
+        socket.on('error', () => finish(false))
+        socket.on('close', () => { if (!done) finish(false) })
+        socket.once('connect', () => { socket.end('stop\n'); finish(true) })
+    })
+}
+
 export async function stop() {
     if (await up()) return void await fetch(`${base()}/quit`, { method: 'POST' })
-    // no server to tell (it is between crashes): end its supervisor so it stays down
-    try {
-        const file = join(homedir(), '.osm', port() === 7222 ? 'daemon.lock' : `daemon-${port()}.lock`)
-        const pid = Number(readFileSync(file, 'utf8'))
-        if (pid) process.kill(pid)
-    } catch {}
+    // no server to tell (it is between crashes): tell its supervisor through the control pipe to end
+    await stopSupervisor(port(), homedir())
 }
