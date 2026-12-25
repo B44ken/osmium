@@ -360,34 +360,39 @@ test('picking a tab leaves the keyboard down, and a terminal gets the keys a pho
 
 test('dragging a terminal scrolls its scrollback, and turns the wheel in a full screen program', async () => {
     const sent: string[] = []
-    const watch = async (page: Page) => page.on('websocket', socket => {
-        if (socket.url().includes('/term')) socket.on('framesent', ({ payload }) => { const { input } = JSON.parse(String(payload)); if (input) sent.push(input) })
+    let print = (_: string) => {}
+    // a shell of our own: windows 10 keeps a program's switch to the full screen from the page
+    const stand = (page: Page) => page.routeWebSocket(/\/term/, socket => {
+        print = text => socket.send(Buffer.from(text))
+        socket.onMessage(raw => { const { input } = JSON.parse(String(raw)); if (input) sent.push(input) })
+        print(Array.from({ length: 300 }, (_, i) => `line ${i + 1}`).join('\r\n'))
     })
     await phone([{ id: 'shell', type: 'term' }], async ({ page, cdp }) => {
-        const screen = () => page.locator('.xterm-rows').innerText()
-        await ui.poll(screen, { timeout: 15_000 }).toContain('PS ')
-        const run = async (command: string) => { await page.locator('.xterm-screen').tap(); await page.keyboard.insertText(command); await page.keyboard.press('Enter') }
-        await run("(1..200 | % { \"line $_\" }) -join \"`r`n\"") // at once, since a new shell prints line by line slowly
-        await ui.poll(screen, { timeout: 15_000 }).toContain('line 200')
+        const screen = () => page.locator('.xterm-rows').innerText(), top = async () => Number(/line (\d+)/.exec(await screen())![1])
+        await ui.poll(screen).toContain('line 300')
         await drag(cdp, [180, 300], [184, 600], 300, 150)
-        await ui.poll(screen).not.toContain('line 200')
+        await ui.poll(screen).not.toContain('line 300')
         await isShut(page)
-        const at = Number(/line (\d+)/.exec(await screen())![1])
+        const at = await top()
         await drag(cdp, [180, 300], [180, 600], 80) // let go moving, it goes on by itself
-        await Bun.sleep(700)
-        expect(at - Number(/line (\d+)/.exec(await screen())![1])).toBeGreaterThan(25)
+        await ui.poll(async () => at - await top()).toBeGreaterThan(40) // the finger alone moves it about 20
         await drag(cdp, [80, 400], [300, 400], 300, 150); await isOpen(page) // sideways is still the sidebar's
-        await page.touchscreen.tap(350, 400); await isShut(page)
+        await page.touchscreen.tap(350, 400); await isShut(page) // where the terminal's scrollbar is, under the shade
         await ui.poll(() => sidebarLeft(page)).toBeLessThan(-200)
-        await run('[Console]::Write([char]27 + "[?1049h")')
-        await Bun.sleep(600)
-        sent.length = 0
+        expect(sent).toEqual([])
+        print('\x1b[?1049h')
+        await ui.poll(screen).not.toContain('line')
         await drag(cdp, [180, 500], [180, 350], 300, 150)
         await ui.poll(() => sent.length).toBeGreaterThan(3)
         expect(new Set(sent)).toEqual(new Set(['\x1b[B']))
-    }, watch)
-}, 40_000)
-
+        sent.length = 0
+        print('\x1b[?1000h\x1b[?1006h') // a program that takes the mouse gets turns of the wheel
+        await Bun.sleep(100)
+        await drag(cdp, [180, 350], [180, 500], 300, 150)
+        await ui.poll(() => sent.length).toBeGreaterThan(1)
+        expect(sent.every(input => input.startsWith('\x1b[<64;'))).toBe(true)
+    }, stand)
+})
 test('the sidebar lists agents running elsewhere, and a tap opens one here', async () => {
     // a stand-in for GET /running
     const running = [{ id: 'one', name: 'one', title: 'First', cwd: 'C:\\', model: 'claude/opus', busy: false },
