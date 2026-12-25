@@ -863,3 +863,49 @@ test('switching provider is asked for only while the chat is empty', async () =>
         await rm(home, { recursive: true, force: true })
     }
 })
+
+const askingAdapter = (options: object[]) => `
+const send = body => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...body }) + '\\n')
+let prompt
+for await (const line of console) {
+    const { id, method, result } = JSON.parse(line)
+    if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentCapabilities: {} } })
+    else if (method === 'session/new') send({ id, result: { sessionId: 'fake', configOptions: [] } })
+    else if (method === 'session/prompt') {
+        prompt = id
+        send({ id: 'ask', method: 'session/request_permission', params: { sessionId: 'fake', toolCall: { toolCallId: 'one', title: 'a long script' }, options: ${JSON.stringify(options)} } })
+    }
+    else if (id === 'ask') {
+        send({ method: 'session/update', params: { sessionId: 'fake', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'picked ' + (result.outcome.optionId ?? result.outcome.outcome) } } } })
+        send({ id: prompt, result: { stopReason: 'end_turn' } })
+    }
+    else if (id !== undefined) send({ id, result: { configOptions: [] } })
+}`
+
+test('bypass answers permission requests itself, other modes ask, and a plan keeps the mode', async () => {
+    const real = { ...childProcess }
+    const once = { optionId: 'allow-once', name: 'Yes', kind: 'allow_once' }, no = { optionId: 'reject', name: 'No', kind: 'reject_once' }
+    const always = { optionId: 'allow-with-updates', name: "Yes, and don't ask again", kind: 'allow_always' }
+    const plan = [{ optionId: 'exit-plan-auto', name: 'auto', kind: 'allow_always' }, { optionId: 'exit-plan-bypass', name: 'bypass', kind: 'allow_always' },
+        { optionId: 'exit-plan-default', name: 'manual', kind: 'allow_once' }, no]
+    let script = ''
+    mock.module('node:child_process', () => ({ ...real, spawn: (_: string, __: string[], options: childProcess.SpawnOptions) => real.spawn(process.execPath, ['-e', script], options) }))
+    const picked = async (permissions: string, options: object[], answer?: boolean) => {
+        script = askingAdapter(options)
+        let asked = 0, text = ''
+        const io = { chat: (event: { t: string; response?: string }) => { if (event.t === 'delta') text += event.response }, log: () => {}, ask: async () => { asked++; return answer } } as unknown as Io
+        const backend = await start({ cwd: tmpdir(), spec: 'claude/haiku', config: { permissions, effort: 'low', model: '', loop: 0 }, stderr: () => {} }, io)
+        try { await backend.say('go') } finally { await backend.close() }
+        return { asked, text }
+    }
+    try {
+        expect(await picked('bypass', [once, always, no])).toEqual({ asked: 0, text: 'picked allow-once' })
+        expect(await picked('bypass', [always, no])).toEqual({ asked: 0, text: 'picked allow-with-updates' })
+        expect(await picked('bypass', plan)).toEqual({ asked: 0, text: 'picked exit-plan-bypass' })
+        expect(await picked('auto', plan, true)).toEqual({ asked: 1, text: 'picked exit-plan-auto' })
+        expect(await picked('ask', plan, true)).toEqual({ asked: 1, text: 'picked exit-plan-default' })
+        expect(await picked('auto', [once, always, no], true)).toEqual({ asked: 1, text: 'picked allow-once' })
+        expect(await picked('auto', plan, false)).toEqual({ asked: 1, text: 'picked reject' })
+        expect(await picked('auto', [once, no])).toEqual({ asked: 1, text: 'picked cancelled' })
+    } finally { mock.module('node:child_process', () => real) }
+}, 60_000)
