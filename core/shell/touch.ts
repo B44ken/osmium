@@ -149,11 +149,7 @@ export function touch(shell: Shell) {
                 rows.push(make('div', '', button('', 'smaller text', bump(-1), 'a−'), size, button('', 'larger text', bump(1), 'a+')))
             }
         }
-        rows.push(item('rename', () => shell.rename(tab)), item('close', () => {
-            const shown = shell.shown()
-            shell.remove(tab)
-            if (shown) shell.sidebar(true) // closing several goes on from the list
-        }, tab.type === 'agent' ? 'stops the agent' : tab.type === 'term' ? 'ends the shell' : ''))
+        rows.push(item('rename', () => shell.rename(tab)), item('close', () => shell.remove(tab), tab.type === 'agent' ? 'stops the agent' : tab.type === 'term' ? 'ends the shell' : ''))
         dialog.replaceChildren(...rows)
         dialog.showModal()
         rest() // rather than on its first button

@@ -30,7 +30,7 @@ async function stopServer(proc: ReturnType<typeof Bun.spawn>, port: number) {
     if (!await Promise.race([proc.exited.then(() => true), Bun.sleep(5000).then(() => false)])) { proc.kill(); await proc.exited }
 }
 
-type Seed = { id: string; type: 'term' | 'agent' | 'edit'; label?: string; path?: string }
+type Seed = { id: string; type: 'term' | 'agent' | 'edit'; label?: string; path?: string; parent?: string; shut?: boolean }
 const table = `| ${Array.from({ length: 12 }, (_, i) => `column ${i}`).join(' | ')} |\n|${'---|'.repeat(12)}\n| ${Array.from({ length: 12 }, (_, i) => `value${i}`).join(' | ')} |`
 const agents: Seed[] = [{ id: 'one', type: 'agent', label: 'First' }, { id: 'two', type: 'agent', label: 'Second' }, { id: 'three', type: 'agent', label: 'Third' }]
 
@@ -49,12 +49,12 @@ async function phone(tabs: Seed[], run: (it: Phone & { port: number; home: strin
     const port = await freePort(), home = join(tmpdir(), `osmium-touch-${crypto.randomUUID()}`)
     mkdirSync(join(home, '.osm', 'chats'), { recursive: true })
     writeFileSync(join(home, '.osm', 'osm.yaml'), "agent:\n  model: 'invalid/model'\n  loop: 0\n")
-    for (const { id, type, label } of tabs) if (type === 'agent') writeFileSync(join(home, '.osm', 'chats', `${id}.json`), JSON.stringify({
-        id, name: id, title: label, renamed: label, cwd: home, updated: new Date().toISOString(), session: '', spec: 'invalid/model',
+    for (const { id, type, label, parent } of tabs) if (type === 'agent') writeFileSync(join(home, '.osm', 'chats', `${id}.json`), JSON.stringify({
+        id, name: id, parent, title: label, renamed: label, cwd: home, updated: new Date().toISOString(), session: '', spec: 'invalid/model',
         rows: [{ kind: 'assistant', text: `${label}\n\n${table}\n\n${'more words to scroll past\n'.repeat(80)}` }],
     }))
     writeFileSync(join(home, '.osm', `tabs-${port}.json`), JSON.stringify({ places: {}, windows: { seed: {
-        current: tabs[0]!.id, folded: [], saved: Date.now(), tabs: tabs.map((tab, at) => ({ path: home, ...tab, at: at + 1 })),
+        current: tabs[0]!.id, folded: [], saved: Date.now(), tabs: tabs.filter(tab => !tab.shut).map((tab, at) => ({ path: home, ...tab, at: at + 1 })),
     } } }))
     const proc = await startServer(port, home)
     let it: Phone | undefined
@@ -85,7 +85,7 @@ const middle = async (page: Page, selector: string): Promise<Point> => {
     return [x + width / 2, y + height / 2]
 }
 const sidebarLeft = (page: Page) => page.locator('aside').evaluate(el => el.getBoundingClientRect().left)
-const isOpen = (page: Page) => ui(page.locator('aside')).toHaveClass(/visible/)
+const isOpen = async (page: Page) => { await ui(page.locator('aside')).toHaveClass(/visible/); await ui.poll(() => sidebarLeft(page)).toBe(0) } // and has come to rest
 const isShut = (page: Page) => ui(page.locator('aside')).not.toHaveClass(/visible/)
 const title = (page: Page) => page.locator('#bar .title > span:first-child')
 const frame = (page: Page) => page.frameLocator('.view.active iframe')
@@ -266,6 +266,19 @@ test('a long press on a tab renames or closes it, and does not also pick it', as
         await ui(field).toBeFocused()
         await field.fill('Renamed'); await page.keyboard.press('Enter')
         await ui(title(page)).toHaveText('Renamed'); await isShut(page)
+    })
+})
+
+test('closing a tab from the list leaves the list open, also while its closed parent is on the way', async () => {
+    await phone([{ id: 'child', type: 'agent', label: 'Child', parent: 'boss' }, { id: 'boss', type: 'agent', label: 'Boss', shut: true }, ...agents], async ({ page, cdp }) => {
+        await ready(page)
+        await page.locator('#bar .tabs').tap(); await isOpen(page)
+        await ui.poll(() => sidebarLeft(page)).toBe(0)
+        await press(cdp, await middle(page, 'aside [data-tab=child]'))
+        await page.getByRole('button', { name: /^close/ }).tap()
+        await ui(title(page)).toHaveText('Boss')
+        await ui(page.locator('aside [data-tab=boss]')).toHaveClass(/selected/)
+        await Bun.sleep(200); await isOpen(page)
     })
 })
 

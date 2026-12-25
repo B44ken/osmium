@@ -191,10 +191,10 @@ function add({ type, path, id, parent: from, at, label, name, spec }: Saved & { 
 function open(type: Type, path: string, id: string = crypto.randomUUID(), background = false, from?: string, name?: string, spec?: string) {
     const existing = tabs.find(tab => tab.id === id)
     // in the background it is an agent that is running again, which must not take the user from their tab
-    if (existing) { if (!background) return pick(existing); existing.load?.(); return draw() }
+    if (existing) { if (!background) return show(existing); existing.load?.(); return draw() }
     const place = places[id]
     const tab = add({ type, path, id, name, parent: from ?? place?.parent, at: place?.at ?? Math.max(Date.now(), (tabs.at(-1)?.at ?? 0) + 1), spec })
-    if (background && current) { tab.load?.(); draw() } else pick(tab)
+    if (background && current) { tab.load?.(); draw() } else show(tab)
     // the agents above and below it come from the server, which knows the closed ones
     if (type === 'agent') tell({ family: id })
 }
@@ -213,10 +213,12 @@ function reveal(tab: Tab) {
     }
 }
 
+// a tab asked for by name. a phone's sidebar covers it, and there is no alt key to let go of
+function show(tab: Tab) { if (phone) sidebar(false); pick(tab) }
+
 function pick(tab: Tab | undefined, unfold = true) {
     current = tab
     tab?.load?.()
-    if (phone) sidebar(false)
     if (unfold && tab) reveal(tab)
     for (const other of tabs) {
         const active = other === tab
@@ -360,7 +362,7 @@ function draw() {
     const tabRow = (tab: Tab, depth = 0, seen = new Set<string>()): HTMLElement[] => {
         if (seen.has(tab.id)) return []
         seen.add(tab.id)
-        const item = row(titled(tab), event => event.detail === 2 ? rename(tab) : pick(tab), tab === current ? 'selected' : '')
+        const item = row(titled(tab), event => event.detail === 2 ? rename(tab) : show(tab), tab === current ? 'selected' : '')
         item.title = [tab.name, tab.title].filter(Boolean).join(' · ')
         item.dataset.tab = tab.id
         const below = children(tab), folded = closed.has(tab.id)
