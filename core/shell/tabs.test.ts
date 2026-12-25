@@ -100,7 +100,7 @@ const seedChain = (home: string) => {
 }
 const chainPlaces = { [P]: { at: 200 }, [C]: { at: 300, parent: P }, [GC]: { at: 400, parent: C } }
 const chainRows = (list: Row[]) => list.filter(row => [P, C, GC].includes(row.tab ?? ""))
-type StoredLayout = { current?: string; folded: string[]; tabs: { id: string; type: string; at: number; parent?: string; label?: string; name?: string; path: string }[]; saved: number }
+type StoredLayout = { current?: string; folded: string[]; tabs: { id: string; type: string; at: number; parent?: string; label?: string; name?: string; path: string; spec?: string }[]; saved: number }
 const windowsOf = (home: string, port: number): Record<string, StoredLayout> => {
     try { return JSON.parse(readFileSync(join(home, ".osm", `tabs-${port}.json`), "utf8")).windows } catch { return {} }
 }
@@ -1412,6 +1412,14 @@ test("a page's start message opens a new chat in a new tab with that spec", asyn
             const agents = (await agentCall(port, { action: "list" })).agents as any[]
             return agents.some(agent => agent.model === "claude/sonnet" && agent.cwd === home)
         }).toBe(true)
+        expect(await waitLayout(home, port, layout => layout.tabs.find(tab => tab.id === secondId)?.spec === "claude/sonnet")).toBeTruthy()
+
+        // a reload keeps the brand-new chat's spec, its id and its kind
+        await page.reload()
+        await ui.poll(() => page!.locator(".view").count()).toBe(3)
+        expect(await activeId(page)).toBe(secondId)
+        const reloaded = await page.locator(".view.active iframe").getAttribute("src")
+        expect(new URL(reloaded!, base(port)).searchParams.get("spec")).toBe("claude/sonnet")
 
         // the new chat is a normal tab of this window: working keeps it and ensureTabs adds nothing
         const next = page.frameLocator(".view.active iframe").getByRole("textbox", { name: "message" })

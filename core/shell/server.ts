@@ -162,7 +162,7 @@ async function runEnsureTabs() {
         for (const session of live) {
             // check again here: a tab may have been closed while this check was waiting
             if (session.status !== 'working' || dismissed.has(session.id) || saved.shows(session.id, kind)) continue
-            try { target.send(JSON.stringify({ type: 'agent', id: session.id, path: session.cwd, parent: session.parent, name: session.name, background: true })) } catch {}
+            try { target.send(JSON.stringify({ type: 'agent', id: session.id, path: session.cwd, parent: session.parent, name: session.name, spec: session.spec || undefined, background: true })) } catch {}
         }
     }
 }
@@ -195,7 +195,7 @@ async function kin(ws: any, agent: string) {
         const page = saved.showing(up)
         if (page && page !== ws) break
         const next = chat.parent
-        above.push({ id: up, type: 'agent', path: chat.cwd, name: chat.name, label: chat.renamed || undefined,
+        above.push({ id: up, type: 'agent', path: chat.cwd, name: chat.name, label: chat.renamed || undefined, spec: chat.spec || undefined,
             at: saved.places[up]?.at ?? Date.now(), parent: next && !seen.has(next) ? next : undefined })
         up = next
     }
@@ -342,7 +342,7 @@ const app = serveAgent({ port, extend,
     onTurn: session => { if (/^opencode(\/|$)/.test(session.spec)) usage.turn() },
     // show agents that other agents start, without pulling the user away from their tab
     onSpawn: (session, parent, sender?: { id?: string }) => {
-        const tab = { type: 'agent' as const, id: session.id, path: session.cwd, parent: parent?.id, name: session.name }
+        const tab = { type: 'agent' as const, id: session.id, path: session.cwd, parent: parent?.id, name: session.name, spec: session.spec || undefined }
         // the window already showing it, else the one showing the sender, else who started it
         const page = saved.showing(session.id) ?? saved.showing(sender?.id) ?? saved.showing(parent?.id) ?? [...pages].at(-1)
         if (page) page.send(JSON.stringify({ ...tab, background: true }))

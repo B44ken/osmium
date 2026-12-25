@@ -224,7 +224,7 @@ test('remote restores after the supervisor restarts a crashed server, and quit s
             env, onServer: proc => pids.push(proc.pid), stdout: 'ignore', stderr: 'ignore',
         })
         expect(await waitFor(async () => (await health(port)).status === 200, 25_000)).toBe(true)
-        const door = () => fetch(`http://127.0.0.1:${port + 3}/`, { signal: AbortSignal.timeout(500) }).then(r => r.status, () => 0)
+        const door = () => fetch(`http://127.0.0.1:${port + 3}/`, { signal: AbortSignal.timeout(500), headers: { accept: 'text/html' } }).then(r => r.status, () => 0)
         const remoteState = async () => {
             try {
                 const body = await fetch(`http://127.0.0.1:${port}/remote`, { method: 'POST', body: JSON.stringify({ cmd: 'status' }), signal: AbortSignal.timeout(1000) }).then(r => r.json()) as any
@@ -258,9 +258,12 @@ test('remote restores after the supervisor restarts a crashed server, and quit s
         expect(await waitFor(async () => await door() === 0, 5000)).toBe(true)
         expect(await waitFor(() => calls().some(line => line === 'serve --bg --https=443 off'), 5000)).toBe(true)
     } finally {
-        await fetch(`http://127.0.0.1:${port}/quit`, { method: 'POST' }).catch(() => {})
-        for (const pid of pids) { try { process.kill(pid) } catch {} }
-        await running?.catch(() => {})
+        await fetch(`http://127.0.0.1:${port}/quit`, { method: 'POST', signal: AbortSignal.timeout(1000) }).catch(() => {})
+        const finished = running ? await Promise.race([running.then(() => true, () => true), Bun.sleep(8000).then(() => false)]) : true
+        if (!finished) {
+            for (const pid of pids) { try { process.kill(pid) } catch {} }
+            await Promise.race([running!.catch(() => {}), Bun.sleep(1000)])
+        }
         cleanup(dir)
     }
 }, 50_000)

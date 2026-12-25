@@ -318,7 +318,7 @@ function sidebar(on: boolean) {
 function save() {
     if (!restored || events.readyState !== WebSocket.OPEN) return
     const layout: Layout = { current: current?.id, folded: [...closed].filter(key => sections.includes(key) || tabs.some(tab => tab.id === key)),
-        tabs: tabs.map(({ id, type, path, at, parent, label, name }) => ({ id, type, path, at, parent, label, name })) }
+        tabs: tabs.map(({ id, type, path, at, parent, label, name, spec }) => ({ id, type, path, at, parent, label, name, spec })) }
     const message = JSON.stringify({ save: layout })
     if (message !== sent) events.send(sent = message)
 }
@@ -533,7 +533,7 @@ function connect() {
             }
             draw()
         } else if (message.usage) bars.show(message.usage)
-        else open(message.type, message.path, message.id, message.background, message.parent, message.name)
+        else open(message.type, message.path, message.id, message.background, message.parent, message.name, message.spec)
     }
     events.onclose = () => {
         if (awaiting) {
