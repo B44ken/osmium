@@ -139,7 +139,8 @@ test('everything to tap is big enough and on screen, with the keyboard up too', 
         await field(page).tap(); await page.keyboard.insertText('a line that is long enough to wrap over to the next one\nand another')
         await page.setViewportSize({ width, height: 470 }) // what is left above a keyboard
         expect(await small()).toEqual([])
-        expect(await page.locator('.transcript').evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2)
+        // the end stays in view. three heights rounded on their own can be a few pixels out
+        await ui.poll(() => page.locator('.transcript').evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(4)
     }, width)
 })
 
