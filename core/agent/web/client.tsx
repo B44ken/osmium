@@ -314,6 +314,7 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
             <button class="default-action" onClick={() => transport.current({ t: 'perm', id: state.ask!.id, allow: true })}>allow</button>
         </div></div>}
         {state.askq && <Questions key={state.askq.id} ask={state.askq} send={command => transport.current(command)} />}
+        {coarse && picking && <div class="shade" onClick={closePicker} />}
         {picking && <ModelPicker models={state.models} spec={state.spec || spec} busy={state.buttonState !== 'send'} hasMessages={rows.length > 0}
             canNew={!embedded || !window.webkit} send={command => transport.current(command)} open={open} close={closePicker} />}
         {/* outside the form, so enter on a remove button presses it instead of sending */}
@@ -342,7 +343,7 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
                 <button type="button" class="attach" aria-label="attach a picture" aria-expanded={attaching} onClick={() => setAttaching(old => !old)}>+</button>
                 {attaching ? [['camera', camera], ['gallery', gallery]].map(([name, from]) =>
                     <button key={name} type="button" onClick={() => { setAttaching(false); (from as typeof camera).current!.click() }}>{name as string}</button>)
-                    : <button type="button" class="model" aria-label="model" onClick={() => setPicking(old => !old)}>{state.models?.list.find(model => model.value === state.models!.current)?.name ?? 'model'}</button>}
+                    : <button type="button" class="model" aria-label="model" onClick={() => setPicking(old => !old)}>{(state.models?.list.find(model => model.value === state.models!.current)?.name ?? 'model').split('/').at(-1)}</button>}
             </>}
             {state.loop && <button type="button" class="loop" aria-label="end loop" title="end loop"
                 onClick={() => { void fetch('/agents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'end_loop', name: id }) }); refocus() }}>loop ×</button>}

@@ -149,7 +149,7 @@ test('through the door it asks for the password first, works, and asks again onc
         try {
             const { page, context } = await open(door.port, 360, 800, async page => { await page.goto(door.url); await signIn(page); await ui(page.locator('#bar')).toBeVisible() })
             try {
-                await ui.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true)
+                expect(await page.evaluate(() => navigator.serviceWorker.ready.then(it => it.active!.scriptURL))).toBe(`${door.url}/sw.js`)
                 await ui(page.locator('.view.active :is(.term, iframe)')).toHaveCount(1)
                 await setPasswordHash(home, await hashPassword('a long enough one')) // which signs every device out
                 door.sync()

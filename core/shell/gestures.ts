@@ -10,6 +10,7 @@ export const SWIPE = 70         // how far a slow swipe on the top bar must go t
 export const COAST = .996       // of its speed a flung terminal keeps, each ms
 export const NOTCH = 3          // lines a program that takes the mouse is expected to scroll for one turn of the wheel
 export const BUZZ = 10          // the tick felt when a long press is taken
+export const GONE = 3000        // a pc that quits has done so by then
 export const PHOTO = 2048       // longest side of a picture sent from a phone, whose camera makes far larger ones
 export const SIZES = { term: 12, agent: 15, edit: 13 } // text on a phone until it is pinched. each phone keeps its own
 

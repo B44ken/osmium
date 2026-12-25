@@ -537,6 +537,7 @@ function connect() {
             events.onclose = null
             events.close()
             window.close()
+            phone?.quit()
             return
         }
         if (message.window) {
@@ -565,6 +566,7 @@ function connect() {
             awaiting = undefined
             if (!current) pick(tabs.at(-1))
         }
+        phone?.lost()
         if (!quitting) setTimeout(connect, 1000)
     }
 }

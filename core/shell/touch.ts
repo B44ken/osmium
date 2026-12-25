@@ -1,7 +1,7 @@
 // the shell on a phone: a bar across the top, and fingers in place of the alt key. client.ts starts this only where the pointer is coarse
 import type { Terminal } from '@xterm/xterm'
 import type { Tab } from './client'
-import { COAST, FLICK, HOLD, NOTCH, REPEAT, SIZES, SWIPE, onBack, scrolls, touches, type Drag } from './gestures'
+import { COAST, FLICK, GONE, HOLD, NOTCH, REPEAT, SIZES, SWIPE, onBack, scrolls, touches, type Drag } from './gestures'
 import './touch.css'
 
 // what GET /running lists: every agent alive on the pc, whichever window it belongs to
@@ -256,6 +256,10 @@ export function touch(shell: Shell) {
             free = onBack(() => { (document.activeElement as HTMLElement | null)?.blur(); shell.sidebar(false) }, [window, page()].filter(w => !!w) as Window[])
             void look()
         },
+        // an installed app has no button to load it again, so it does that itself: once signed out, for the password page
+        lost() { void fetch('/health').then(r => { if (r.status === 401) location.reload() }, () => {}) },
+        // and where chrome did not let it close, for the page that waits for the pc
+        quit() { setTimeout(() => location.reload(), GONE) },
         draw() {
             const tab = shell.current(), mark = tab && shell.mark([tab])
             name.textContent = tab ? shell.titled(tab) : 'osmium'
