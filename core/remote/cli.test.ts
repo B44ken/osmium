@@ -37,7 +37,7 @@ function capture(extra: Partial<CliIO> = {}) {
     return { io, outputs, errors, out: () => outputs.join('\n'), err: () => errors.join('\n') }
 }
 
-test('osm password generates and shows a strong password once when empty, saving only its hash', async () => {
+test('osm remote password generates and shows a strong password once when empty, saving only its hash', async () => {
     const dir = home()
     const port = await freePort()
     const service = await fakeService(port, async body => {
@@ -64,7 +64,7 @@ test('osm password generates and shows a strong password once when empty, saving
     } finally { await service.stop(); cleanup(dir) }
 })
 
-test('osm password checks length and confirmation, and changing it signs every device out', async () => {
+test('osm remote password checks length and confirmation, and changing it signs every device out', async () => {
     const dir = home()
     const port = await freePort()
     const service = await fakeService(port, async body => {
@@ -99,7 +99,7 @@ test('osm password checks length and confirmation, and changing it signs every d
     } finally { await service.stop(); cleanup(dir) }
 })
 
-test('osm devices lists devices and rm N signs one out and tells the server to close its sockets', async () => {
+test('osm remote devices lists devices and rm N signs one out and tells the server to close its sockets', async () => {
     const dir = home()
     const port = await freePort()
     const service = await fakeService(port, async body => {
@@ -140,20 +140,20 @@ test('osm remote token is read without echo and saved; status and off talk to th
     })
     try {
         const token = capture({ home: dir, env: { OSM_PORT: String(port) }, secret: async prompt => { expect(prompt).toMatch(/token/i); return '  tunnel-token-secret  ' } })
-        expect(await runCli(['remote', 'token'], token.io)).toBe(0)
+        expect(await runCli(['token'], token.io)).toBe(0)
         expect(readStore(dir).token).toBe('tunnel-token-secret')
         expect(token.out()).not.toContain('tunnel-token-secret')
         expect(token.out()).toMatch(/saved/)
         expect(service.calls[0]).toEqual({ cmd: 'token', token: 'tunnel-token-secret' })
 
         const status = capture({ home: dir, env: { OSM_PORT: String(port) } })
-        expect(await runCli(['remote'], status.io)).toBe(0)
+        expect(await runCli([], status.io)).toBe(0)
         expect(status.out()).toContain('on')
         expect(status.out()).toContain('https://abc-def.trycloudflare.com')
         expect(status.out()).toContain('7225')
 
         const off = capture({ home: dir, env: { OSM_PORT: String(port) } })
-        expect(await runCli(['remote', 'off'], off.io)).toBe(0)
+        expect(await runCli(['off'], off.io)).toBe(0)
         expect(off.out()).toContain('off')
         expect(service.calls.map(call => call.cmd)).toEqual(['token', 'status', 'off'])
     } finally { await service.stop(); cleanup(dir) }
@@ -176,7 +176,7 @@ test('while the server runs errors do not fall back to the file; when it is down
         expect(await runCli(['devices', 'rm', '1'], rm.io)).toBe(1)
         expect(rm.err()).toContain('server said no')
         const tok = capture({ home: dir, env: { OSM_PORT: String(port) }, secret: async () => 'token-from-cli' })
-        expect(await runCli(['remote', 'token'], tok.io)).toBe(1)
+        expect(await runCli(['token'], tok.io)).toBe(1)
         expect(tok.err()).toContain('server said no')
         expect(readFileSync(storeFile(dir), 'utf8')).toBe(before)
         expect(readStore(dir).token).toBeUndefined()
@@ -193,7 +193,7 @@ test('while the server runs errors do not fall back to the file; when it is down
         expect(await runCli(['devices', 'rm', '1'], rmDown.io)).toBe(0)
         expect(listDevices(dir).length).toBe(0)
         const tokDown = capture({ home: dir, env: { OSM_PORT: String(down) }, secret: async () => 'down-token' })
-        expect(await runCli(['remote', 'token'], tokDown.io)).toBe(0)
+        expect(await runCli(['token'], tokDown.io)).toBe(0)
         expect(readStore(dir).token).toBe('down-token')
     } finally { await service.stop(); cleanup(dir) }
 })
@@ -204,10 +204,10 @@ test('status and off still work from the saved setting when the server is not ru
     try {
         await updateStore(dir, store => { store.enabled = true })
         const status = capture({ home: dir, env: { OSM_PORT: String(port) }, load: () => ({ remote: { tunnel: 'none', host: '' } }) })
-        expect(await runCli(['remote', 'status'], status.io)).toBe(0)
+        expect(await runCli(['status'], status.io)).toBe(0)
         expect(status.out()).toContain('(server not running)')
         const off = capture({ home: dir, env: { OSM_PORT: String(port) }, load: () => ({ remote: { tunnel: 'none', host: '' } }) })
-        expect(await runCli(['remote', 'off'], off.io)).toBe(0)
+        expect(await runCli(['off'], off.io)).toBe(0)
         expect(readStore(dir).enabled).toBe(false)
         expect(off.out()).toContain('off')
     } finally { cleanup(dir) }
@@ -229,7 +229,7 @@ test('osm remote on refuses without a password, downloads cloudflared when neede
     })
     try {
         const noPassword = capture({ home: dir, env: { OSM_PORT: String(port) }, load: () => ({ remote: { tunnel: 'quick', host: '' } }) })
-        expect(await runCli(['remote', 'on'], noPassword.io)).toBe(1)
+        expect(await runCli(['on'], noPassword.io)).toBe(1)
         expect(noPassword.err()).toMatch(/password/i)
         expect(service.calls.length).toBe(0)
 
@@ -242,7 +242,7 @@ test('osm remote on refuses without a password, downloads cloudflared when neede
             sleep: Bun.sleep,
             remoteWait: { poll: 10, interval: 10, addressTimeout: 1000, answerTimeout: 1000, fetchTimeout: 500 },
         })
-        expect(await runCli(['remote', 'on'], c.io)).toBe(0)
+        expect(await runCli(['on'], c.io)).toBe(0)
         expect(downloads).toEqual([dir])
         expect(c.out()).toMatch(/download/i)
         expect(statusCalls).toBeGreaterThanOrEqual(2)
@@ -260,7 +260,7 @@ test('osm remote on refuses without a password, downloads cloudflared when neede
         })
         // the fake service returns a quick state with no address then address on the second status call
         statusCalls = 0
-        expect(await runCli(['remote', 'on'], none.io)).toBe(0)
+        expect(await runCli(['on'], none.io)).toBe(0)
         expect(ensured).toBe(false)
     } finally { await service.stop(); await hello.stop(true); cleanup(dir) }
 })
@@ -274,7 +274,7 @@ test('osm remote on starts the local server if it is not running and can, otherw
         await setPassword(dir, 'correct horse battery')
         const base = { home: dir, env: { OSM_PORT: String(port) }, load: () => ({ remote: { tunnel: 'none', host: address } }), remoteWait: { poll: 5, interval: 5, addressTimeout: 500, answerTimeout: 500, fetchTimeout: 300 } }
         const unreachable = capture(base)
-        expect(await runCli(['remote', 'on'], unreachable.io)).toBe(1)
+        expect(await runCli(['on'], unreachable.io)).toBe(1)
         expect(unreachable.err()).toMatch(/could not reach/)
 
         let service: Awaited<ReturnType<typeof fakeService>> | undefined
@@ -284,7 +284,7 @@ test('osm remote on starts the local server if it is not running and can, otherw
                 service = await fakeService(port, () => ({ ok: true, state: { on: true, kind: 'none', address, doorPort: 7225 } }))
             },
         })
-        expect(await runCli(['remote', 'on'], started.io)).toBe(0)
+        expect(await runCli(['on'], started.io)).toBe(0)
         expect(started.out()).toContain(address)
         await service?.stop()
     } finally { await hello.stop(true); cleanup(dir) }
@@ -334,13 +334,13 @@ test('the osm command line reads secrets from a pipe without echoing them', asyn
         expect(token.stdout).not.toContain('pipe-secret-token')
         expect(readStore(dir).token).toBe('pipe-secret-token')
 
-        const generated = await run(['password'], '\n')
+        const generated = await run(['remote', 'password'], '\n')
         expect(generated.code).toBe(0)
         const match = /generated password: (\S+)/.exec(generated.stdout)
         expect(match).not.toBeNull()
         expect(await verifyPassword(readStore(dir).password!, match![1]!)).toBe(true)
 
-        const devices = await run(['devices'], '')
+        const devices = await run(['remote', 'devices'], '')
         expect(devices.code).toBe(0)
         expect(devices.stdout).toContain('no devices signed in')
 

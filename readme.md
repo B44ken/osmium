@@ -74,7 +74,7 @@ curl localhost:7222/agents -d '{"action":"end_loop","name":"luna"}'             
 
 ## always on
 
-on windows the server needs no window, and starts again if it crashes. `osm always on` also starts it at login, `osm always off` undoes that, and `osm always` says which it is. `osm stop` quits, as `opt q` does.
+on windows the server needs no window, and starts again if it crashes. `osm server always on` also starts it at login, `osm server always off` undoes that, and `osm server always` says which it is. `osm server stop` quits, as `opt q` does.
 
 an agent at work gets a tab by itself in the window you have open, and in the one on your phone. after an update osmium restarts the next time you open it, but not while there is a window, a terminal or a busy agent.
 
@@ -83,11 +83,11 @@ an agent at work gets a tab by itself in the window you have open, and in the on
 osmium has no password, because only your pc can reach it. for your phone there is a second way in, with a password and a tunnel:
 
 ```bash
-osm password        # set one, or press enter to be given one
-osm remote on       # prints the address and a qr code
-osm remote          # is it on, and where?
-osm devices         # what is signed in
-osm devices rm 1    # sign one out
+osm remote password        # set one, or press enter to be given one
+osm remote on              # prints the address and a qr code
+osm remote                 # is it on, and where?
+osm remote devices         # what is signed in
+osm remote devices rm 1    # sign one out
 osm remote off
 ```
 
@@ -125,7 +125,7 @@ pages of other sites keep their touches to themselves, so there the top bar is t
 
 ## from another computer
 
-on windows `osm connect user@host` opens a window on the osmium there, through ssh. add `--port` if it isn't on 7222. `osm connect https://address` needs no ssh.
+on windows `osm remote connect user@host` opens a window on the osmium there, through ssh. add `--port` if it isn't on 7222. `osm remote connect https://address` needs no ssh.
 
 your own tunnel works too:
 

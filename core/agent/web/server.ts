@@ -85,7 +85,7 @@ export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent
                 if (response === 'upgraded') return
                 if (response) return response
             }
-            // the standalone server (mac) quits through the same path as osm stop
+            // the standalone server (mac) quits through the same path as osm server stop
             if (!extend && url.pathname === '/quit' && request.method === 'POST') {
                 if (closing) return new Response('bye')
                 closing = true

@@ -4,32 +4,34 @@ import { resolve } from "path"
 import { closeSync, openSync } from "node:fs"
 
 const base = `${import.meta.dir}/../../`
-const help = `osmium\n  osm term\n  osm edit PATH\n  osm web URL\n  osm agent\n  osm connect TARGET [--port PORT]\n  osm always [on|off]\n  osm password\n  osm devices [rm N]\n  osm remote [on|off|token]`
+const help = `osmium\n  osm term\n  osm edit PATH\n  osm web URL\n  osm agent\n  osm server stop\n  osm server always [on|off]\n  osm remote [on|off|token]\n  osm remote password\n  osm remote devices [rm N]\n  osm remote connect TARGET [--port PORT]`
 
 const types = ["term", "edit", "web", "agent"]
 const [sub, ...rest] = process.argv.slice(2)
+const [action, ...options] = rest
 const arg = rest[0]
 
-if (sub === 'password' || sub === 'devices' || sub === 'remote') {
+if (sub === 'remote' && action !== 'connect') {
   const { runCli } = await import('../remote/cli')
-  process.exit(await runCli(process.argv.slice(2)))
+  process.exit(await runCli(rest))
 }
+// not in the help: Osmium.exe runs it to bring the server up
 if (process.platform === 'win32' && sub === 'start') await (await import('../shell/open')).start(), process.exit(0)
-if (process.platform === 'win32' && sub === 'stop') await (await import('../shell/open')).stop(), process.exit(0)
-if (process.platform === 'win32' && sub === 'always') {
-  try { console.log((await import('../shell/open')).always(arg) ? 'always on' : 'always off') }
+if (process.platform === 'win32' && sub === 'server' && action === 'stop') await (await import('../shell/open')).stop(), process.exit(0)
+if (process.platform === 'win32' && sub === 'server' && action === 'always') {
+  try { console.log((await import('../shell/open')).always(options[0]) ? 'always on' : 'always off') }
   catch (error) { console.log(String((error as Error).message ?? error)); process.exit(1) }
   process.exit(0)
 }
-if (process.platform === 'win32' && sub === 'connect') {
+if (process.platform === 'win32' && sub === 'remote' && action === 'connect') {
   let target = '', sshPort: number | undefined
-  for (let i = 0; i < rest.length; i++) {
-    const part = rest[i]!
-    if (part === '--port') sshPort = Number(rest[++i])
+  for (let i = 0; i < options.length; i++) {
+    const part = options[i]!
+    if (part === '--port') sshPort = Number(options[++i])
     else if (part.startsWith('--port=')) sshPort = Number(part.slice('--port='.length))
     else if (!target) target = part
   }
-  if (!target) { console.log('osm connect TARGET [--port PORT]'); process.exit(1) }
+  if (!target) { console.log('osm remote connect TARGET [--port PORT]'); process.exit(1) }
   try { await (await import('../shell/open')).connect(target, { port: sshPort ?? 7222 }) }
   catch (error) { console.log(String((error as Error).message ?? error)); process.exit(1) }
   process.exit(0)

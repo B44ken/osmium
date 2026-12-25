@@ -59,7 +59,7 @@ export function createRemote(options: RemoteOptions = {}): RemoteControl {
 
     async function enable() {
         const store = readStore(home)
-        if (!store.password) throw new Error('no password set; run `osm password` first')
+        if (!store.password) throw new Error('no password set; run `osm remote password` first')
         const config = readConfig()
         const wanted = (config.tunnel ?? 'quick') as TunnelKind
         if (!KINDS.includes(wanted)) throw new Error(`unknown tunnel kind: ${wanted}`)

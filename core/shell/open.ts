@@ -193,7 +193,7 @@ export function always(mode?: string, registry: Registry = windowsRegistry, exe 
         return true
     }
     if (mode === 'off') { registry.remove('Osmium'); return false }
-    if (mode) throw new Error('use: osm always [on|off]')
+    if (mode) throw new Error('use: osm server always [on|off]')
     return registry.get('Osmium') !== undefined
 }
 

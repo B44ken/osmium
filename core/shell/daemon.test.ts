@@ -104,7 +104,7 @@ test('the supervisor brings a killed server back and ends on a clean quit', asyn
     }
 }, 25_000)
 
-test('osm always on and off write the startup value through the given registry', () => {
+test('osm server always on and off write the startup value through the given registry', () => {
     const values = new Map<string, string>()
     const registry = {
         get: (name: string) => values.get(name),
@@ -124,13 +124,13 @@ test('osm always on and off write the startup value through the given registry',
     expect(values.has('Osmium')).toBe(false)
 })
 
-test('osm connect opens http urls directly', async () => {
+test('osm remote connect opens http urls directly', async () => {
     let opened = ''
     await connect('https://example.com/x', { open: url => { opened = url } })
     expect(opened).toBe('https://example.com/x')
 })
 
-test('osm connect tunnels an ssh host with a stand-in ssh, opens a window and ends ssh with it', async () => {
+test('osm remote connect tunnels an ssh host with a stand-in ssh, opens a window and ends ssh with it', async () => {
     const port = await freePort(), dir = tempDir()
     const server = Bun.spawn([process.execPath, join(import.meta.dir, 'server.ts')], {
         env: { ...process.env, OSM_PORT: String(port), USERPROFILE: dir, HOME: dir },
@@ -348,7 +348,7 @@ await new Promise(() => {})
     }
 }, 20_000)
 
-test('osm stop ends a supervisor waiting between two crash retries', async () => {
+test('osm server stop ends a supervisor waiting between two crash retries', async () => {
     const port = await freePort(), dir = tempDir()
     const marker = join(dir, 'crashed'), script = join(dir, 'crash.ts')
     writeFileSync(script, `import { writeFileSync } from 'node:fs'
@@ -419,7 +419,7 @@ test('a stale daemon.lock from the old version is ignored and its pid is never k
     }
 }, 45_000)
 
-test('osm connect waits for its Osmium process, not for window counts', async () => {
+test('osm remote connect waits for its Osmium process, not for window counts', async () => {
     const port = await freePort(), dir = tempDir()
     const server = Bun.spawn([process.execPath, join(import.meta.dir, 'server.ts')], {
         env: { ...process.env, OSM_PORT: String(port), USERPROFILE: dir, HOME: dir },
@@ -456,7 +456,7 @@ test('osm connect waits for its Osmium process, not for window counts', async ()
     }
 }, 30_000)
 
-test('osm connect ends and says the connection was lost when ssh exits, and the browser fallback says ctrl+c', async () => {
+test('osm remote connect ends and says the connection was lost when ssh exits, and the browser fallback says ctrl+c', async () => {
     const port = await freePort(), dir = tempDir()
     const server = Bun.spawn([process.execPath, join(import.meta.dir, 'server.ts')], {
         env: { ...process.env, OSM_PORT: String(port), USERPROFILE: dir, HOME: dir },
@@ -484,7 +484,7 @@ test('osm connect ends and says the connection was lost when ssh exits, and the 
     }
 }, 35_000)
 
-test('osm always on builds a newer Osmium.exe first and waits for it', () => {
+test('osm server always on builds a newer Osmium.exe first and waits for it', () => {
     const dir = tempDir(), win = join(dir, 'win')
     mkdirSync(join(win, 'build'), { recursive: true })
     const exe = join(win, 'build', 'Osmium.exe'), source = join(win, 'Osmium.cs'), script = join(win, 'build.ps1')

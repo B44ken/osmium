@@ -1,4 +1,4 @@
-// `osm password`, `osm devices` and `osm remote` commands.
+// the `osm remote` commands, except connect
 import { homedir } from 'node:os'
 import { load } from '../config'
 import {
@@ -120,7 +120,7 @@ async function passwordCommand(io: Resolved) {
         const reply = await localOrServer(io, { cmd: 'password', hash }, async () => { await setPasswordHash(io.home, hash) })
         if (!reply.ok) { io.err(reply.error ?? 'could not save password'); return 1 }
         io.out(`generated password: ${generated}`)
-        io.out('it will not be shown again; change it with `osm password`.')
+        io.out('it will not be shown again; change it with `osm remote password`.')
         return 0
     }
     if (Array.from(first).length < 10) { io.err('password must be at least 10 characters'); return 1 }
@@ -143,7 +143,7 @@ async function devicesCommand(io: Resolved, args: string[]) {
     }
     if (sub === 'rm') {
         const index = Number(number)
-        if (!number || !Number.isInteger(index)) { io.err('usage: osm devices [rm N]'); return 1 }
+        if (!number || !Number.isInteger(index)) { io.err('usage: osm remote devices [rm N]'); return 1 }
         const chosen = devices[index - 1]
         if (!chosen) { io.err(`no device ${number}`); return 1 }
         const reply = await localOrServer(io, { cmd: 'revoke', device: chosen.hash }, async () => { await revokeDeviceHash(io.home, chosen.hash) })
@@ -151,7 +151,7 @@ async function devicesCommand(io: Resolved, args: string[]) {
         io.out(`signed out: ${chosen.label}`)
         return 0
     }
-    io.err('usage: osm devices [rm N]')
+    io.err('usage: osm remote devices [rm N]')
     return 1
 }
 
@@ -237,7 +237,7 @@ function printState(state: any, io: Resolved) {
 
 async function remoteOn(io: Resolved) {
     const store = readStore(io.home)
-    if (!store.password) { io.err('no password set; run `osm password` first'); return 1 }
+    if (!store.password) { io.err('no password set; run `osm remote password` first'); return 1 }
     const config = io.load().remote ?? {}
     const kind = (config.tunnel ?? 'quick') as TunnelKind
     if (!['quick', 'cloudflare', 'tailscale', 'none'].includes(kind)) { io.err(`unknown tunnel kind: ${kind}`); return 1 }
@@ -306,7 +306,9 @@ async function remoteOff(io: Resolved) {
 }
 
 async function remoteCommand(io: Resolved, args: string[]) {
-    const sub = args[0]
+    const [sub, ...rest] = args
+    if (sub === 'password') return passwordCommand(io)
+    if (sub === 'devices') return devicesCommand(io, rest)
     if (sub === 'on') return remoteOn(io)
     if (sub === 'off') return remoteOff(io)
     if (sub === 'token') {
@@ -327,19 +329,14 @@ async function remoteCommand(io: Resolved, args: string[]) {
         io.out(`remote is ${store.enabled ? 'on (server not running)' : 'off'} (${config.tunnel ?? 'quick'})`)
         return 0
     }
-    io.err('usage: osm remote [on|off|token]');
+    io.err('usage: osm remote [on|off|token|password|devices|connect]')
     return 1
 }
 
 export async function runCli(args: string[], options: CliIO = {}) {
     const io = resolve(options)
-    const [sub, ...rest] = args
     try {
-        if (sub === 'password') return await passwordCommand(io)
-        if (sub === 'devices') return await devicesCommand(io, rest)
-        if (sub === 'remote') return await remoteCommand(io, rest)
-        io.err('usage: osm password | osm devices [rm N] | osm remote [on|off|token]')
-        return 1
+        return await remoteCommand(io, args)
     } catch (error) {
         io.err(text(error))
         return 1
