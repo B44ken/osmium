@@ -98,6 +98,15 @@ test('a tool line is one bounded line: the telling argument alone, else every ar
     expect(toolLine('Agent', { description: 'find it', prompt: 'long', subagent_type: 'Explore' })).toBe('[Agent] find it')
     expect(toolLine('SendMessage', { to: 'nova', message: 'hi', urgent: false, tags: ['a'] })).toBe('[SendMessage] to: nova, message: hi, urgent: false, tags: ["a"]')
     expect(toolLine('mcp__docs__read', { ref: { id: 'x' } })).toBe('[mcp__docs__read] ref: {"id":"x"}')
+    for (const name of ['mcp__osmium__agent', 'osmium_agent', 'mcp.osmium.agent'])
+        expect(toolLine(name, { action: 'message', name: 'luna', text: 'the text' })).toBe('[agent] message luna: the text')
+    expect(toolLine('mcp__osmium__agent', { action: 'start', model: 'opencode/deepseek-v4.1-flash', text: 'the prompt' })).toBe('[agent] start opencode/deepseek-v4.1-flash: the prompt')
+    expect(toolLine('osmium_agent', { action: 'list' })).toBe('[agent] list')
+    expect(toolLine('mcp__osmium__agent', { action: 'read', name: 'luna', last: 5 })).toBe('[agent] read luna last 5')
+    expect(toolLine('mcp__osmium__agent', { action: 'message', name: 'luna', text: 'now', interrupt: true })).toBe('[agent] message luna (interrupt): now')
+    expect(toolLine('mcp__osmium__agent', { action: 'rename', name: 'luna', text: 'New' })).toBe('[agent] rename luna: New')
+    expect(toolLine('mcp__osmium__agent', { action: 'end_loop', name: 'luna' })).toBe('[agent] end_loop luna')
+    expect(toolLine('mcp__osmium__agent', {})).toBe('[agent]')
     expect(toolLine('run', 'raw\narguments')).toBe('[run] raw arguments')
     for (const nothing of [undefined, null, {}, '', { query: '' }]) expect(toolLine('EnterPlanMode', nothing)).toBe('EnterPlanMode')
     const long = toolLine('Write', { content: '😀'.repeat(1000) })
@@ -649,5 +658,78 @@ test('the real codex-acp 2.18.0 adapter advertises its mcp capabilities and asks
                 catch { await Bun.sleep(100) }
             }
         }
+    }
+}, 30_000)
+
+test('a session passes its mcp url to launch', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'osmium-session-url-'))
+    try {
+        let seen: any
+        const fake: Launch = options => {
+            seen = options
+            return { alive: true, exited: new Promise<never>(() => {}), send: () => {}, close: async () => {} }
+        }
+        const id = crypto.randomUUID()
+        const session = await new Session(id, home, new Chats(home), 'mcp').start(fake, 'http://127.0.0.1:1234')
+        expect(seen.url).toBe(`http://127.0.0.1:1234/mcp/${id}`)
+        await session.close()
+    } finally { await rm(home, { recursive: true, force: true }) }
+})
+
+const mcpAdapter = (capabilities: string) => `
+import { appendFileSync } from 'node:fs'
+const reply = (id, body) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, ...body }) + '\\n')
+for await (const line of console) {
+    const { id, method, params } = JSON.parse(line)
+    if (method === 'initialize') { reply(id, { result: { protocolVersion: 1, agentCapabilities: { mcpCapabilities: ${capabilities} } } }); continue }
+    if (method === 'session/new' || method === 'session/resume') {
+        appendFileSync(FILE, JSON.stringify({ method, mcpServers: params.mcpServers }) + '\\n')
+        reply(id, { result: { sessionId: 'fake', configOptions: [] } }); continue
+    }
+    if (method === 'session/prompt') { reply(id, { result: { stopReason: 'end_turn' } }); continue }
+    reply(id, { result: { configOptions: [] } })
+}`
+
+test('acp passes the mcp server for session/new and session/resume only when the agent takes http', async () => {
+    const real = { ...childProcess }
+    const dir = await mkdtemp(join(tmpdir(), 'osmium-mcp-test-'))
+    const file = join(dir, 'calls.jsonl')
+    let script = mcpAdapter('{ http: true }').replace('FILE', JSON.stringify(file))
+    mock.module('node:child_process', () => ({ ...real, spawn: (_: string, __: string[], options: childProcess.SpawnOptions) => real.spawn(process.execPath, ['-e', script], options) }))
+    try {
+        const config = { permissions: 'auto', effort: 'low', model: '', loop: 0 }
+        const io = { chat: () => {}, log: () => {}, ask: async () => undefined } as unknown as Io
+        const url = 'http://127.0.0.1:4321/mcp/agent-id'
+        const expected = [{ type: 'http', name: 'osmium', url, headers: [] }]
+        const last = async () => {
+            for (let i = 0; i < 300; i++) {
+                if (await Bun.file(file).exists()) {
+                    const calls = (await Bun.file(file).text()).trim().split('\n').filter(Boolean)
+                    if (calls.length) return JSON.parse(calls.at(-1)!)
+                }
+                await Bun.sleep(10)
+            }
+            throw new Error('no session call recorded')
+        }
+        let backend = await start({ cwd: tmpdir(), spec: 'claude/haiku', config, stderr: () => {}, url }, io)
+        await backend.close()
+        expect(await last()).toEqual({ method: 'session/new', mcpServers: expected })
+
+        backend = await start({ cwd: tmpdir(), spec: 'claude/haiku', resume: 'old-session', config, stderr: () => {}, url }, io)
+        await backend.close()
+        expect(await last()).toEqual({ method: 'session/resume', mcpServers: expected })
+
+        script = mcpAdapter('{}').replace('FILE', JSON.stringify(file))
+        backend = await start({ cwd: tmpdir(), spec: 'claude/haiku', config, stderr: () => {}, url }, io)
+        await backend.close()
+        expect(await last()).toEqual({ method: 'session/new', mcpServers: [] })
+
+        script = mcpAdapter('{ http: true }').replace('FILE', JSON.stringify(file))
+        backend = await start({ cwd: tmpdir(), spec: 'claude/haiku', config, stderr: () => {} }, io)
+        await backend.close()
+        expect(await last()).toEqual({ method: 'session/new', mcpServers: [] })
+    } finally {
+        mock.module('node:child_process', () => real)
+        await rm(dir, { recursive: true, force: true })
     }
 }, 30_000)

@@ -120,7 +120,7 @@ export function promptContent(text: string, images: Picture[]) {
     return content
 }
 
-export const start: Start = async ({ cwd, spec, resume, config, stderr }, io) => {
+export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, io) => {
     const [provider, ...rest] = spec.split('/'), model = rest.join('/')   // opencode's own model ids contain slashes
     const agent = agents[provider as keyof typeof agents]
     if (!agent) throw new Error(`unsupported agent: ${provider}; use claude/model, codex/model or opencode/model`)
@@ -267,7 +267,8 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr }, io) =>
             clientCapabilities: { elicitation: { form: {} } },
         })
         takesImages = agentCapabilities?.promptCapabilities?.image
-        const params: acp.NewSessionRequest = { cwd, mcpServers: [] }
+        const params: acp.NewSessionRequest = { cwd, mcpServers: url && agentCapabilities?.mcpCapabilities?.http
+            ? [{ type: 'http', name: 'osmium', url, headers: [] }] : [] }
         const session = resume
             ? { ...await remote.request(acp.methods.agent.session.resume, { ...params, sessionId: resume }), sessionId: resume }
             : await remote.request(acp.methods.agent.session.new, params)

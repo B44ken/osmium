@@ -306,7 +306,7 @@ function Surface({ id, cwd, active, status }: { id: string; cwd: string; active:
         }}>
             <div class="field" data-value={input}><textarea ref={field} rows={1} placeholder="message" aria-label="message" value={input} onInput={event => setInput(event.currentTarget.value)} onPaste={paste} autoComplete="off" spellcheck={false} /></div>
             {state.loop && <button type="button" class="loop" aria-label="end loop" title="end loop"
-                onClick={() => { void fetch(`/agents/${id}/loop`, { method: 'DELETE' }); field.current?.focus() }}>loop ×</button>}
+                onClick={() => { void fetch('/agents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'end_loop', name: id }) }); field.current?.focus() }}>loop ×</button>}
             <button>{state.buttonState}</button>
         </form>
     </section>

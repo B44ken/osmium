@@ -7,13 +7,32 @@ export type Stored = PastChat & { session: string; spec: string; renamed?: strin
 // the arguments that say what a call does, so one reads best on its own; a description says more than its command, a search's pattern more than its path
 const mainArguments = ["description", "command", "file_path", "filePath", "notebook_path", "url", "query", "pattern", "path", "skill", "prompt"]
 const shown = (value: unknown) => typeof value === "string" ? value : JSON.stringify(value) ?? ""
+// our agent tool, however the provider prefixes it: mcp__osmium__agent, osmium_agent, mcp.osmium.agent...
+const agentTool = (name: string) => {
+    const flat = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "")
+    return flat === "osmium_agent" || flat === "mcp_osmium_agent"
+}
+const agentArguments = (named?: Record<string, unknown>) => {
+    const text = (key: string) => typeof named?.[key] === "string" ? named[key] as string : ""
+    const action = text("action"), target = text("name")
+    if (action === "list") return "list"
+    if (action === "read") return target ? `read ${target}${named?.last !== undefined ? ` last ${shown(named.last)}` : ""}` : "read"
+    if (action === "message") return `${target ? `message ${target}${named?.interrupt === true ? " (interrupt)" : ""}: ` : "message: "}${text("text")}`
+    if (action === "start") return `${text("model") ? `start ${text("model")}: ` : "start: "}${text("text")}`
+    if (action === "rename") return `${target ? `rename ${target}: ` : "rename: "}${text("text")}`
+    if (action === "end_loop") return target ? `end_loop ${target}` : "end_loop"
+    return [action, target, text("text")].filter(Boolean).join(" ")
+}
 export const toolLine = (name: string, input: unknown = {}) => {
     const named = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : undefined
-    const args = mainArguments.map(key => named?.[key]).find(value => typeof value === "string" && value) as string | undefined
-        ?? (named ? Object.entries(named).filter(([, value]) => value != null && value !== "").map(([key, value]) => `${key}: ${shown(value)}`).join(", ")
-            : shown(input ?? ""))
+    const ours = agentTool(name)
+    const args = ours ? agentArguments(named)
+        : mainArguments.map(key => named?.[key]).find(value => typeof value === "string" && value) as string | undefined
+            ?? (named ? Object.entries(named).filter(([, value]) => value != null && value !== "").map(([key, value]) => `${key}: ${shown(value)}`).join(", ")
+                : shown(input ?? ""))
     // one row whatever the arguments hold. the pane cuts it to its width, so this only bounds what is kept and what agents read
-    const line = Array.from((args ? `[${name}] ${args}` : name).replace(/\s+/g, " ").trim())
+    const label = ours ? "[agent]" : args ? `[${name}]` : name
+    const line = Array.from((args ? `${label} ${args}` : label).replace(/\s+/g, " ").trim())
     return line.length > 500 ? `${line.slice(0, 497).join("")}...` : line.join("")
 }
 export const atomicWrite = async (path: string, text: string) => {

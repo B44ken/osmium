@@ -30,6 +30,10 @@ const queueSay = async (page: Awaited<ReturnType<typeof pageFor>>['page'], text:
     await page.getByRole('textbox', { name: 'message' }).fill(text)
     await page.getByRole('textbox', { name: 'message' }).press('Control+Enter')
 }
+const agentApi = async (base: string | URL, body: any) => {
+    const response = await fetch(`${base}agents`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    return { status: response.status, body: await response.json() }
+}
 
 test('localhost settings and chat work; foreign hosts and origins are rejected', async () => {
     const localhost = `http://localhost:${app.server.port}/`
@@ -92,7 +96,8 @@ test('tool rows fill in with their arguments, stay one line cut to the pane with
     expect(await page.locator('.transcript').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
 
     const session = await app.sessions.get(id)!
-    expect(await (await fetch(`${app.server.url}agents/${session.name}`)).text()).toContain(`tool: ${command}\n\ntool: [Grep] needle\n\ntool: EnterPlanMode`)
+    const detail = await agentApi(app.server.url, { action: 'read', name: session.name })
+    expect(detail.body.rows.slice(-3).map((row: any) => row.text)).toEqual([command, '[Grep] needle', 'EnterPlanMode'])
     await fetch(`${app.server.url}session?${new URLSearchParams({ id, cwd: home })}`, { method: 'DELETE' })
     await page.reload()
     await ui(rows).toHaveText(lines)
@@ -175,7 +180,7 @@ test('enter while busy steers, ctrl+enter queues, and neither stops the turn', a
     await box.fill('more')
     await busy.press('Enter')
     await ui(box).toHaveValue('')
-    await fetch(`${app.server.url}agents/${session.name}?from=otto`, { method: 'POST', body: 'hi' })
+    await agentApi(app.server.url, { action: 'message', name: session.name, text: 'hi', from: 'otto' })
     await ui(page.locator('.queued')).toHaveText(['first second', 'again', 'otto: hi'])
     expect(await page.locator('.queued').first().textContent()).toBe('first\nsecond')
     await ui(page.locator('.user')).toHaveText(['wait', 'now', 'more'])
@@ -470,42 +475,179 @@ test('opt+m picks a model and the chat remembers it', async () => {
 
 test('agents list, message, read and start each other', async () => {
     const one = await pageFor(), two = await pageFor()
-    const call = async (path: string, body?: string) => {
-        const response = await fetch(`${app.server.url}agents${path}`, body === undefined ? {} : { method: 'POST', body })
-        return { status: response.status, text: await response.text() }
-    }
     const a = await app.sessions.get(one.id)!, b = await app.sessions.get(two.id)!
     expect(a.name).not.toBe(b.name)
-    expect((await call('')).text).toContain(`${a.name}: idle`)
-    expect((await call('/nobody', 'x')).status).toBe(404)
-    expect((await call(`/${b.name}?from=${a.name}`, 'please review')).status).toBe(200)
+    const listed = await agentApi(app.server.url, { action: 'list' })
+    expect(listed.status).toBe(200)
+    expect(listed.body.agents).toContainEqual(expect.objectContaining({ name: a.name, status: 'idle', loop: expect.any(Boolean) }))
+    expect((await agentApi(app.server.url, { action: 'read', name: 'nobody' })).status).toBe(404)
+    expect((await agentApi(app.server.url, { action: 'message', name: b.name, text: 'please review', from: a.name })).status).toBe(200)
     await ui(two.page.locator('.peer')).toHaveText(`${a.name}: please review`)
     await ui(two.page.locator('.assistant').last()).toHaveText('finished')
-    expect((await call(`/${b.name}`)).text).toContain('assistant: finished')
+    const detail = await agentApi(app.server.url, { action: 'read', name: b.name })
+    expect(detail.body.rows.map((row: any) => `${row.kind}: ${row.text}`)).toContain('assistant: finished')
 
     // held while busy, delivered as soon as the turn ends
     await say(two.page, 'wait')
     await ui.poll(() => b.status).toBe('working')
-    expect((await call(`/${b.name}?from=${a.name}`, 'second')).text).toContain('queued')
+    expect((await agentApi(app.server.url, { action: 'message', name: b.name, text: 'second', from: a.name })).body.status).toBe('queued')
     await ui(two.page.locator('.peer')).toHaveCount(1)
     await two.page.getByRole('button', { name: 'thinking', exact: true }).click()
     await ui(two.page.locator('.peer')).toHaveCount(2)
 
     // a title is shown, works as an address, and is kept with the chat
-    expect((await fetch(`${app.server.url}agents/${b.name}`, { method: 'PUT', body: 'Deslop 5' })).status).toBe(200)
-    expect((await call('')).text).toContain(`${b.name} (Deslop 5): `)
-    expect((await call('/deslop%205')).text).toContain(`${b.name} is`)
+    const renamed = await agentApi(app.server.url, { action: 'rename', name: b.name, text: 'Deslop 5' })
+    expect(renamed.status).toBe(200)
+    expect(renamed.body).toEqual({ name: b.name, title: 'Deslop 5' })
+    expect((await agentApi(app.server.url, { action: 'list' })).body.agents.find((agent: any) => agent.name === b.name).title).toBe('Deslop 5')
+    expect((await agentApi(app.server.url, { action: 'read', name: 'deslop 5' })).body.name).toBe(b.name)
     await ui.poll(async () => (await app.chats.list(home)).find(c => c.id === b.id)?.title).toBe('Deslop 5')
+    const reset = await agentApi(app.server.url, { action: 'rename', name: b.name, text: '' })
+    expect(reset.body).toEqual({ name: b.name, title: `${a.name}: please review` })
+    await agentApi(app.server.url, { action: 'rename', name: b.name, text: 'Deslop 5' })
 
     const before = app.sessions.size
-    expect((await call(`?from=${a.name}&model=fixture/big`, 'write tests')).text).toContain('started')
+    const started = await agentApi(app.server.url, { action: 'start', text: 'write tests', model: 'fixture/big', from: a.name })
+    expect(started.status).toBe(200)
+    expect(typeof started.body.name).toBe('string')
     expect(app.sessions.size).toBe(before + 1)
     const child = await [...app.sessions.values()].at(-1)!
+    expect(child.name).toBe(started.body.name)
     await ui.poll(() => child.state.rows.at(-1)?.text).toBe('finished')
     expect(child.spec).toBe('fixture/big')
     expect(child.cwd).toBe(a.cwd)
+    expect(child.parent).toBe(a.id)
     await ui.poll(() => app.chats.file(child.id).exists()).toBe(true)
     await one.page.close(); await two.page.close()
+}, 30_000)
+
+test('agent endpoint validates its JSON and answers errors as JSON', async () => {
+    const { page, id } = await pageFor()
+    await ui.poll(() => app.sessions.has(id)).toBe(true)
+    const session = await app.sessions.get(id)!
+    const raw = async (method: string, path: string, body?: string, headers: Record<string, string> = {}) => {
+        const response = await fetch(`${app.server.url}${path}`, { method, body, headers })
+        return { status: response.status, type: response.headers.get('content-type'), body: await response.text() }
+    }
+    const invalid = await raw('POST', 'agents', '{bad')
+    expect(invalid.status).toBe(400)
+    expect(invalid.type).toContain('application/json')
+    expect(invalid.body).toContain('actions: list, read, message, start, rename, end_loop')
+    const cases: [any, string][] = [
+        [{ action: 'nope' }, 'action'], [{}, 'action'],
+        [{ action: 'read' }, 'name'], [{ action: 'read', name: session.name, last: '5' }, 'last'],
+        [{ action: 'read', name: session.name, last: -1 }, 'last'],
+        [{ action: 'message', name: session.name, text: 4 }, 'text'], [{ action: 'message', name: session.name, text: '' }, 'text'],
+        [{ action: 'message', name: session.name, text: 'hi', interrupt: 'yes' }, 'interrupt'],
+        [{ action: 'start', text: 'hi', model: 4 }, 'model'], [{ action: 'start', text: 'hi', cwd: 4 }, 'cwd'],
+        [{ action: 'rename', name: session.name, text: 4 }, 'text'], [{ action: 'end_loop' }, 'name'],
+        [{ action: 'list', from: 4 }, 'from'],
+    ]
+    for (const [body, field] of cases) {
+        const response = await agentApi(app.server.url, body)
+        expect(response.status).toBe(400)
+        expect(response.body.error).toContain(field)
+        expect(response.body.error).toContain('actions:')
+    }
+    const missing = await agentApi(app.server.url, { action: 'read', name: 'nobody-here' })
+    expect(missing.status).toBe(404)
+    expect(missing.body.error).toContain('no agent named nobody-here')
+    expect(missing.body.error).toContain(session.name)
+    for (const [method, path] of [['GET', 'agents'], ['PUT', 'agents'], ['DELETE', 'agents'], ['GET', `agents/${session.name}`],
+        ['POST', `agents/${session.name}`], ['PUT', `agents/${session.name}`], ['DELETE', `agents/${session.name}/loop`]] as const) {
+        const response = await raw(method, path, method === 'POST' ? '{}' : undefined)
+        expect(response.status).toBe(405)
+        expect(response.body).toContain('POST JSON to /agents')
+    }
+    expect((await raw('POST', 'agents', JSON.stringify({ action: 'list' }), { origin: 'https://other.example' })).status).toBe(403)
+    const empty = await raw('POST', 'agents', '')
+    expect(empty.status).toBe(400)
+    expect(empty.body).toContain('actions:')
+
+    const marker = `title-${crypto.randomUUID().slice(0, 8)}`
+    await say(page, marker)
+    await ui(page.locator('.assistant').last()).toHaveText('finished')
+    const read = await agentApi(app.server.url, { action: 'read', name: session.name })
+    expect(read.body).toMatchObject({ name: session.name, title: marker, status: 'idle', loop: true, total: 4 })
+    expect(read.body.rows[0]).toEqual({ kind: 'user', text: marker })
+    expect(read.body.rows.at(-1)).toEqual({ kind: 'assistant', text: 'finished' })
+    expect((await agentApi(app.server.url, { action: 'read', name: session.name, last: 1 })).body).toMatchObject({ total: 4, rows: [{ kind: 'assistant', text: 'finished' }] })
+    expect((await agentApi(app.server.url, { action: 'read', name: marker })).body.name).toBe(session.name)
+    expect((await agentApi(app.server.url, { action: 'end_loop', name: session.name })).body).toEqual({ name: session.name, loop: false })
+    expect((await agentApi(app.server.url, { action: 'read', name: session.name })).body.loop).toBe(false)
+    await page.close()
+})
+
+test('the mcp endpoint serves one agent tool bound to its caller', async () => {
+    const { page, id } = await pageFor()
+    await ui.poll(() => app.sessions.has(id)).toBe(true)
+    const session = await app.sessions.get(id)!
+    const rpc = async (method: string, params?: any, notification = false) => {
+        const response = await fetch(`${app.server.url}mcp/${id}`, { method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ jsonrpc: '2.0', ...(notification ? {} : { id: `${method}-${crypto.randomUUID()}` }), method, ...(params === undefined ? {} : { params }) }) })
+        return { status: response.status, body: await response.text() }
+    }
+    const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } })
+    expect(init.status).toBe(200)
+    expect(JSON.parse(init.body).result).toMatchObject({ protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'osmium' } })
+    expect(JSON.parse((await rpc('ping')).body).result).toEqual({})
+    const notified = await rpc('notifications/initialized', undefined, true)
+    expect([notified.status, notified.body]).toEqual([202, ''])
+    expect(JSON.parse((await rpc('no/such')).body).error.code).toBe(-32601)
+    for (const method of ['GET', 'DELETE']) expect((await fetch(`${app.server.url}mcp/${id}`, { method })).status).toBe(405)
+
+    const tools = JSON.parse((await rpc('tools/list')).body).result.tools
+    expect(tools).toHaveLength(1)
+    const tool = tools[0]
+    expect(tool.name).toBe('agent')
+    expect(tool._meta['anthropic/alwaysLoad']).toBe(true)
+    expect(Object.keys(tool.inputSchema.properties)).toEqual(expect.arrayContaining(['action', 'name', 'text', 'last', 'interrupt', 'model', 'cwd']))
+    expect(tool.inputSchema.properties.from).toBeUndefined()
+    expect(tool.inputSchema.properties.action.enum).toEqual(['list', 'read', 'message', 'start', 'rename', 'end_loop'])
+    for (const phrase of ["wait for the receiver's turn to end", 'interrupt', 'reopens', 'new messages', 'end your turn', 'end_loop', 'nothing is left'])
+        expect(tool.description.toLowerCase()).toContain(phrase.toLowerCase())
+
+    const call = async (args: any) => {
+        const response = JSON.parse((await rpc('tools/call', { name: 'agent', arguments: args })).body)
+        if (response.error) return { error: response.error }
+        return { isError: !!response.result.isError, body: JSON.parse(response.result.content[0].text) }
+    }
+    const list = await call({ action: 'list' })
+    expect(list.isError).toBe(false)
+    expect(list.body.agents).toContainEqual(expect.objectContaining({ name: session.name }))
+    expect(list.body.agents.find((agent: any) => agent.name === session.name).parent).toBeUndefined()
+
+    const renamed = await call({ action: 'rename', text: 'Tool Named' })
+    expect(renamed.body).toEqual({ name: session.name, title: 'Tool Named' })
+    expect(session.state.title).toBe('Tool Named')
+
+    const started = await call({ action: 'start', text: 'hi', model: 'fixture/big', from: 'someone-else' })
+    expect(started.isError).toBe(false)
+    const child = await [...app.sessions.values()].at(-1)!
+    expect(child.name).toBe(started.body.name)
+    expect(child.parent).toBe(id)
+    await ui.poll(() => child.state.rows.at(-1)?.text).toBe('finished')
+    const firstPeer = child.state.rows.find(row => row.kind === 'peer')!.text
+    expect(firstPeer).toContain(`${session.name}: hi`)
+    expect(firstPeer).toContain(`When finished, message the result to ${session.name}.`)
+
+    const sent = await call({ action: 'message', name: child.name, text: 'again' })
+    expect(sent.body).toEqual({ name: child.name, status: 'delivered' })
+    await ui.poll(() => child.state.rows.filter(row => row.kind === 'peer').length).toBe(2)
+    expect(child.state.rows.filter(row => row.kind === 'peer').at(-1)!.text).toBe(`${session.name}: again`)
+
+    const ended = await call({ action: 'end_loop' })
+    expect(ended.body).toEqual({ name: session.name, loop: false })
+    expect(session.state.loop).toBe(false)
+
+    const invalid = await call({ action: 'read' })
+    expect(invalid.isError).toBe(true)
+    expect(invalid.body.error).toContain('name')
+    const missing = await call({ action: 'read', name: 'nobody-here' })
+    expect(missing.isError).toBe(true)
+    expect(missing.body.error).toContain('no agent named nobody-here')
+    expect(JSON.parse((await rpc('tools/call', { name: 'other', arguments: {} })).body).error.code).toBe(-32602)
+    await page.close()
 }, 30_000)
 
 const viewer = { data: { viewing: false } } as any   // commands straight to a session, without a page
@@ -538,25 +680,25 @@ test('messages to a busy agent wait in order for the turn to end', async () => {
 test('interrupt stops the turn and its pending requests; an idle agent just gets the message', async () => {
     const { page, id } = await pageFor()
     const session = await app.sessions.get(id)!
-    const post = async (query: string, body: string) => (await fetch(`${app.server.url}agents/${session.name}${query}`, { method: 'POST', body })).text()
+    const post = async (fields: object) => (await agentApi(app.server.url, { action: 'message', name: session.name, ...fields })).body.status
     await ui.poll(() => session['ready']).toBe(true)
     const sent = record(session)
-    expect(await post('?from=nova&interrupt=true', 'hello')).toBe('delivered\n')
+    expect(await post({ from: 'nova', interrupt: true, text: 'hello' })).toBe('delivered')
     await ui.poll(() => session.state.rows.at(-1)?.text).toBe('finished')
     expect(sent).not.toContain('stop')
 
     await say(page, 'permissions')
     await ui(page.locator('.permission')).toHaveCount(1)
-    expect(await post('?from=nova&interrupt=false', 'later')).toContain('queued')
+    expect(await post({ from: 'nova', interrupt: false, text: 'later' })).toBe('queued')
     await ui(page.locator('.permission')).toHaveCount(1)
-    expect(await post('?from=&interrupt=true', 'now')).toContain('queued')   // a nameless sender is not the person
+    expect(await post({ from: '', interrupt: true, text: 'now' })).toBe('queued')   // a nameless sender is not the person
     await ui(page.locator('.permission')).toHaveCount(0)
     await ui(page.locator('.peer')).toHaveText(['nova: hello', 'a script: now', 'nova: later'])
     await ui.poll(() => session.status).toBe('idle')
 
     await say(page, 'questions')
     await ui(page.locator('.questions')).toHaveCount(1)
-    await post('?from=nova&interrupt=true', 'never mind')
+    await post({ from: 'nova', interrupt: true, text: 'never mind' })
     await ui(page.locator('.questions')).toHaveCount(0)
     await ui(page.locator('.peer').last()).toHaveText('nova: never mind')
     expect(sent.filter(t => t === 'stop')).toHaveLength(2)
@@ -640,7 +782,8 @@ test('pasted images go with their message, show in its row, and are there when t
     await page.reload()
     await ui.poll(loaded).toEqual(['/images/ 40', '/images/ 2'])
     const reopened = await app.sessions.get(id)!
-    expect(await (await fetch(`${app.server.url}agents/${reopened.name}`)).text()).toContain('user: [image] [image] look')
+    const readBack = await agentApi(app.server.url, { action: 'read', name: reopened.name })
+    expect(readBack.body.rows.find((row: any) => row.images)).toEqual({ kind: 'user', text: 'look', images: 2 })
 
     const address = `${app.server.url}images/${names[0]}`
     expect((await fetch(address)).headers.get('content-type')).toBe('image/png')
@@ -816,8 +959,8 @@ const looping = async () => {
 
 test('a quiet agent is woken again and again until its loop ends, and the next message turns it back on', async () => {
     const { other, page, id, session, close } = await looping()
-    const off = page.getByRole('button', { name: 'end loop' }), address = `${other.server.url}agents/${session.name}`
-    const status = async (url = address) => (await (await fetch(url)).text()).split('\n')[0]
+    const off = page.getByRole('button', { name: 'end loop' }), address = other.server.url
+    const read = async (name = session.name) => (await agentApi(address, { action: 'read', name })).body
     const settled = async () => {
         await ui.poll(() => session.status).toBe('idle')
         const count = woken(session)
@@ -836,18 +979,18 @@ test('a quiet agent is woken again and again until its loop ends, and the next m
     await Bun.sleep(wait * 60_000 / 3)
     expect(woken(session)).toBe(0)
     await ui.poll(() => woken(session), { timeout: 10_000 }).toBeGreaterThan(1)
-    const wake = `Continue any unfinished work that does not need an answer from the user. If nothing is left, end your loop: curl -X DELETE ${address}/loop`
+    const wake = `Continue any unfinished work that does not need an answer from the user. If nothing is left, end your loop: osmium's agent tool (mcp__osmium__agent or osmium_agent), action end_loop.`
     await ui(page.locator('.peer').first()).toHaveText(`osmium: ${wake}`)
     expect(sent[1]).toBe(`[message from osmium]\n${wake}`)
-    expect(await status()).toEndWith(', loop on')
-    expect(await status(`${other.server.url}agents`)).toEndWith(', loop on')
+    expect((await read()).loop).toBe(true)
+    expect((await agentApi(address, { action: 'list' })).body.agents.find((agent: any) => agent.name === session.name).loop).toBe(true)
 
-    expect(await (await fetch(`${address}/loop`, { method: 'DELETE' })).text()).toBe('ok\n')
+    expect((await agentApi(address, { action: 'end_loop', name: session.name })).body).toEqual({ name: session.name, loop: false })
     await ui(off).toHaveCount(0)
-    expect(await status()).toEndWith(', loop off')
+    expect((await read()).loop).toBe(false)
     await settled()
 
-    await fetch(`${address}?from=nova`, { method: 'POST', body: 'more' })
+    await agentApi(address, { action: 'message', name: session.name, text: 'more', from: 'nova' })
     await ui(off).toBeVisible()
     await off.click()
     await ui(off).toHaveCount(0)
@@ -933,8 +1076,13 @@ test('the loop is saved with the chat, carries on once reopened, and leaves a cl
     await Bun.sleep(100)
     expect([off.state.loop, woken(off)]).toEqual([false, 0])
     await off.close()
-    expect(primer('luna', 'url')).toContain('DELETE /agents/luna/loop')
-    expect(primer('luna', 'url', false)).not.toContain('/loop')
+    expect(primer('luna', 'url')).toContain('mcp__osmium__agent')
+    expect(primer('luna', 'url')).toContain('osmium_agent')
+    expect(primer('luna', 'url')).toContain('curl')
+    expect(primer('luna', 'url')).toContain('"action"')
+    expect(primer('luna', 'url')).toContain('end_loop')
+    expect(primer('luna', 'url')).not.toContain('/agents/luna')
+    expect(primer('luna', 'url', false)).not.toContain('end_loop')   // the loop line is the only place the action is named
 }, 30_000)
 
 test('an agent stops once its last page has been gone for the linger time', async () => {
@@ -990,9 +1138,10 @@ test('a message to a stopped agent reopens it with its name, parent and earlier 
         parentPage = opened.page
         await ui.poll(() => other.sessions.has(opened.id)).toBe(true)
         const parent = await other.sessions.get(opened.id)!
-        const started = await (await fetch(`${other.server.url}agents?from=${parent.name}`, { method: 'POST', body: 'first' })).text()
-        expect(started).toMatch(/^started /)
+        const started = await agentApi(other.server.url, { action: 'start', text: 'first', from: parent.name })
+        expect(started.status).toBe(200)
         const child = await [...other.sessions.values()].at(-1)!
+        expect(child.name).toBe(started.body.name)
         expect(child.name).not.toBe(parent.name)
         expect(child.parent).toBe(parent.id)
         expect(spawned.at(-1)).toMatchObject({ session: child, parent: parent.id, sender: parent.id })
@@ -1006,8 +1155,8 @@ test('a message to a stopped agent reopens it with its name, parent and earlier 
         expect(saved.name).toBe(child.name)
         expect(saved.parent).toBe(parent.id)
 
-        const response = await fetch(`${other.server.url}agents/${child.name}?from=${parent.name}&interrupt=true`, { method: 'POST', body: 'again' })
-        expect(await response.text()).toBe(`reopened ${child.name}\n`)
+        const response = await agentApi(other.server.url, { action: 'message', name: child.name, text: 'again', from: parent.name, interrupt: true })
+        expect(response.body).toEqual({ name: child.name, status: 'reopened' })
         const reopened = await other.sessions.get(child.id)!
         expect(reopened).not.toBe(child)
         expect(reopened.name).toBe(child.name)
@@ -1031,8 +1180,8 @@ test('a message reopens an exited agent and its open page follows', async () => 
         await say(page, 'exit')
         await ui(page.locator('.error')).toContainText('agent exited (code 7)')
         expect(old.status).toBe('exited')
-        const response = await fetch(`${other.server.url}agents/${old.name}?from=nova`, { method: 'POST', body: 'hello' })
-        expect(await response.text()).toBe(`reopened ${old.name}\n`)
+        const response = await agentApi(other.server.url, { action: 'message', name: old.name, text: 'hello', from: 'nova' })
+        expect(response.body).toEqual({ name: old.name, status: 'reopened' })
         const fresh = await other.sessions.get(id)!
         expect(fresh).not.toBe(old)
         expect(fresh.name).toBe(old.name)
@@ -1085,13 +1234,14 @@ test('the listing shows running agents, then the 20 latest stopped chats from th
             await Bun.write(path, JSON.stringify({ id, name, title: `title ${name}`, cwd: '/work', updated: time.toISOString(), session: 's', spec: 'fixture/model', loop: false, rows: [{ kind: 'user', text: `hello ${name}` }, { kind: 'assistant', text: 'ok' }], ...extra }))
             await utimes(path, time, time)
         }
-        for (let i = 1; i <= 22; i++) await write(`chat-${i}`, `name-${i}`, new Date(Date.now() - (23 - i) * 1000))
+        for (let i = 1; i <= 22; i++) await write(`chat-${i}`, `name-${i}`, new Date(Date.now() - (23 - i) * 1000),
+            i === 22 ? { rows: [{ kind: 'user', text: 'hello name-22', images: ['one.png', 'two.png'] }, { kind: 'assistant', text: 'ok' }] } : {})
         await write('ancient', 'ancient', new Date(Date.now() - 8 * 24 * 60 * 60 * 1000))
 
         const r1 = await pageFor(crypto.randomUUID(), listing.server.url.toString())
         r1Page = r1.page
         await ui.poll(() => listing.sessions.has(r1.id)).toBe(true)
-        await fetch(`${listing.server.url}agents/${(await listing.sessions.get(r1.id)!).name}`, { method: 'PUT', body: 'Running One' })
+        await agentApi(listing.server.url, { action: 'rename', name: (await listing.sessions.get(r1.id)!).name, text: 'Running One' })
         const r2 = await pageFor(crypto.randomUUID(), listing.server.url.toString())
         r2Page = r2.page
         await ui.poll(() => listing.sessions.has(r2.id)).toBe(true)
@@ -1099,24 +1249,25 @@ test('the listing shows running agents, then the 20 latest stopped chats from th
         await ui.poll(() => !!s1.spec && !!s2.spec).toBe(true)
         const cwd = listing.chats.cwd(home)
 
-        const lines = (await (await fetch(`${listing.server.url}agents`)).text()).trimEnd().split('\n')
-        expect(lines).toHaveLength(22)
-        expect(lines[0]).toBe(`${s1.name} (Running One): idle, fixture/model, ${cwd}, loop off`)
-        expect(lines[1]).toBe(`${s2.name}: idle, fixture/model, ${cwd}, loop off`)
-        expect(lines[2]).toBe('name-22 (title name-22): stopped, fixture/model, /work')
-        expect(lines).toContain('name-3 (title name-3): stopped, fixture/model, /work')
-        expect(lines.some(line => line.startsWith('name-2 '))).toBe(false)
-        expect(lines.some(line => line.startsWith('name-1 '))).toBe(false)
-        expect(lines.some(line => line.startsWith('ancient '))).toBe(false)
+        const list = (await agentApi(listing.server.url, { action: 'list' })).body.agents
+        expect(list).toHaveLength(22)
+        expect(list[0]).toEqual({ name: s1.name, title: 'Running One', status: 'idle', model: 'fixture/model', cwd, loop: false })
+        expect(list[1]).toEqual({ name: s2.name, title: '', status: 'idle', model: 'fixture/model', cwd, loop: false })
+        expect(list[2]).toEqual({ name: 'name-22', title: 'title name-22', status: 'stopped', model: 'fixture/model', cwd: '/work', loop: false })
+        expect(list).toContainEqual({ name: 'name-3', title: 'title name-3', status: 'stopped', model: 'fixture/model', cwd: '/work', loop: false })
+        expect(list.some((agent: any) => ['name-2', 'name-1', 'ancient'].includes(agent.name))).toBe(false)
 
-        const detail = await (await fetch(`${listing.server.url}agents/${encodeURIComponent('name-22')}`)).text()
-        expect(detail).toBe('name-22 is stopped, loop off\n\nuser: hello name-22\n\nassistant: ok\n')
-        expect(await (await fetch(`${listing.server.url}agents/${encodeURIComponent('title name-22')}`)).text()).toBe(detail)
-        expect(await (await fetch(`${listing.server.url}agents/chat-22`)).text()).toBe(detail)
+        const detail = (await agentApi(listing.server.url, { action: 'read', name: 'name-22' })).body
+        expect(detail).toEqual({ name: 'name-22', title: 'title name-22', status: 'stopped', loop: false, total: 2,
+            rows: [{ kind: 'user', text: 'hello name-22', images: 2 }, { kind: 'assistant', text: 'ok' }] })
+        expect((await agentApi(listing.server.url, { action: 'read', name: 'title name-22' })).body).toEqual(detail)
+        expect((await agentApi(listing.server.url, { action: 'read', name: 'chat-22' })).body).toEqual(detail)
+        expect((await agentApi(listing.server.url, { action: 'read', name: 'name-22', last: 1 })).body).toEqual({ ...detail, rows: [detail.rows[1]] })
 
-        expect((await fetch(`${listing.server.url}agents/name-22`, { method: 'PUT', body: 'Renamed' })).status).toBe(200)
-        expect(await (await fetch(`${listing.server.url}agents`)).text()).toContain('name-22 (Renamed): stopped, fixture/model, /work')
-        expect(await (await fetch(`${listing.server.url}agents/name-22`)).text()).toBe('name-22 is stopped, loop off\n\nuser: hello name-22\n\nassistant: ok\n')
+        const renamed = await agentApi(listing.server.url, { action: 'rename', name: 'name-22', text: 'Renamed' })
+        expect(renamed.body).toEqual({ name: 'name-22', title: 'Renamed' })
+        expect((await agentApi(listing.server.url, { action: 'list' })).body.agents).toContainEqual({ name: 'name-22', title: 'Renamed', status: 'stopped', model: 'fixture/model', cwd: '/work', loop: false })
+        expect((await agentApi(listing.server.url, { action: 'read', name: 'name-22' })).body).toEqual({ ...detail, title: 'Renamed' })
     } finally {
         await r1Page?.close(); await r2Page?.close(); await listing.stop(); await rm(listingHome, { recursive: true, force: true })
     }
@@ -1151,8 +1302,8 @@ test('concurrent messages reopen a stopped agent once and deliver each text once
         received.length = 0
         const markers = ['alpha-1', 'bravo-2', 'charlie-3']
         const responses = await Promise.all(markers.map(async text => {
-            const response = await fetch(`${other.server.url}agents/${stopped.name}?from=nova`, { method: 'POST', body: text })
-            return [response.status, await response.text()] as const
+            const response = await agentApi(other.server.url, { action: 'message', name: stopped.name, text, from: 'nova' })
+            return [response.status, response.body] as const
         }))
         expect(responses.map(([status]) => status)).toEqual([200, 200, 200])
         expect(launches).toBe(2)
@@ -1196,8 +1347,8 @@ test('concurrent messages reopen an exited agent once and deliver each text once
         received.length = 0
         const markers = ['delta-1', 'echo-2', 'foxtrot-3']
         const responses = await Promise.all(markers.map(async text => {
-            const response = await fetch(`${other.server.url}agents/${old.name}?from=nova`, { method: 'POST', body: text })
-            return [response.status, await response.text()] as const
+            const response = await agentApi(other.server.url, { action: 'message', name: old.name, text, from: 'nova' })
+            return [response.status, response.body] as const
         }))
         expect(responses.map(([status]) => status)).toEqual([200, 200, 200])
         expect(launches).toBe(2)
@@ -1259,7 +1410,7 @@ test('a server that is stopping starts no agent and takes no message', async () 
         await ui.poll(() => stopping.sessions.has(opened.id)).toBe(true)
         const done = stopping.stop()   // the open page keeps trying to reconnect meanwhile
         await Bun.sleep(1200)
-        expect((await fetch(`${stopping.server.url}agents`, { method: 'POST', body: 'hello' })).status).toBe(503)
+        expect((await fetch(`${stopping.server.url}agents`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'message', name: 'x', text: 'hello' }) })).status).toBe(503)
         await done
         expect(launches).toBe(1)
     } finally { await page?.close(); await rm(testHome, { recursive: true, force: true }) }

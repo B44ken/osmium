@@ -42,25 +42,26 @@ osm agent
 
 **swarms**
 
-every agent has a name, shown in the sidebar, and can list, message, read and start the others, across `claude`, `codex` and `opencode`. just ask: `start a codex agent and an opencode agent to review this, then compare notes`.
+every agent has a name, shown in the sidebar, and gets an `agent` tool (it may show up as `mcp__osmium__agent` or `osmium_agent`) to list, message, read, start, rename and end its peers across `claude`, `codex` and `opencode`. just ask: `start a codex agent and an opencode agent to review this, then compare notes`.
 
-a message to a busy agent cuts in: yours joins the running turn, while ctrl+enter (cmd+enter on mac) waits for the turn to end instead. messages from other agents wait unless they add `interrupt=true`, which stops the turn and delivers right away.
+a message to a busy agent cuts in: yours joins the running turn, while ctrl+enter (cmd+enter on mac) waits for the turn to end instead. messages from other agents wait unless `interrupt` is true, which stops the turn and delivers right away. messaging a stopped agent reopens it.
 
 **loops**
 
 agents keep going until they say they are done. once a turn has ended and nothing has happened for `agent.loop` minutes (10), osmium asks the agent to continue any unfinished work that doesn't need an answer from you, and again after each quiet stretch.
 
-an agent ends its own loop when nothing is left to do. you can end it too, with `loop ×` beside the message box, or by stopping a turn. the next message turns it back on. an agent that is working, waiting on your answer, or has a draft of yours in its box is left alone.
+an agent ends its own loop with the agent tool (`action: "end_loop"`) when nothing is left to do. you can end it too, with `loop ×` beside the message box, or by stopping a turn. the next message turns it back on. an agent that is working, waiting on your answer, or has a draft of yours in its box is left alone.
 
-it's plain rest, so scripts can join in too (port 7224 in the mac app):
+scripts can join in too (port 7224 in the mac app): one JSON endpoint, `POST /agents`. `from` is optional on `message` and `start`.
 
 ```bash
-curl localhost:7222/agents                                     # list
-curl localhost:7222/agents/luna                                # read
-curl localhost:7222/agents/luna -d 'run the tests again'       # message
-curl 'localhost:7222/agents/luna?interrupt=true' -d 'stop'     # cut in
-curl 'localhost:7222/agents?model=opencode' -d 'fix the docs'  # start one
-curl -X DELETE localhost:7222/agents/luna/loop                 # end its loop
+curl localhost:7222/agents -d '{"action":"list"}'                                               # list
+curl localhost:7222/agents -d '{"action":"read","name":"luna","last":20}'                       # read
+curl localhost:7222/agents -d '{"action":"message","name":"luna","text":"run the tests again"}' # message
+curl localhost:7222/agents -d '{"action":"message","name":"luna","text":"stop","interrupt":true}' # cut in
+curl localhost:7222/agents -d '{"action":"start","model":"opencode","text":"fix the docs"}'      # start one
+curl localhost:7222/agents -d '{"action":"rename","name":"luna","text":"Docs"}'                 # rename
+curl localhost:7222/agents -d '{"action":"end_loop","name":"luna"}'                             # end its loop
 ```
 
 **settings**

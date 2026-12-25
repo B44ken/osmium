@@ -4,7 +4,8 @@ import { Chats, atomicWrite } from "./chats"
 import { Session } from "./session"
 import { launch as launchAgent } from "../launch"
 import type { Usage } from "../proto"
-import { nameFor, peers } from "./peers"
+import { actions, nameFor, peers } from "./peers"
+import { tool } from "./tool"
 import index from "./index.html"
 
 // lets the all-in-one shell add its own pages and sockets behind the same origin checks
@@ -62,6 +63,7 @@ export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent
         void started.then(() => chats.touch(id), () => {})
         return started
     }
+    const act = actions({ sessions, create, chats, onSpawn })
     const server = Bun.serve({
         hostname: '127.0.0.1', port,
         routes: (extend ? { '/agent': index } : { '/': index }) as Record<string, typeof index>,
@@ -93,7 +95,8 @@ export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent
                 await atomicWrite(file.name!, Bun.YAML.stringify(config))
                 return Response.json({ size: config.font.sizes[type] })
             }
-            if (url.pathname === '/agents' || url.pathname.startsWith('/agents/')) return peers(request, url, sessions, create, chats, onSpawn)
+            if (url.pathname === '/agents' || url.pathname.startsWith('/agents/')) return peers(request, url, act)
+            if (url.pathname.startsWith('/mcp/')) return tool(request, url, act)
             if (url.pathname === '/chats') return Response.json(await chats.list(url.searchParams.get('cwd') ?? process.cwd()))
             if (url.pathname.startsWith('/images/')) {
                 const name = url.pathname.slice('/images/'.length), file = Bun.file(chats.image(name))

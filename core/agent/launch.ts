@@ -4,11 +4,11 @@ import { log, type Backend, type Io, type msgIn, type msgOut } from './proto'
 import { start } from './acp'
 
 export type Agent = { readonly alive: boolean; send(message: msgIn): void; close(): Promise<void>; exited: Promise<string> }
-export type Launch = (options: { cwd: string; resume?: string; spec?: string; config?: ReturnType<typeof load>['agent'] }, emit: (event: msgOut) => void) => Agent
+export type Launch = (options: { cwd: string; resume?: string; spec?: string; config?: ReturnType<typeof load>['agent']; url?: string }, emit: (event: msgOut) => void) => Agent
 
 const describe = (error: any) => [String(error?.message ?? error), error?.data && JSON.stringify(error.data)].filter(Boolean).join('\n')
 
-export const launch: Launch = ({ cwd, resume, spec, config = load().agent }, emit) => {
+export const launch: Launch = ({ cwd, resume, spec, config = load().agent, url }, emit) => {
     let alive = true, backend: Backend | undefined, askId = 0, tail = ''
     const { promise: exited, resolve: settle } = Promise.withResolvers<string>()
     const pending = new Map<string, (value: any) => void>()
@@ -49,7 +49,7 @@ export const launch: Launch = ({ cwd, resume, spec, config = load().agent }, emi
 
     const model = spec || config.model   // resumed chats carry the spec they were created with
     log('boot', { spec: model, cwd, resume: resume || null, effort: config.effort, perms: config.permissions })
-    const started = start({ cwd, spec: model, resume: resume || undefined, config, stderr }, { chat, log, ask })
+    const started = start({ cwd, spec: model, resume: resume || undefined, config, stderr, url }, { chat, log, ask })
     started.then(value => {
         backend = value
         value.died.catch(died)

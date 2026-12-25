@@ -360,7 +360,7 @@ function rename(tab: Tab) {
         const label = input.value.trim()
         if (save && label !== before) {
             tab.label = label
-            if (tab.type === 'agent') void fetch(`/agents/${tab.id}`, { method: 'PUT', body: label })
+            if (tab.type === 'agent') void fetch(`/agents`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'rename', name: tab.id, text: label }) })
         }
         dismissed = false
         document.title = `${titled(current!)} · osmium`

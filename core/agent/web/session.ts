@@ -44,7 +44,7 @@ export class Session {
             this.state.queued = stored.queued ?? []
             this.state.loop = !!stored.loop && this.wait > 0
         }
-        this.agent = launch({ cwd: this.cwd, resume: this.session, spec: this.spec }, event => this.handle(event))
+        this.agent = launch({ cwd: this.cwd, resume: this.session, spec: this.spec, url: this.url ? `${this.url}/mcp/${this.id}` : undefined }, event => this.handle(event))
         void this.agent.exited.then(reason => {
             const cut = this.ready && this.state.buttonState !== 'send'   // no end comes for a turn cut off like this
             this.state.buttonState = 'send'
@@ -248,7 +248,7 @@ export class Session {
         if ([...this.clients].some(client => client.data.drafting)) return this.rest()
         // busy, or waiting on an answer: whatever ends that starts the wait over
         if (!this.ready || this.status !== 'idle' || this.state.ask || this.state.askq) return
-        const text = `Continue any unfinished work that does not need an answer from the user. If nothing is left, end your loop: curl -X DELETE ${this.url}/agents/${this.name}/loop`
+        const text = `Continue any unfinished work that does not need an answer from the user. If nothing is left, end your loop: osmium's agent tool (mcp__osmium__agent or osmium_agent), action end_loop.`
         this.state.queued.push({ id: crypto.randomUUID(), from: 'osmium', text })
         this.deliver()
         this.publish()

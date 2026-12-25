@@ -96,20 +96,12 @@ const firstWindow = (home: string, port: number) => Object.values(windowsOf(home
 const waitLayout = (home: string, port: number, check: (layout: StoredLayout) => boolean, ms = 5000) =>
     waitFor(() => { const layout = firstWindow(home, port); return layout && check(layout) ? layout : undefined }, ms)
 
-const agentsText = (port: number) => fetch(`${base(port)}/agents`).then(r => r.text())
-const agentLines = (text: string) => text.trim().split("\n").filter(Boolean)
-const agentStatus = (text: string, name: string) => {
-    for (const line of agentLines(text)) {
-        const single = /^(\w[\w\d]*) is (idle|working|exited|stopped)/.exec(line)
-        if (single && single[1] === name) return single[2]
-        const listed = /^(\w[\w\d]*)(?: \(.*?\))?: (idle|working|exited|stopped)/.exec(line)
-        if (listed && listed[1] === name) return listed[2]
-    }
-    return undefined
-}
+const agentCall = (port: number, body: object) => fetch(`${base(port)}/agents`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json()) as Promise<any>
+const agentsText = (port: number) => agentCall(port, { action: "list" }).then(body => JSON.stringify(body))
+const agentStatus = (text: string, name: string) => (JSON.parse(text).agents as { name: string; status: string }[]).find(agent => agent.name === name)?.status
 const firstAgentName = async (port: number) => waitFor(async () => {
-    const line = agentLines(await agentsText(port)).find(line => /^(\w[\w\d]*)(?: \(.*?\))?: (idle|working|exited)/.test(line))
-    return line ? /^(\w[\w\d]*)/.exec(line)![1] : undefined
+    const agents = (await agentCall(port, { action: "list" })).agents as { name: string; status: string }[]
+    return agents.find(agent => ["idle", "working", "exited"].includes(agent.status))?.name
 }, 5000)
 
 type Row = { label: string; kind: string; tab?: string; margin: string; expanded: string | null; fold: string | null; foldText: string }
@@ -157,17 +149,16 @@ test("closing the page and opening a new one keeps tabs, order, names, nesting, 
         await ui(page.locator(".view.active iframe")).toHaveCount(1)
         const parentId = (await activeId(page))!
         const parentName = (await firstAgentName(port))!
-        await fetch(`${base(port)}/agents/${parentName}`, { method: "PUT", body: "Parent" })
+        await agentCall(port, { action: "rename", name: parentName, text: "Parent" })
         const tabByName = (name: string) => waitLayout(home, port, layout => layout.tabs.some(tab => tab.name === name), 5000)
             .then(layout => layout!.tabs.find(tab => tab.name === name)!.id)
         const spawn = async (from: string) => {
-            const reply = await fetch(`${base(port)}/agents?${new URLSearchParams({ from, model: "invalid/model" })}`, { method: "POST", body: "hi" }).then(r => r.text())
-            const name = reply.trim().split(" ").at(-1)!
+            const name = (await agentCall(port, { action: "start", from, model: "invalid/model", text: "hi" })).name as string
             return { name, id: await tabByName(name) }
         }
         const c1 = await spawn(parentName), gc = await spawn(c1.name), c2 = await spawn(parentName)
         for (const [name, title] of [[c1.name, "Child One"], [gc.name, "Grandchild"], [c2.name, "Child Two"]] as const)
-            await fetch(`${base(port)}/agents/${name}`, { method: "PUT", body: title })
+            await agentCall(port, { action: "rename", name, text: title })
 
         await clickFold(page, parentId)
         await pickRow(page, termId)
@@ -465,9 +456,9 @@ test("a background message keeps the current tab, and a closed agent returns in 
         await waitFor(async () => agentStatus(await agentsText(port), "nova") === "stopped")
 
         const reply = async (name: string) => {
-            const response = await fetch(`${base(port)}/agents/${name}?from=nova`, { method: "POST", body: "wake" })
-            expect(response.status).toBe(200)
-            return response.text()
+            const body = await agentCall(port, { action: "message", name, text: "wake", from: "nova" })
+            expect(body.status).toBe("reopened")
+            return JSON.stringify(body)
         }
 
         // its tab is there, stopped and lazy: the message loads it without switching tabs
@@ -629,9 +620,7 @@ test("a grandchild woken in the background brings its closed parents without tak
         await ui(page.locator(".term")).toHaveCount(1)
         await sleep(300)
 
-        const response = await fetch(`${base(port)}/agents/iris?from=arlo`, { method: "POST", body: "wake" })
-        expect(response.status).toBe(200)
-        expect(await response.text()).toContain("reopened")
+        expect(await agentCall(port, { action: "message", name: "iris", text: "wake", from: "arlo" })).toEqual({ name: "iris", status: "reopened" })
         await ui.poll(() => page!.locator(".view").count()).toBe(4)
         await ui.poll(async () => chainRows(await tabRows(page!)).length).toBe(3)
         expect(await isTermActive(page)).toBe(1)
@@ -880,9 +869,7 @@ test("a parent closed on purpose stays closed when its open child gets a message
         await ui.poll(async () => (await tabRows(page!)).some(row => row.tab === C)).toBe(true)
         expect(agentStatus(await agentsText(port), "nova")).toBe("stopped")
 
-        const response = await fetch(`${base(port)}/agents/nova?from=arlo`, { method: "POST", body: "wake" })
-        expect(response.status).toBe(200)
-        expect(await response.text()).toContain("reopened")
+        expect(await agentCall(port, { action: "message", name: "nova", text: "wake", from: "arlo" })).toEqual({ name: "nova", status: "reopened" })
         await ui.poll(async () => (await iframeIds(page!)).includes(C)).toBe(true)
         await ui.poll(async () => agentStatus(await agentsText(port), "nova")).not.toBe("stopped")
         await sleep(300)
