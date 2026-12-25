@@ -80,6 +80,7 @@ on windows `osm always on` starts the server at login without a window or a cons
 
 ## from your phone
 
+
 the app stays local on port 7222 with no password. for your phone, remote access opens a second port (7225) behind a password and puts a tunnel in front of it:
 
 ```bash

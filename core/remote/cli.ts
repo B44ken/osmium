@@ -2,7 +2,7 @@
 import { homedir } from 'node:os'
 import { load } from '../config'
 import {
-    generatePassword, listDevices, readStore, revokeDevice, setPassword, updateStore, type Device,
+    generatePassword, hashPassword, listDevices, readStore, revokeDeviceHash, setPasswordHash, updateStore, type Device,
 } from './password'
 import { ensureCloudflared, type TunnelKind } from './tunnel'
 import { qrTerminal } from './qr'
@@ -99,8 +99,14 @@ async function callRemote(io: Resolved, body: object, timeout = 120_000) {
     return await response.json().catch(() => ({ ok: false, error: `bad reply (${response.status})` })) as any
 }
 
-async function notifySync(io: Resolved) {
-    try { await callRemote(io, { cmd: 'sync' }, 1500) } catch {}
+// while the server runs only it writes remote.json; these commands fall back to the file only when it is down
+async function localOrServer(io: Resolved, body: object, local: () => Promise<void>) {
+    try {
+        return await callRemote(io, body, 5000) as { ok?: boolean; error?: string }
+    } catch {
+        await local()
+        return { ok: true }
+    }
 }
 
 const when = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`
@@ -110,8 +116,9 @@ async function passwordCommand(io: Resolved) {
     const first = await io.secret('new password (at least 10 characters, empty generates one): ')
     if (!first) {
         const generated = generatePassword()
-        await setPassword(io.home, generated)
-        await notifySync(io)
+        const hash = await hashPassword(generated)
+        const reply = await localOrServer(io, { cmd: 'password', hash }, async () => { await setPasswordHash(io.home, hash) })
+        if (!reply.ok) { io.err(reply.error ?? 'could not save password'); return 1 }
         io.out(`generated password: ${generated}`)
         io.out('it will not be shown again; change it with `osm password`.')
         return 0
@@ -119,8 +126,9 @@ async function passwordCommand(io: Resolved) {
     if (Array.from(first).length < 10) { io.err('password must be at least 10 characters'); return 1 }
     const second = await io.secret('repeat password: ')
     if (first !== second) { io.err('passwords did not match'); return 1 }
-    await setPassword(io.home, first)
-    await notifySync(io)
+    const hash = await hashPassword(first)
+    const reply = await localOrServer(io, { cmd: 'password', hash }, async () => { await setPasswordHash(io.home, hash) })
+    if (!reply.ok) { io.err(reply.error ?? 'could not save password'); return 1 }
     io.out('password changed; every device was signed out')
     return 0
 }
@@ -136,10 +144,11 @@ async function devicesCommand(io: Resolved, args: string[]) {
     if (sub === 'rm') {
         const index = Number(number)
         if (!number || !Number.isInteger(index)) { io.err('usage: osm devices [rm N]'); return 1 }
-        const removed = await revokeDevice(io.home, index)
-        if (!removed) { io.err(`no device ${number}`); return 1 }
-        await notifySync(io)
-        io.out(`signed out: ${removed.label}`)
+        const chosen = devices[index - 1]
+        if (!chosen) { io.err(`no device ${number}`); return 1 }
+        const reply = await localOrServer(io, { cmd: 'revoke', device: chosen.hash }, async () => { await revokeDeviceHash(io.home, chosen.hash) })
+        if (!reply.ok) { io.err(reply.error ?? `no device ${number}`); return 1 }
+        io.out(`signed out: ${chosen.label}`)
         return 0
     }
     io.err('usage: osm devices [rm N]')
@@ -303,7 +312,8 @@ async function remoteCommand(io: Resolved, args: string[]) {
     if (sub === 'token') {
         const token = (await io.secret('cloudflare tunnel token: ')).trim()
         if (!token) { io.err('no token given'); return 1 }
-        await updateStore(io.home, store => { store.token = token })
+        const reply = await localOrServer(io, { cmd: 'token', token }, async () => { await updateStore(io.home, store => { store.token = token }) })
+        if (!reply.ok) { io.err(reply.error ?? 'could not save token'); return 1 }
         io.out('cloudflare tunnel token saved')
         return 0
     }

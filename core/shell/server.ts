@@ -123,6 +123,7 @@ const term: Handler = {
 const port = Number(process.env.OSM_PORT) || 7222
 const started = Date.now()
 const remote = createRemote({ port, home: homedir() })
+
 // a second server, on another port, keeps its own
 const saved = new Tabs(join(homedir(), '.osm', port === 7222 ? 'tabs.json' : `tabs-${port}.json`))
 const pages = new Set<any>()

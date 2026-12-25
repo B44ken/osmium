@@ -7,7 +7,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { atomicWrite } from '../agent/web/chats'
 
 export type Device = { hash: string; created: number; lastUsed: number; label: string }
-export type Store = { password?: string; token?: string; enabled?: boolean; devices?: Device[] }
+export type Store = { password?: string; token?: string; enabled?: boolean; devices?: Device[]; tunnelPid?: number; tunnelPath?: string }
 
 export const SESSION_DAYS = 90
 export const SESSION_MS = SESSION_DAYS * 24 * 60 * 60 * 1000
@@ -20,22 +20,37 @@ export const readStore = (home = homedir()): Store => {
     try { return JSON.parse(readFileSync(storeFile(home), 'utf8')) ?? {} } catch { return {} }
 }
 
-const queues = new Map<string, Promise<void>>()
-export async function writeStore(home: string, store: Store) {
+// inside a change only a missing file counts as empty; a locked or half-written one is retried, then the change is refused
+async function readForChange(home: string): Promise<Store> {
     const path = storeFile(home)
-    const previous = queues.get(path) ?? Promise.resolve()
-    const next = previous.catch(() => {}).then(async () => {
+    for (let tries = 0; ; tries++) {
+        try { return JSON.parse(readFileSync(path, 'utf8')) ?? {} }
+        catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}
+            if (tries >= 40) throw error
+            await Bun.sleep(25)
+        }
+    }
+}
+
+const queues = new Map<string, Promise<unknown>>()
+// every change reads the file inside this queue, right before writing, so two changes never overwrite each other
+export async function changeStore<T>(home: string, change: (store: Store) => T | Promise<T>): Promise<{ store: Store; result: T }> {
+    const path = storeFile(home)
+    const work = async () => {
+        const store = await readForChange(home)
+        const result = await change(store)
         await mkdir(dirname(path), { recursive: true })
         await atomicWrite(path, JSON.stringify(store, null, 2))
-    })
-    queues.set(path, next)
-    await next
+        return { store, result }
+    }
+    const previous = queues.get(path) ?? Promise.resolve()
+    const run = previous.then(work, work)
+    queues.set(path, run.then(() => {}, () => {}))
+    return run
 }
 export async function updateStore(home: string, change: (store: Store) => void | Promise<void>) {
-    const store = readStore(home)
-    await change(store)
-    await writeStore(home, store)
-    return store
+    return (await changeStore(home, change)).store
 }
 
 export function generatePassword() {
@@ -53,13 +68,12 @@ export async function verifyPassword(hash: string, password: string) {
 }
 
 // a new password signs every device out
-export async function setPassword(home: string, password: string) {
-    const hash = await hashPassword(password)
-    const store = readStore(home)
-    store.password = hash
-    store.devices = []
-    await writeStore(home, store)
+export async function setPasswordHash(home: string, hash: string) {
+    await changeStore(home, store => { store.password = hash; store.devices = [] })
     return hash
+}
+export async function setPassword(home: string, password: string) {
+    return setPasswordHash(home, await hashPassword(password))
 }
 
 export const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex')
@@ -71,29 +85,47 @@ export function deviceLabel(ua = '') {
     return browser || os || (ua.trim().slice(0, 32) || 'unknown device')
 }
 
-export async function createDevice(home: string, ua = '', now = Date.now()) {
+export async function createDevice(home: string, ua?: string, now?: number): Promise<{ token: string; device: Device }>
+export async function createDevice(home: string, ua: string | undefined, now: number | undefined, checkedHash: string): Promise<{ token: string; device: Device } | undefined>
+export async function createDevice(home: string, ua = '', now = Date.now(), checkedHash?: string) {
     const token = randomBytes(32).toString('base64url')
     const device: Device = { hash: tokenHash(token), created: now, lastUsed: now, label: deviceLabel(ua) }
-    await updateStore(home, store => { (store.devices ??= []).push(device) })
-    return { token, device }
+    const { result } = await changeStore(home, store => {
+        if (checkedHash !== undefined && store.password !== checkedHash) return false
+        ;(store.devices ??= []).push(device)
+        return true
+    })
+    return result ? { token, device } : undefined
 }
 
 export function listDevices(home: string) {
     return [...(readStore(home).devices ?? [])].sort((a, b) => a.created - b.created)
 }
 
+export async function revokeDeviceHash(home: string, hash: string) {
+    const { result } = await changeStore(home, store => {
+        const devices = store.devices ?? []
+        const removed = devices.find(device => device.hash === hash)
+        if (removed) store.devices = devices.filter(device => device.hash !== hash)
+        return removed
+    })
+    return result
+}
+
 export async function revokeDevice(home: string, number: number) {
-    const devices = listDevices(home)
-    if (!Number.isInteger(number) || number < 1 || number > devices.length) return undefined
-    const removed = devices[number - 1]!
-    const store = readStore(home)
-    store.devices = (store.devices ?? []).filter(device => device.hash !== removed.hash)
-    await writeStore(home, store)
-    return removed
+    const { result } = await changeStore(home, store => {
+        if (!Number.isInteger(number) || number < 1) return undefined
+        const devices = [...(store.devices ?? [])].sort((a, b) => a.created - b.created)
+        const removed = devices[number - 1]
+        if (!removed) return undefined
+        store.devices = (store.devices ?? []).filter(device => device.hash !== removed.hash)
+        return removed
+    })
+    return result
 }
 
 export async function revokeAllDevices(home: string) {
-    await updateStore(home, store => { store.devices = [] })
+    await changeStore(home, store => { store.devices = [] })
 }
 
 export function isLocalHost(host: string) {
@@ -146,11 +178,13 @@ export async function authenticate(home: string, cookieHeader: string | null | u
     const device = findDevice(store, token, now)
     if (!device) return undefined
     if (now - device.lastUsed >= touchEvery) {
-        const fresh = readStore(home)
-        const again = findDevice(fresh, token, now)
-        if (!again) return undefined
-        again.lastUsed = now
-        await writeStore(home, fresh)
+        const touched = await changeStore(home, current => {
+            const again = findDevice(current, token, now)
+            if (again) again.lastUsed = now
+            return again
+        })
+        if (!touched.result) return undefined
+        return { device: touched.result, token, store: touched.store }
     }
     return { device, token, store }
 }

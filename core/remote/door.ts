@@ -30,7 +30,7 @@ const OWN = {
     'cache-control': 'no-store',
     'x-content-type-options': 'nosniff',
     'referrer-policy': 'no-referrer',
-    'content-security-policy': "frame-ancestors 'none'",
+    'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
 }
 const HOP = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade'])
 const SESSION_COOKIES = new Set([COOKIE, LOCAL_COOKIE])
@@ -42,6 +42,29 @@ const text = (body: string, status = 200, extra: Record<string, string> = {}) =>
     new Response(body, { status, headers: { ...OWN, 'content-type': 'text/plain; charset=utf-8', ...extra } })
 
 const forwarded = (name: string) => name === 'forwarded' || name.startsWith('forwarded-') || name.startsWith('cf-') || name.startsWith('x-forwarded-')
+
+async function readLimitedBody(request: Request, limit: number): Promise<string | null> {
+    const declared = request.headers.get('content-length')
+    if (declared !== null) {
+        const size = Number(declared)
+        if (Number.isFinite(size) && size > limit) return null
+    }
+    if (!request.body) return ''
+    const reader = request.body.getReader()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        total += value.byteLength
+        if (total > limit) { void reader.cancel().catch(() => {}); return null }
+        chunks.push(value)
+    }
+    const out = new Uint8Array(total)
+    let at = 0
+    for (const chunk of chunks) { out.set(chunk, at); at += chunk.byteLength }
+    return new TextDecoder().decode(out)
+}
 
 export function originAllowed(origin: string, host: string) {
     let url: URL
@@ -76,6 +99,8 @@ function innerHeaders(request: Request, target: URL, websocket = false) {
     if (cookie) out.set('cookie', cookie)
     out.set('host', target.host)
     out.set('origin', target.origin)
+    // the door already judged cross-site; the app must not refuse a top-level link to /
+    if (out.has('sec-fetch-site')) out.set('sec-fetch-site', 'same-origin')
     return out
 }
 
@@ -195,7 +220,7 @@ export function openDoor(options: DoorOptions = {}): Door {
         const loginPost = path === '/login' && method === 'POST'
         if (origin !== null && !(loginPost && origin === 'null') && !originAllowed(origin, host)) return text('forbidden', 403)
         if (request.headers.get('sec-fetch-site')?.toLowerCase() === 'cross-site') {
-            const topLevel = method === 'GET' && (mode === 'navigate' || dest === 'document')
+            const topLevel = method === 'GET' && (path === '/' || path === '/login') && (mode === 'navigate' || dest === 'document')
             if (!topLevel) return text('forbidden', 403)
         }
         // `/remote` belongs to the local port alone
@@ -209,8 +234,8 @@ export function openDoor(options: DoorOptions = {}): Door {
                 return html(signInPage({ next: safeNext(url.searchParams.get('next')) }))
             }
             if (method === 'POST') {
-                const raw = await request.text().catch(() => '')
-                if (raw.length > 64 * 1024) return text('too large', 413)
+                const raw = await readLimitedBody(request, 64 * 1024)
+                if (raw === null) return text('too large', 413)
                 let next = safeNext(url.searchParams.get('next'))
                 let password = ''
                 const type = request.headers.get('content-type') ?? ''
@@ -221,11 +246,13 @@ export function openDoor(options: DoorOptions = {}): Door {
                 } else return text('unsupported form', 415)
                 const store = readStore(home)
                 if (!store.password) return html(signInPage({ next, error: 'no password has been set' }), 401)
-                const result = await gate.attempt(() => verifyPassword(store.password!, password))
+                const checkedHash = store.password
+                const result = await gate.attempt(() => verifyPassword(checkedHash, password))
                 if ('busy' in result) return text('too many attempts', 429, { 'retry-after': '1' })
                 if (!result.ok) return html(signInPage({ next, error: 'wrong password' }), 401)
-                const { token } = await createDevice(home, request.headers.get('user-agent') ?? '', now())
-                return html('', 303, { location: next, 'set-cookie': sessionCookie(host, token) })
+                const created = await createDevice(home, request.headers.get('user-agent') ?? '', now(), checkedHash)
+                if (!created) return html(signInPage({ next, error: 'wrong password' }), 401)
+                return html('', 303, { location: next, 'set-cookie': sessionCookie(host, created.token) })
             }
             return text('method not allowed', 405, { allow: 'GET, POST' })
         }
@@ -257,8 +284,8 @@ export function openDoor(options: DoorOptions = {}): Door {
             data: {} as WsData,
             maxPayloadLength: MAX_PAYLOAD,
             perMessageDeflate: false,
-            idleTimeout: 0,
-            sendPings: false,
+            idleTimeout: 60,
+            sendPings: true,
             open(ws: any) {
                 const data = ws.data as WsData
                 // closing while the inner socket is still connecting waits for open, so its close code is kept

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { runCli, waitForTunnel, type CliIO } from './cli'
-import { createDevice, listDevices, readStore, setPassword, storeFile, updateStore, verifyPassword } from './password'
+import { createDevice, listDevices, readStore, revokeDeviceHash, setPassword, setPasswordHash, storeFile, updateStore, verifyPassword } from './password'
 
 const home = () => mkdtempSync(join(tmpdir(), 'osmium-cli-'))
 const cleanup = (dir: string) => rmSync(dir, { recursive: true, force: true })
@@ -40,7 +40,10 @@ function capture(extra: Partial<CliIO> = {}) {
 test('osm password generates and shows a strong password once when empty, saving only its hash', async () => {
     const dir = home()
     const port = await freePort()
-    const service = await fakeService(port, () => ({ ok: true, state: { on: false } }))
+    const service = await fakeService(port, async body => {
+        if (body.cmd === 'password') await setPasswordHash(dir, body.hash)
+        return { ok: true, state: { on: false } }
+    })
     try {
         const c = capture({ home: dir, env: { OSM_PORT: String(port) }, secret: async () => '' })
         expect(await runCli(['password'], c.io)).toBe(0)
@@ -53,7 +56,10 @@ test('osm password generates and shows a strong password once when empty, saving
         expect(await verifyPassword(store.password!, password)).toBe(true)
         expect(readFileSync(storeFile(dir), 'utf8')).not.toContain(password)
         expect(c.out()).not.toContain(store.password!)
-        expect(service.calls.map(call => call.cmd)).toEqual(['sync'])
+        expect(service.calls.length).toBe(1)
+        expect(service.calls[0].cmd).toBe('password')
+        expect(service.calls[0].hash).toBe(store.password)
+        expect(JSON.stringify(service.calls[0])).not.toContain(password)
         expect(c.err()).toBe('')
     } finally { await service.stop(); cleanup(dir) }
 })
@@ -61,7 +67,10 @@ test('osm password generates and shows a strong password once when empty, saving
 test('osm password checks length and confirmation, and changing it signs every device out', async () => {
     const dir = home()
     const port = await freePort()
-    const service = await fakeService(port, () => ({ ok: true, state: { on: false } }))
+    const service = await fakeService(port, async body => {
+        if (body.cmd === 'password') await setPasswordHash(dir, body.hash)
+        return { ok: true, state: { on: false } }
+    })
     try {
         const short = capture({ home: dir, env: { OSM_PORT: String(port) }, secret: async () => 'short' })
         expect(await runCli(['password'], short.io)).toBe(1)
@@ -72,6 +81,7 @@ test('osm password checks length and confirmation, and changing it signs every d
         const mismatch = capture({ home: dir, env: { OSM_PORT: String(port) }, secret: async () => answers.shift()! })
         expect(await runCli(['password'], mismatch.io)).toBe(1)
         expect(mismatch.err()).toMatch(/did not match/)
+        expect(service.calls.length).toBe(0)
 
         await setPassword(dir, 'old correct horse')
         await createDevice(dir, 'Chrome on Windows')
@@ -83,17 +93,22 @@ test('osm password checks length and confirmation, and changing it signs every d
         expect(changed.out()).not.toContain('new correct horse')
         expect(listDevices(dir).length).toBe(0)
         expect(await verifyPassword(readStore(dir).password!, 'new correct horse')).toBe(true)
-        expect(service.calls.map(call => call.cmd)).toContain('sync')
+        expect(service.calls.map(call => call.cmd)).toEqual(['password'])
+        expect(JSON.stringify(service.calls[0])).not.toContain('new correct horse')
+        expect(service.calls[0].hash).toBe(readStore(dir).password!)
     } finally { await service.stop(); cleanup(dir) }
 })
 
 test('osm devices lists devices and rm N signs one out and tells the server to close its sockets', async () => {
     const dir = home()
     const port = await freePort()
-    const service = await fakeService(port, () => ({ ok: true, state: { on: false } }))
+    const service = await fakeService(port, async body => {
+        if (body.cmd === 'revoke') await revokeDeviceHash(dir, body.device)
+        return { ok: true, state: { on: false } }
+    })
     try {
         await setPassword(dir, 'correct horse battery')
-        await createDevice(dir, 'Mozilla/5.0 (Windows NT 10.0) Chrome/130.0')
+        const first = await createDevice(dir, 'Mozilla/5.0 (Windows NT 10.0) Chrome/130.0')
         await createDevice(dir, 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Version/18.0 Safari/604.1')
         const list = capture({ home: dir, env: { OSM_PORT: String(port) } })
         expect(await runCli(['devices'], list.io)).toBe(0)
@@ -104,11 +119,13 @@ test('osm devices lists devices and rm N signs one out and tells the server to c
         expect(await runCli(['devices', 'rm', '1'], remove.io)).toBe(0)
         expect(remove.out()).toContain('signed out: Chrome on Windows')
         expect(listDevices(dir).map(device => device.label)).toEqual(['Safari on iPhone'])
-        expect(service.calls.at(-1)).toEqual({ cmd: 'sync' })
+        expect(service.calls.at(-1)).toEqual({ cmd: 'revoke', device: first.device.hash })
 
         const missing = capture({ home: dir, env: { OSM_PORT: String(port) } })
+        const before = service.calls.length
         expect(await runCli(['devices', 'rm', '9'], missing.io)).toBe(1)
         expect(missing.err()).toMatch(/no device 9/)
+        expect(service.calls.length).toBe(before)
     } finally { await service.stop(); cleanup(dir) }
 })
 
@@ -116,7 +133,8 @@ test('osm remote token is read without echo and saved; status and off talk to th
     const dir = home()
     const port = await freePort()
     const state = { on: true, kind: 'quick', address: 'https://abc-def.trycloudflare.com', doorPort: 7225 }
-    const service = await fakeService(port, body => {
+    const service = await fakeService(port, async body => {
+        if (body.cmd === 'token') await updateStore(dir, store => { store.token = body.token })
         if (body.cmd === 'off') return { ok: true, state: { on: false, kind: 'quick', address: null, doorPort: 7225 } }
         return { ok: true, state }
     })
@@ -126,6 +144,7 @@ test('osm remote token is read without echo and saved; status and off talk to th
         expect(readStore(dir).token).toBe('tunnel-token-secret')
         expect(token.out()).not.toContain('tunnel-token-secret')
         expect(token.out()).toMatch(/saved/)
+        expect(service.calls[0]).toEqual({ cmd: 'token', token: 'tunnel-token-secret' })
 
         const status = capture({ home: dir, env: { OSM_PORT: String(port) } })
         expect(await runCli(['remote'], status.io)).toBe(0)
@@ -136,7 +155,46 @@ test('osm remote token is read without echo and saved; status and off talk to th
         const off = capture({ home: dir, env: { OSM_PORT: String(port) } })
         expect(await runCli(['remote', 'off'], off.io)).toBe(0)
         expect(off.out()).toContain('off')
-        expect(service.calls.map(call => call.cmd)).toEqual(['status', 'off'])
+        expect(service.calls.map(call => call.cmd)).toEqual(['token', 'status', 'off'])
+    } finally { await service.stop(); cleanup(dir) }
+})
+
+test('while the server runs errors do not fall back to the file; when it is down the cli writes remote.json itself', async () => {
+    const dir = home()
+    const port = await freePort()
+    const service = await fakeService(port, () => ({ ok: false, error: 'server said no' }))
+    const down = await freePort()
+    try {
+        await setPassword(dir, 'old correct horse')
+        const device = await createDevice(dir, 'Chrome on Windows')
+        const before = readFileSync(storeFile(dir), 'utf8')
+
+        const pw = capture({ home: dir, env: { OSM_PORT: String(port) }, secret: (() => { const a = ['new correct horse', 'new correct horse']; return async () => a.shift()! })() })
+        expect(await runCli(['password'], pw.io)).toBe(1)
+        expect(pw.err()).toContain('server said no')
+        const rm = capture({ home: dir, env: { OSM_PORT: String(port) } })
+        expect(await runCli(['devices', 'rm', '1'], rm.io)).toBe(1)
+        expect(rm.err()).toContain('server said no')
+        const tok = capture({ home: dir, env: { OSM_PORT: String(port) }, secret: async () => 'token-from-cli' })
+        expect(await runCli(['remote', 'token'], tok.io)).toBe(1)
+        expect(tok.err()).toContain('server said no')
+        expect(readFileSync(storeFile(dir), 'utf8')).toBe(before)
+        expect(readStore(dir).token).toBeUndefined()
+        expect(listDevices(dir)[0]!.hash).toBe(device.device.hash)
+        expect(await verifyPassword(readStore(dir).password!, 'old correct horse')).toBe(true)
+
+        // server down: the cli writes the same three changes itself
+        const pwDown = capture({ home: dir, env: { OSM_PORT: String(down) }, secret: (() => { const a = ['newer correct horse', 'newer correct horse']; return async () => a.shift()! })() })
+        expect(await runCli(['password'], pwDown.io)).toBe(0)
+        expect(listDevices(dir).length).toBe(0)
+        expect(await verifyPassword(readStore(dir).password!, 'newer correct horse')).toBe(true)
+        const newDevice = await createDevice(dir, 'Safari on iPhone')
+        const rmDown = capture({ home: dir, env: { OSM_PORT: String(down) } })
+        expect(await runCli(['devices', 'rm', '1'], rmDown.io)).toBe(0)
+        expect(listDevices(dir).length).toBe(0)
+        const tokDown = capture({ home: dir, env: { OSM_PORT: String(down) }, secret: async () => 'down-token' })
+        expect(await runCli(['remote', 'token'], tokDown.io)).toBe(0)
+        expect(readStore(dir).token).toBe('down-token')
     } finally { await service.stop(); cleanup(dir) }
 })
 
@@ -254,9 +312,13 @@ test('the osm command line reads secrets from a pipe without echoing them', asyn
     const port = await freePort()
     const hello = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('door', { status: 200 }) })
     const address = `http://127.0.0.1:${hello.port}`
-    const service = await fakeService(port, body => body.cmd === 'on' || body.cmd === 'status'
-        ? { ok: true, state: { on: true, kind: 'none', address, doorPort: 7225 } }
-        : { ok: true, state: { on: false, kind: 'none', address: null, doorPort: 7225 } })
+    const service = await fakeService(port, async body => {
+        if (body.cmd === 'token') await updateStore(dir, store => { store.token = body.token })
+        if (body.cmd === 'password') await setPasswordHash(dir, body.hash)
+        if (body.cmd === 'revoke') await revokeDeviceHash(dir, body.device)
+        if (body.cmd === 'on' || body.cmd === 'status') return { ok: true, state: { on: true, kind: 'none', address, doorPort: 7225 } }
+        return { ok: true, state: { on: false, kind: 'none', address: null, doorPort: 7225 } }
+    })
     const env = { ...process.env, USERPROFILE: dir, HOME: dir, OSM_PORT: String(port) }
     const run = async (args: string[], input: string) => {
         const proc = Bun.spawn([process.execPath, join(root, 'core/cmd/osm.ts'), ...args], { cwd: root, env, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', windowsHide: true })
