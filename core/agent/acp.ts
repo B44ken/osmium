@@ -193,9 +193,15 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
             if (value) io.chat({ t: 'usage', provider: 'claude', ...value })
         })
         .onRequest(acp.methods.client.session.requestPermission, async ({ params, signal }) => {
-            const allow = await io.ask({ t: 'ask', name: params.toolCall.title ?? 'tool', input: params.toolCall.rawInput }, signal)
+            const name = params.toolCall.title ?? 'tool', bypass = config.permissions === 'bypass'
+            // claude asks about some calls even in bypass mode, and an agent nobody is watching would wait for good
+            if (bypass) io.log('allowed, permissions are bypass:', name.slice(0, 300))
+            const allow = bypass || await io.ask({ t: 'ask', name, input: params.toolCall.rawInput }, signal)
             if (allow === undefined) return { outcome: { outcome: 'cancelled' } }
-            const option = params.options.find(o => o.kind === (allow ? 'allow_once' : 'reject_once'))!
+            // approving a plan also picks the mode after it, and a plain yes would leave ours
+            const option = (allow ? params.options.find(o => o.optionId === `exit-plan-${config.permissions}`) : undefined)
+                ?? params.options.find(o => o.kind === (allow ? 'allow_once' : 'reject_once'))
+                ?? params.options.find(o => o.kind === (allow ? 'allow_always' : 'reject_always'))!
             return { outcome: { outcome: 'selected', optionId: option.optionId } }
         })
         .onRequest(acp.methods.client.elicitation.create, ({ params, signal }) =>
