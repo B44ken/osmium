@@ -7,6 +7,7 @@ import { serveAgent, surviveErrors, type Extend, type Handler } from '../agent/w
 import { editor } from '../web/server'
 import { Tabs, type Saved } from './tabs'
 import { Usage } from './usage'
+import { createRemote } from '../remote/remote'
 
 const root = resolve(import.meta.dir, '../..')
 const windows = process.platform === 'win32'
@@ -42,6 +43,7 @@ const term: Handler = {
 
 const port = Number(process.env.OSM_PORT) || 7222
 const started = Date.now()
+const remote = createRemote({ port, home: homedir() })
 const linger = Number(process.env.OSM_LINGER) || 5000
 // a second server, on another port, keeps its own
 const saved = new Tabs(join(homedir(), '.osm', port === 7222 ? 'tabs.json' : `tabs-${port}.json`))
@@ -124,6 +126,7 @@ const extend: Extend = async (request, url, server) => {
             : new Response('not found', { status: 404 })
     }
     if (request.headers.get('sec-fetch-site') === 'cross-site') return new Response('forbidden', { status: 403 })
+    if (path === '/remote') return remote.handle(request)
     const post = request.method === 'POST'
     switch (path) {
         case '/': return new Response(page, { headers: { ...ours, 'content-type': 'text/html' } })
