@@ -126,7 +126,7 @@ test('without a session no protected path or spelling of it ever reaches the tar
             expectDoorHeaders(response)
         }
         for (const method of ['POST', 'PUT', 'DELETE']) {
-            const response = await fetch(s.url('/agents'), { method, headers: s.remote(), body: method === 'DELETE' ? undefined : 'x' })
+            const response = await fetch(s.url('/agents'), { method, headers: s.remote(), body: method === 'POST' ? JSON.stringify({ action: 'list' }) : method === 'DELETE' ? undefined : 'x' })
             expect(response.status).toBe(401)
             expectDoorHeaders(response)
         }
@@ -280,7 +280,7 @@ test('Origin and Sec-Fetch-Site are checked on every request and upgrade', async
         expect((await fetch(s.url('/agents'), { headers: { Host: REMOTE, Cookie: s.signed().Cookie! } })).status).toBe(200)
 
         // cross-site: refused except a top-level GET navigation
-        const crossPost = await fetch(s.url('/agents'), { method: 'POST', headers: s.signed({ 'sec-fetch-site': 'cross-site' }), body: 'x' })
+        const crossPost = await fetch(s.url('/agents'), { method: 'POST', headers: s.signed({ 'sec-fetch-site': 'cross-site' }), body: JSON.stringify({ action: 'list' }) })
         expect(crossPost.status).toBe(403)
         const crossFetch = await fetch(s.url('/agents'), { headers: s.signed({ 'sec-fetch-site': 'cross-site' }) })
         expect(crossFetch.status).toBe(403)
