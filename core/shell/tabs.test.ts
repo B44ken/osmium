@@ -75,6 +75,19 @@ const seedTabs = (home: string, port: number, current: string, tabs: SeedTab[], 
         places: {},
     }))
 }
+const writePlaces = (home: string, port: number, places: Record<string, { at: number; parent?: string }>) => {
+    const file = join(home, ".osm", `tabs-${port}.json`)
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), places }))
+}
+const P = "11111111-1111-4111-8111-111111111111", C = "22222222-2222-4222-8222-222222222222"
+const GC = "33333333-3333-4333-8333-333333333333", TERM = "44444444-4444-4444-8444-444444444444"
+const seedChain = (home: string) => {
+    writeChat(home, P, "luna", "Parent")
+    writeChat(home, C, "nova", "Child One", P)
+    writeChat(home, GC, "iris", "Grandchild", C)
+}
+const chainPlaces = { [P]: { at: 200 }, [C]: { at: 300, parent: P }, [GC]: { at: 400, parent: C } }
+const chainRows = (list: Row[]) => list.filter(row => [P, C, GC].includes(row.tab ?? ""))
 type StoredLayout = { current?: string; folded: string[]; tabs: { id: string; type: string; at: number; parent?: string; label?: string; name?: string; path: string }[]; saved: number }
 const windowsOf = (home: string, port: number): Record<string, StoredLayout> => {
     try { return JSON.parse(readFileSync(join(home, ".osm", `tabs-${port}.json`), "utf8")).windows } catch { return {} }
@@ -283,13 +296,14 @@ test("a tab the user closed stays closed", async () => {
         await ui(page.locator(".view")).toHaveCount(3)
         const after = await waitLayout(home, port, layout => !layout.tabs.some(tab => tab.id === c1))
         expect(after!.tabs.map(tab => tab.id)).toEqual([term, p, c2])
-        expect(after!.current).toBe(c2)   // the last remaining tab
+        expect(after!.current).toBe(p)   // the closed subagent's parent
         await ui.poll(async () => (await tabRows(page!)).map(row => row.tab)).toEqual([term, p, c2])
+        await ui.poll(() => activeId(page!)).toBe(p)
 
         await closedPage(page, port)
         page = await openPage(port)
         await ui(page.locator(".view")).toHaveCount(3)
-        await ui.poll(() => activeId(page!)).toBe(c2)
+        await ui.poll(() => activeId(page!)).toBe(p)
         const list = await tabRows(page)
         expect(list.map(row => row.tab)).toEqual([term, p, c2])
         expect(list.find(row => row.tab === p)).toMatchObject({ label: "Parent", foldText: "" })
@@ -536,3 +550,478 @@ test("when the server goes away and comes back the page reconnects, tabs stay an
         clean(home)
     }
 }, 40_000)
+
+test("picking a grandchild from past chats brings both closed parents lazy and unfolded, and survives a reload", async () => {
+    const port = await freePort(), home = newHome()
+    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined
+    try {
+        seedChain(home)
+        seedTabs(home, port, TERM, [{ id: TERM, type: "term", at: 100 }])
+        writePlaces(home, port, chainPlaces)
+        proc = await startServer(port, home)
+        page = await openPage(port)
+        await ui(page.locator(".term")).toHaveCount(1)
+        await newTab(page, "agent")
+        await ui(page.locator(".view.active iframe")).toHaveCount(1)
+        await ui.poll(() => page!.locator(".view").count()).toBe(2)
+
+        await page.keyboard.down("Alt")
+        await ui(page.locator("aside .list > .row.heading").filter({ hasText: "past chats" })).toBeVisible()
+        await ui.poll(async () => (await rows(page!)).some(row => !row.tab && row.label.includes("Grandchild"))).toBe(true)
+        await page.locator("aside .list > .row").filter({ hasText: "Grandchild" }).first().click()
+        await page.keyboard.up("Alt")
+        await ui.poll(() => page!.locator(".view").count()).toBe(5)
+        await ui.poll(() => activeId(page!)).toBe(GC)
+        await ui.poll(async () => chainRows(await tabRows(page!)).length).toBe(3)
+        await ui.poll(async () => chainRows(await tabRows(page!)).find(row => row.tab === GC)?.label).toBe("Grandchild")
+
+        const ours = chainRows(await tabRows(page))
+        expect(ours.map(row => row.tab)).toEqual([P, C, GC])
+        expect(ours.find(row => row.tab === P)).toMatchObject({ label: "Parent", margin: "0px", fold: "true" })
+        expect(ours.find(row => row.tab === C)).toMatchObject({ label: "Child One", margin: "16px", fold: "true" })
+        expect(ours.find(row => row.tab === GC)).toMatchObject({ label: "Grandchild", margin: "32px" })
+        expect(await tabRows(page)).toContainEqual(expect.objectContaining({ tab: GC, kind: expect.stringContaining("selected") }))
+        await sleep(300)
+        const frames = await iframeIds(page)
+        expect(frames).toContain(GC)
+        expect(frames).not.toContain(P)
+        expect(frames).not.toContain(C)
+        const status = await agentsText(port)
+        expect(agentStatus(status, "luna")).toBe("stopped")
+        expect(agentStatus(status, "nova")).toBe("stopped")
+        await waitLayout(home, port, layout => layout.current === GC
+            && layout.tabs.find(tab => tab.id === C)?.parent === P && layout.tabs.find(tab => tab.id === GC)?.parent === C)
+
+        await page.reload()
+        await ui(page.locator(".view")).toHaveCount(5)
+        await ui.poll(() => activeId(page!)).toBe(GC)
+        await ui.poll(async () => chainRows(await tabRows(page!)).length).toBe(3)
+        const back = chainRows(await tabRows(page))
+        expect(back.map(row => row.tab)).toEqual([P, C, GC])
+        expect(back.find(row => row.tab === P)).toMatchObject({ label: "Parent", margin: "0px", fold: "true" })
+        expect(back.find(row => row.tab === C)).toMatchObject({ label: "Child One", margin: "16px", fold: "true" })
+        expect(back.find(row => row.tab === GC)).toMatchObject({ label: "Grandchild", margin: "32px" })
+        await sleep(300)
+        expect((await iframeIds(page)).filter(id => id === P || id === C)).toEqual([])
+        const restored = await agentsText(port)
+        expect(agentStatus(restored, "luna")).toBe("stopped")
+        expect(agentStatus(restored, "nova")).toBe("stopped")
+
+        await pickRow(page, P)
+        await ui.poll(() => activeId(page!)).toBe(P)
+        await ui.poll(async () => agentStatus(await agentsText(port), "luna")).not.toBe("stopped")
+    } finally {
+        if (page) await page.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 30_000)
+
+test("a grandchild woken in the background brings its closed parents without taking the user's tab", async () => {
+    const port = await freePort(), home = newHome()
+    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined
+    try {
+        seedChain(home)
+        seedTabs(home, port, TERM, [{ id: TERM, type: "term", at: 100 }])
+        writePlaces(home, port, chainPlaces)
+        proc = await startServer(port, home)
+        page = await openPage(port)
+        await ui(page.locator(".term")).toHaveCount(1)
+        await sleep(300)
+
+        const response = await fetch(`${base(port)}/agents/iris?from=arlo`, { method: "POST", body: "wake" })
+        expect(response.status).toBe(200)
+        expect(await response.text()).toContain("reopened")
+        await ui.poll(() => page!.locator(".view").count()).toBe(4)
+        await ui.poll(async () => chainRows(await tabRows(page!)).length).toBe(3)
+        expect(await isTermActive(page)).toBe(1)
+        expect(await activeId(page)).toBeNull()
+        expect(await iframeIds(page)).toContain(GC)
+
+        const list = await tabRows(page)
+        expect(list.map(row => row.tab)).toEqual([TERM, P, C, GC])
+        const ours = chainRows(list)
+        expect(ours.find(row => row.tab === P)).toMatchObject({ label: "Parent", margin: "0px" })
+        expect(ours.find(row => row.tab === C)).toMatchObject({ label: "Child One", margin: "16px" })
+        expect(ours.find(row => row.tab === GC)).toMatchObject({ margin: "32px" })
+        await sleep(300)
+        expect((await iframeIds(page)).filter(id => id === P || id === C)).toEqual([])
+        const status = await agentsText(port)
+        expect(agentStatus(status, "luna")).toBe("stopped")
+        expect(agentStatus(status, "nova")).toBe("stopped")
+        await waitLayout(home, port, layout => layout.current === TERM && layout.tabs.length === 4
+            && layout.tabs.find(tab => tab.id === C)?.parent === P && layout.tabs.find(tab => tab.id === GC)?.parent === C)
+
+        await page.reload()
+        await ui(page.locator(".view")).toHaveCount(4)
+        await ui.poll(async () => chainRows(await tabRows(page!)).length).toBe(3)
+        expect(await isTermActive(page)).toBe(1)
+        expect(await activeId(page)).toBeNull()
+        const back = await tabRows(page)
+        expect(back.map(row => row.tab)).toEqual([TERM, P, C, GC])
+        expect(chainRows(back).find(row => row.tab === P)).toMatchObject({ label: "Parent", margin: "0px" })
+        expect(chainRows(back).find(row => row.tab === C)).toMatchObject({ label: "Child One", margin: "16px" })
+        expect(chainRows(back).find(row => row.tab === GC)).toMatchObject({ margin: "32px" })
+        await sleep(300)
+        expect((await iframeIds(page)).filter(id => id === P || id === C)).toEqual([])
+        const restored = await agentsText(port)
+        expect(agentStatus(restored, "luna")).toBe("stopped")
+        expect(agentStatus(restored, "nova")).toBe("stopped")
+    } finally {
+        if (page) await page.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 30_000)
+
+test("a parent open in another window stays there and the subagent shows at the top level here", async () => {
+    const port = await freePort(), home = newHome()
+    let proc: ReturnType<typeof Bun.spawn> | undefined, first: Page | undefined, second: Page | undefined
+    try {
+        seedChain(home)
+        seedTabs(home, port, C, [{ id: C, type: "agent", at: 300, label: "Child One", name: "nova", parent: P }])
+        writePlaces(home, port, chainPlaces)
+        proc = await startServer(port, home)
+        first = await openPage(port)
+        await ui(first.locator(".view")).toHaveCount(1)
+        await ui.poll(() => activeId(first!)).toBe(C)
+        await waitLayout(home, port, layout => layout.current === C && layout.tabs.length === 1)
+
+        second = await openPage(port)
+        await ui(second.locator(".term")).toHaveCount(1)
+        await newTab(second, "agent")
+        await ui(second.locator(".view.active iframe")).toHaveCount(1)
+        await second.keyboard.down("Alt")
+        await ui(second.locator("aside .list > .row.heading").filter({ hasText: "past chats" })).toBeVisible()
+        await ui.poll(async () => (await rows(second!)).some(row => !row.tab && row.label.includes("Grandchild"))).toBe(true)
+        await second.locator("aside .list > .row").filter({ hasText: "Grandchild" }).first().click()
+        await second.keyboard.up("Alt")
+        await ui.poll(() => second!.locator(".view").count()).toBe(3)
+        await ui.poll(async () => (await tabRows(second!)).some(row => row.tab === GC)).toBe(true)
+        await ui.poll(async () => (await tabRows(second!)).find(row => row.tab === GC)?.label).toBe("Grandchild")
+        const here = await tabRows(second)
+        expect(here.map(row => row.tab)).not.toContain(C)
+        expect(here.map(row => row.tab)).not.toContain(P)
+        expect(here.find(row => row.tab === GC)).toMatchObject({ label: "Grandchild", margin: "0px" })
+        expect((await tabRows(first)).map(row => row.tab)).toEqual([C])
+        expect(await tabRows(first)).toHaveLength(1)
+        expect(Object.values(windowsOf(home, port)).map(layout => layout.tabs.length).sort()).toEqual([1, 3])
+
+        await second.reload()
+        await ui(second.locator(".view")).toHaveCount(3)
+        await ui.poll(async () => (await tabRows(second!)).some(row => row.tab === GC)).toBe(true)
+        const back = await tabRows(second)
+        expect(back.map(row => row.tab)).not.toContain(C)
+        expect(back.map(row => row.tab)).not.toContain(P)
+        expect(back.find(row => row.tab === GC)).toMatchObject({ label: "Grandchild", margin: "0px" })
+        expect((await tabRows(first)).map(row => row.tab)).toEqual([C])
+    } finally {
+        if (second) await second.close().catch(() => {})
+        if (first) await first.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 40_000)
+
+test("closing the current grandchild makes its open parent current and survives a reload", async () => {
+    const port = await freePort(), home = newHome()
+    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined
+    try {
+        seedChain(home)
+        seedTabs(home, port, GC, [
+            { id: TERM, type: "term", at: 100 },
+            { id: P, type: "agent", at: 200, label: "Parent", name: "luna" },
+            { id: C, type: "agent", at: 300, label: "Child One", name: "nova", parent: P },
+            { id: GC, type: "agent", at: 400, label: "Grandchild", name: "iris", parent: C },
+        ])
+        proc = await startServer(port, home)
+        page = await openPage(port)
+        await ui(page.locator(".view")).toHaveCount(4)
+        await ui.poll(() => activeId(page!)).toBe(GC)
+        await sleep(300)
+        expect(await iframeIds(page)).toEqual([GC])
+
+        await page.keyboard.press("Alt+KeyW")
+        await ui(page.locator(".view")).toHaveCount(3)
+        await ui.poll(() => activeId(page!)).toBe(C)
+        await ui.poll(async () => (await tabRows(page!)).some(row => row.tab === C && row.kind.includes("selected"))).toBe(true)
+        await ui.poll(async () => agentStatus(await agentsText(port), "nova")).not.toBe("stopped")
+        expect(agentStatus(await agentsText(port), "luna")).toBe("stopped")
+        const list = await tabRows(page)
+        expect(list.map(row => row.tab)).toEqual([TERM, P, C])
+        expect(list.find(row => row.tab === P)).toMatchObject({ label: "Parent", margin: "0px" })
+        expect(list.find(row => row.tab === C)).toMatchObject({ label: "Child One", margin: "16px" })
+        const layout = await waitLayout(home, port, layout => layout.current === C && layout.tabs.length === 3)
+        expect(layout!.tabs.map(tab => tab.id)).toEqual([TERM, P, C])
+        expect(layout!.tabs.find(tab => tab.id === C)?.parent).toBe(P)
+
+        await page.reload()
+        await ui(page.locator(".view")).toHaveCount(3)
+        await ui.poll(() => activeId(page!)).toBe(C)
+        const back = await tabRows(page)
+        expect(back.map(row => row.tab)).toEqual([TERM, P, C])
+        expect(back.find(row => row.tab === P)).toMatchObject({ label: "Parent", margin: "0px" })
+        expect(back.find(row => row.tab === C)).toMatchObject({ label: "Child One", margin: "16px" })
+    } finally {
+        if (page) await page.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 30_000)
+
+test("closing the current grandchild with its parent closed opens that parent and its own parents", async () => {
+    const port = await freePort(), home = newHome()
+    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined
+    try {
+        seedChain(home)
+        seedTabs(home, port, GC, [
+            { id: TERM, type: "term", at: 100 },
+            { id: P, type: "agent", at: 200, label: "Parent", name: "luna" },
+            { id: GC, type: "agent", at: 400, label: "Grandchild", name: "iris", parent: C },
+        ])
+        writePlaces(home, port, chainPlaces)
+        proc = await startServer(port, home)
+        page = await openPage(port)
+        await ui(page.locator(".view")).toHaveCount(3)
+        await ui.poll(() => activeId(page!)).toBe(GC)
+        await sleep(300)
+        expect(await iframeIds(page)).toEqual([GC])
+
+        await page.keyboard.press("Alt+KeyW")
+        await ui.poll(() => page!.locator(".view").count()).toBe(3)
+        await ui.poll(() => activeId(page!)).toBe(C)
+        await ui.poll(async () => agentStatus(await agentsText(port), "nova")).not.toBe("stopped")
+        await sleep(300)
+        const list = await tabRows(page)
+        expect(list.map(row => row.tab)).toEqual([TERM, P, C])
+        expect(list.find(row => row.tab === P)).toMatchObject({ label: "Parent", margin: "0px" })
+        expect(list.find(row => row.tab === C)).toMatchObject({ label: "Child One", margin: "16px" })
+        expect(await iframeIds(page)).toContain(C)
+        expect(await iframeIds(page)).not.toContain(P)
+        expect(agentStatus(await agentsText(port), "luna")).toBe("stopped")
+        const layout = await waitLayout(home, port, layout => layout.current === C && layout.tabs.length === 3
+            && layout.tabs.some(tab => tab.id === C && tab.parent === P))
+        expect(layout!.tabs.map(tab => tab.id)).toEqual([TERM, P, C])
+
+        await page.reload()
+        await ui(page.locator(".view")).toHaveCount(3)
+        await ui.poll(() => activeId(page!)).toBe(C)
+        const back = await tabRows(page)
+        expect(back.map(row => row.tab)).toEqual([TERM, P, C])
+        expect(back.find(row => row.tab === P)).toMatchObject({ label: "Parent", margin: "0px" })
+        expect(back.find(row => row.tab === C)).toMatchObject({ label: "Child One", margin: "16px" })
+        expect(agentStatus(await agentsText(port), "luna")).toBe("stopped")
+    } finally {
+        if (page) await page.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 30_000)
+
+test("a tab that is not current closes without changing the current grandchild", async () => {
+    const port = await freePort(), home = newHome()
+    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined
+    try {
+        seedChain(home)
+        seedTabs(home, port, GC, [
+            { id: TERM, type: "term", at: 100 },
+            { id: P, type: "agent", at: 200, label: "Parent", name: "luna" },
+            { id: C, type: "agent", at: 300, label: "Child One", name: "nova", parent: P },
+            { id: GC, type: "agent", at: 400, label: "Grandchild", name: "iris", parent: C },
+        ])
+        proc = await startServer(port, home)
+        page = await openPage(port)
+        await ui(page.locator(".view")).toHaveCount(4)
+        await ui.poll(() => activeId(page!)).toBe(GC)
+
+        await pickRow(page, TERM)
+        await ui.poll(() => isTermActive(page!)).toBe(1)
+        await page.locator(".view.active .term").click()
+        await ui.poll(async () => (await page!.locator(".view.active .term").innerText()).includes("PS "), { timeout: 10_000 })
+        await page.keyboard.type("Start-Sleep -Milliseconds 2000; exit")
+        await page.keyboard.press("Enter")
+        await pickRow(page, GC)
+        await ui.poll(() => activeId(page!)).toBe(GC)
+        await ui.poll(() => page!.locator(".view").count(), { timeout: 15_000 }).toBe(3)
+        await ui.poll(() => activeId(page!)).toBe(GC)
+        expect(await activeId(page)).toBe(GC)
+        const list = await tabRows(page)
+        expect(list.map(row => row.tab)).toEqual([P, C, GC])
+        expect(list.find(row => row.tab === P)).toMatchObject({ label: "Parent", margin: "0px" })
+        expect(list.find(row => row.tab === C)).toMatchObject({ label: "Child One", margin: "16px" })
+        expect(list.find(row => row.tab === GC)).toMatchObject({ label: "Grandchild", margin: "32px" })
+        const layout = await waitLayout(home, port, layout => layout.current === GC && layout.tabs.length === 3)
+        expect(layout!.tabs.map(tab => tab.id)).toEqual([P, C, GC])
+
+        await page.reload()
+        await ui(page.locator(".view")).toHaveCount(3)
+        await ui.poll(() => activeId(page!)).toBe(GC)
+        expect((await tabRows(page)).map(row => row.tab)).toEqual([P, C, GC])
+    } finally {
+        if (page) await page.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 40_000)
+
+test("a parent closed on purpose stays closed when its open child gets a message", async () => {
+    const port = await freePort(), home = newHome()
+    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined
+    try {
+        seedChain(home)
+        seedTabs(home, port, TERM, [
+            { id: TERM, type: "term", at: 100 },
+            { id: C, type: "agent", at: 300, label: "Child One", name: "nova", parent: P },
+        ])
+        writePlaces(home, port, chainPlaces)
+        proc = await startServer(port, home)
+        page = await openPage(port)
+        await ui(page.locator(".term")).toHaveCount(1)
+        await ui.poll(async () => (await tabRows(page!)).some(row => row.tab === C)).toBe(true)
+        expect(agentStatus(await agentsText(port), "nova")).toBe("stopped")
+
+        const response = await fetch(`${base(port)}/agents/nova?from=arlo`, { method: "POST", body: "wake" })
+        expect(response.status).toBe(200)
+        expect(await response.text()).toContain("reopened")
+        await ui.poll(async () => (await iframeIds(page!)).includes(C)).toBe(true)
+        await ui.poll(async () => agentStatus(await agentsText(port), "nova")).not.toBe("stopped")
+        await sleep(300)
+        expect(await page.locator(".view").count()).toBe(2)
+        expect(await isTermActive(page)).toBe(1)
+        const list = await tabRows(page)
+        expect(list.map(row => row.tab)).toEqual([TERM, C])
+        expect(list.some(row => row.tab === P)).toBe(false)
+        expect(list.find(row => row.tab === C)).toMatchObject({ label: "Child One", margin: "0px" })
+        const layout = await waitLayout(home, port, layout => layout.current === TERM && layout.tabs.length === 2)
+        expect(layout!.tabs.map(tab => tab.id)).toEqual([TERM, C])
+        expect(layout!.tabs.find(tab => tab.id === C)?.parent).toBe(P)
+
+        await page.reload()
+        await ui(page.locator(".view")).toHaveCount(2)
+        await sleep(300)
+        expect((await tabRows(page)).map(row => row.tab)).toEqual([TERM, C])
+        expect(agentStatus(await agentsText(port), "luna")).toBe("stopped")
+    } finally {
+        if (page) await page.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 30_000)
+
+test("closing the current subagent while the server is down falls back to the last tab", async () => {
+    const port = await freePort(), home = newHome()
+    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined
+    try {
+        seedChain(home)
+        seedTabs(home, port, GC, [
+            { id: TERM, type: "term", at: 100 },
+            { id: GC, type: "agent", at: 400, label: "Grandchild", name: "iris", parent: C },
+        ])
+        writePlaces(home, port, chainPlaces)
+        proc = await startServer(port, home)
+        page = await openPage(port)
+        await ui(page.locator(".view")).toHaveCount(2)
+        await ui.poll(() => activeId(page!)).toBe(GC)
+        await ui.poll(async () => (await page!.locator(".view .term").innerText()).includes("PS "), { timeout: 10_000 })
+        await stopServer(proc, port)
+        proc = undefined
+        await ui.poll(async () => (await page!.locator(".view .term").innerText()).includes("terminal disconnected"), { timeout: 10_000 })
+
+        await page.keyboard.press("Alt+KeyW")
+        await ui(page.locator(".view")).toHaveCount(1)
+        await ui.poll(() => isTermActive(page!)).toBe(1)
+        expect(await activeId(page)).toBeNull()
+    } finally {
+        if (page) await page.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 30_000)
+
+test("a failed family lookup still hands a closed subagent over to the last tab", async () => {
+    const port = await freePort(), home = newHome()
+    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined
+    try {
+        seedChain(home)
+        seedTabs(home, port, GC, [
+            { id: TERM, type: "term", at: 100 },
+            { id: GC, type: "agent", at: 400, label: "Grandchild", name: "iris", parent: C },
+        ])
+        writePlaces(home, port, chainPlaces)
+        writeFileSync(join(home, ".osm", "chats", `${C}.json`), "{ not json")
+        proc = await startServer(port, home)
+        page = await openPage(port)
+        await ui(page.locator(".view")).toHaveCount(2)
+        await ui.poll(() => activeId(page!)).toBe(GC)
+        await sleep(300)
+
+        await page.keyboard.press("Alt+KeyW")
+        await ui(page.locator(".view")).toHaveCount(1)
+        await ui.poll(() => isTermActive(page!)).toBe(1)
+        expect(await activeId(page)).toBeNull()
+    } finally {
+        if (page) await page.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 30_000)
+
+test("a missing parent and a circle of parents do not hang or throw", async () => {
+    const port = await freePort(), home = newHome()
+    const orphan = "55555555-5555-4555-8555-555555555555", a = "66666666-6666-4666-8666-666666666666"
+    const b = "77777777-7777-4777-8777-777777777777", self = "88888888-8888-4888-8888-888888888888"
+    const errors: string[] = []
+    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined
+    try {
+        writeChat(home, orphan, "milo", "Orphan", "gone-forever")
+        writeChat(home, a, "otto", "Circle One", b)
+        writeChat(home, b, "juno", "Circle Two", a)
+        writeChat(home, self, "vera", "Self Parent", self)
+        seedTabs(home, port, TERM, [{ id: TERM, type: "term", at: 100 }])
+        writePlaces(home, port, {
+            [orphan]: { at: 200 }, [a]: { at: 300, parent: b }, [b]: { at: 250, parent: a }, [self]: { at: 400, parent: self },
+        })
+        proc = await startServer(port, home)
+        page = await openPage(port, 900, 600, async page => { page.on("pageerror", error => errors.push(String(error))) })
+        await ui(page.locator(".term")).toHaveCount(1)
+        await newTab(page, "agent")
+        await ui(page.locator(".view.active iframe")).toHaveCount(1)
+
+        await page.keyboard.down("Alt")
+        await ui(page.locator("aside .list > .row.heading").filter({ hasText: "past chats" })).toBeVisible()
+        await ui.poll(async () => (await rows(page!)).some(row => !row.tab && row.label.includes("Orphan"))).toBe(true)
+        await page.locator("aside .list > .row").filter({ hasText: "Orphan" }).first().click()
+        await ui.poll(() => page!.locator(".view").count()).toBe(3)
+        await ui.poll(async () => (await tabRows(page!)).some(row => row.tab === orphan)).toBe(true)
+        expect((await tabRows(page)).find(row => row.tab === orphan)).toMatchObject({ label: "Orphan", margin: "0px" })
+
+        await ui.poll(async () => (await rows(page!)).some(row => !row.tab && row.label.includes("Circle One"))).toBe(true)
+        await page.locator("aside .list > .row").filter({ hasText: "Circle One" }).first().click()
+        await ui.poll(() => page!.locator(".view").count()).toBe(5)
+        await ui.poll(async () => (await tabRows(page!)).some(row => row.tab === a)).toBe(true)
+        const circle = await tabRows(page)
+        expect(circle.find(row => row.tab === b)).toMatchObject({ label: "Circle Two", margin: "0px" })
+        expect(circle.find(row => row.tab === a)).toMatchObject({ label: "Circle One", margin: "16px" })
+
+        await ui.poll(async () => (await rows(page!)).some(row => !row.tab && row.label.includes("Self Parent"))).toBe(true)
+        await page.locator("aside .list > .row").filter({ hasText: "Self Parent" }).first().click()
+        await ui.poll(() => page!.locator(".view").count()).toBe(6)
+        await ui.poll(async () => (await tabRows(page!)).find(row => row.tab === self)?.label).toBe("Self Parent")
+        expect((await tabRows(page)).find(row => row.tab === self)).toMatchObject({ label: "Self Parent", margin: "0px" })
+        await page.keyboard.up("Alt")
+
+        await page.reload()
+        await ui(page.locator(".view")).toHaveCount(6)
+        await ui.poll(async () => (await tabRows(page!)).some(row => row.tab === self)).toBe(true)
+        const back = await tabRows(page)
+        expect(back.find(row => row.tab === orphan)).toMatchObject({ label: "Orphan", margin: "0px" })
+        expect(back.find(row => row.tab === b)).toMatchObject({ label: "Circle Two", margin: "0px" })
+        expect(back.find(row => row.tab === a)).toMatchObject({ label: "Circle One", margin: "16px" })
+        expect(back.find(row => row.tab === self)).toMatchObject({ label: "Self Parent", margin: "0px" })
+        expect(errors).toEqual([])
+    } finally {
+        if (page) await page.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 30_000)

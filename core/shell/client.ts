@@ -23,6 +23,8 @@ const bars = usageBars(aside)
 
 let tabs: Tab[] = [], current: Tab | undefined, restored = false
 let events: WebSocket, places: Places = {}, sent = ''
+// the parent a closed subagent is waiting for the server to bring back
+let awaiting: { from: string; parent: string } | undefined
 const tell = (message: object) => { if (events?.readyState === WebSocket.OPEN) events.send(JSON.stringify(message)) }
 const size = (type: Type) => settings.sizes[type] ?? settings.size
 const parent = (path: string) => path.replace(/[\\/][^\\/]*$/, '') || path
@@ -161,18 +163,28 @@ function open(type: Type, path: string, id: string = crypto.randomUUID(), backgr
     const place = places[id]
     const tab = add({ type, path, id, name, parent: from ?? place?.parent, at: place?.at ?? Math.max(Date.now(), (tabs.at(-1)?.at ?? 0) + 1) })
     if (background && current) { tab.load?.(); draw() } else pick(tab)
+    // the agents above and below it come from the server, which knows the closed ones
+    if (type === 'agent') tell({ family: id })
 }
 
-// a chat opened again brings the agents that were open under it, from windows since closed
+// a chat opened again brings its family: the agents under it and the parents over it
 function reopen(chat: { id: string; cwd: string }) {
     open('agent', chat.cwd, chat.id)
-    tell({ family: chat.id })
+}
+
+// the parents of a tab, folded open so it can be seen
+function reveal(tab: Tab) {
+    const seen = new Set<string>()
+    for (let up: Tab | undefined = tab; up?.type === 'agent' && !seen.has(up.id); up = tabs.find(other => other.id === up!.parent)) {
+        seen.add(up.id)
+        closed.delete(up.parent ?? 'agents')
+    }
 }
 
 function pick(tab: Tab | undefined, unfold = true) {
     current = tab
     tab?.load?.()
-    for (let up = tab; unfold && up?.type === 'agent'; up = tabs.find(other => other.id === up!.parent)) closed.delete(up.parent ?? 'agents')
+    if (unfold && tab) reveal(tab)
     for (const other of tabs) {
         const active = other === tab
         other.el.classList.toggle('active', active); other.el.inert = !active
@@ -190,7 +202,17 @@ function remove(tab: Tab) {
     if (tab.type === 'agent') places[tab.id] = { at: tab.at, parent: tab.parent }
     tab.close(); tab.el.remove()
     tabs = tabs.filter(other => other !== tab)
-    if (current === tab) pick(tabs.at(-1)); else draw()
+    if (current !== tab) return draw()
+    const parent = tab.type === 'agent' ? tab.parent : undefined
+    if (!parent) return pick(tabs.at(-1))
+    const open = tabs.find(other => other.id === parent)
+    if (open) return pick(open)
+    if (events?.readyState !== WebSocket.OPEN) return pick(tabs.at(-1))
+    // its parent was closed: the server knows where it lives, so it arrives first and then takes focus
+    current = undefined
+    awaiting = { from: tab.id, parent }
+    draw()
+    tell({ family: tab.id })
 }
 
 window.addEventListener('message', event => {
@@ -215,10 +237,30 @@ const brand = ({ model = '' }: Tab) => {
     const id = model.split('/').at(-1)!.replace(/^claude-/, '')
     return id === 'default' ? 'claude' : /^[a-z]+(-[a-z]{2,})*?(?=-?[a-z]?\d|\[|$)/i.exec(id)?.[0] ?? id
 }
-const children = (tab: Tab) => tabs.filter(other => other.parent === tab.id)
-const family = (tab: Tab): Tab[] => [tab, ...children(tab).flatMap(family)]
-const roots = () => tabs.filter(tab => tab.type === 'agent' && !tabs.some(other => other.id === tab.parent))
-const ordered = () => [...tabs.filter(tab => tab.type !== 'agent'), ...roots().flatMap(family)]
+const children = (tab: Tab) => tabs.filter(other => other !== tab && other.parent === tab.id)
+const family = (tab: Tab, seen = new Set<string>()): Tab[] => {
+    if (seen.has(tab.id)) return []
+    seen.add(tab.id)
+    return [tab, ...children(tab).flatMap(child => family(child, seen))]
+}
+// agents whose line ends are roots; a circle in stored parents shows once, from its first tab
+const roots = () => {
+    const out: Tab[] = [], done = new Set<string>()
+    for (const tab of tabs) {
+        if (tab.type !== 'agent' || done.has(tab.id)) continue
+        const path: Tab[] = [], at = new Map<string, number>()
+        let node: Tab | undefined = tab
+        while (node && !at.has(node.id) && !done.has(node.id)) {
+            at.set(node.id, path.length); path.push(node)
+            node = node.parent === node.id ? undefined : tabs.find(other => other.id === node!.parent)
+        }
+        for (const seen of path) done.add(seen.id)
+        if (!node) out.push(path.at(-1)!)
+        else if (at.has(node.id)) out.push(path[at.get(node.id)!]!)
+    }
+    return out
+}
+const ordered = () => [...tabs.filter(tab => tab.type !== 'agent'), ...roots().flatMap(tab => family(tab))]
 let shown = false, dismissed = false, listing: { up: string | null; entries: Entry[] } | undefined, past: { id: string; title: string; cwd: string; name?: string }[] = []
 let renaming: Tab | undefined // the sidebar stays open, and is not redrawn, while a name is being typed
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -266,7 +308,9 @@ function draw() {
         head.append(icon('chevron'))
         return [head, ...(closed.has(name) ? [] : rows())]
     }
-    const tabRow = (tab: Tab, depth = 0): HTMLElement[] => {
+    const tabRow = (tab: Tab, depth = 0, seen = new Set<string>()): HTMLElement[] => {
+        if (seen.has(tab.id)) return []
+        seen.add(tab.id)
         const item = row(titled(tab), event => event.detail === 2 ? rename(tab) : pick(tab), tab === current ? 'selected' : '')
         item.title = [tab.name, tab.title].filter(Boolean).join(' · ')
         item.dataset.tab = tab.id
@@ -289,7 +333,7 @@ function draw() {
             mark.style.animationDelay = `-${performance.now() % 2200}ms`
             item.append(mark)
         }
-        return [item, ...(folded ? [] : below.flatMap(child => tabRow(child, depth + 1)))]
+        return [item, ...(folded ? [] : below.flatMap(child => tabRow(child, depth + 1, seen)))]
     }
     const items = tabs.filter(tab => tab.type !== 'agent').flatMap(tab => tabRow(tab)), agents = roots(), files = listing
     if (agents.length) items.push(...section('agents', () => agents.flatMap(tab => tabRow(tab))))
@@ -438,11 +482,25 @@ function connect() {
             sent = ''; save()
             for (const tab of tabs) { const revive = tab.revive; tab.revive = undefined; revive?.() }
         } else if (message.family) {
-            for (const saved of message.family as Saved[]) if (!tabs.some(tab => tab.id === saved.id)) add(saved)
+            const trigger = tabs.find(tab => tab.id === message.id)
+            if (trigger && message.parent) trigger.parent = message.parent
+            for (const saved of [...(message.above ?? []), ...message.family as Saved[]]) if (!tabs.some(tab => tab.id === saved.id)) add(saved)
+            if (trigger && trigger === current && trigger.type === 'agent') reveal(trigger)
+            if (awaiting?.from === message.id) {
+                const parent = tabs.find(tab => tab.id === awaiting!.parent)
+                awaiting = undefined
+                if (!current) pick(parent ?? tabs.at(-1))
+            }
             draw()
         } else if (message.usage) bars.show(message.usage)
         else open(message.type, message.path, message.id, message.background, message.parent, message.name)
     }
-    events.onclose = () => setTimeout(connect, 1000)
+    events.onclose = () => {
+        if (awaiting) {
+            awaiting = undefined
+            if (!current) pick(tabs.at(-1))
+        }
+        setTimeout(connect, 1000)
+    }
 }
 connect()

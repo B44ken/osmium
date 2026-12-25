@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { load } from '../config'
 import { serveAgent, surviveErrors, type Extend, type Handler } from '../agent/web/server'
 import { editor } from '../web/server'
-import { Tabs } from './tabs'
+import { Tabs, type Saved } from './tabs'
 import { Usage } from './usage'
 
 const root = resolve(import.meta.dir, '../..')
@@ -56,6 +56,27 @@ const quit = () => {
     clearTimeout(lingering)
     setTimeout(() => void app.stop().finally(() => process.exit(0)), 50)
 }
+// the agents below and above one: the ones open under it in windows since closed, and its parents
+async function kin(ws: any, agent: string) {
+    const above: Saved[] = [], seen = new Set([agent])
+    const stored = await app.chats.stored(agent)
+    const direct = stored?.parent && stored.parent !== agent ? stored.parent : undefined
+    let up = direct
+    while (up && !seen.has(up)) {
+        const chat = await app.chats.stored(up)
+        if (!chat) break
+        seen.add(up)
+        // a parent open in another window stays there
+        const page = saved.showing(up)
+        if (page && page !== ws) break
+        const next = chat.parent
+        above.push({ id: up, type: 'agent', path: chat.cwd, name: chat.name, label: chat.renamed || undefined,
+            at: saved.places[up]?.at ?? Date.now(), parent: next && !seen.has(next) ? next : undefined })
+        up = next
+    }
+    ws.send(JSON.stringify({ family: saved.family(agent), above, parent: direct, id: agent }))
+}
+
 const events: Handler = {
     open(ws) {
         pages.add(ws); seen = true
@@ -68,7 +89,10 @@ const events: Handler = {
     message(ws, raw) {
         const { save, family } = JSON.parse(raw.toString())
         if (save) saved.save(ws, save)
-        if (family) ws.send(JSON.stringify({ family: saved.family(family) }))
+        if (family) void kin(ws, family).catch(error => {
+            console.error('could not find the family', error)
+            ws.send(JSON.stringify({ family: [], above: [], id: family }))
+        })
     },
     close(ws) {
         pages.delete(ws); saved.release(ws)
