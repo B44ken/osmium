@@ -138,6 +138,12 @@ test('with a mouse nothing of this is there', async () => {
         await ui(page.locator('#bar, #scrim, .keys, dialog.tab')).toHaveCount(0)
         expect(await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length)).toBe(0)
         expect(await page.locator('#views').evaluate(el => getComputedStyle(el).inset)).toBe('6px')
+        // a folded branch and the mark beside it stay together on the right
+        expect(await page.locator('aside .list').evaluate(list => {
+            list.insertAdjacentHTML('beforeend', '<button class=row><span>First</span><span class=fold><span class="icon branch"></span>1</span><b>opus</b></button>')
+            const [, fold, mark] = list.lastElementChild!.children
+            return Math.round(mark!.getBoundingClientRect().left - fold!.getBoundingClientRect().right)
+        })).toBe(6)
         await page.keyboard.press('Alt+Equal') // the size goes to the pc's settings, as before
         await ui.poll(() => fetch(`${base(port)}/shell.json`).then(r => r.json()).then(r => r.sizes.term)).toBe(16)
         await page.close()
@@ -226,6 +232,30 @@ test('back closes one thing at a time, wherever the focus was', async () => {
     })
 })
 
+test('what was open in a tab that is left or closed does not go on taking back', async () => {
+    const count = (page: Page) => page.addInitScript(() => {
+        const shell = window as any, live = shell.live = new Set<object>()
+        shell.CloseWatcher = class extends shell.CloseWatcher {
+            constructor() { super(); live.add(this); (this as any).addEventListener('close', () => live.delete(this)) }
+            destroy() { live.delete(this); super.destroy() }
+        }
+    })
+    await phone(agents, async ({ page, cdp }) => {
+        await ready(page)
+        const live = () => page.evaluate(() => (window as any).live.size), plus = frame(page).getByRole('button', { name: 'attach a picture' })
+        await plus.tap(); await ui.poll(live).toBe(1)
+        await drag(cdp, [250, 22], [120, 22]); await ui(title(page)).toHaveText('Second')
+        await ui.poll(live).toBe(0)
+        await drag(cdp, [120, 22], [250, 22]); await ui(title(page)).toHaveText('First')
+        await ui(plus).toHaveAttribute('aria-expanded', 'false')
+        await plus.tap(); await ui.poll(live).toBe(1)
+        await page.locator('#bar .title').tap()
+        await page.getByRole('button', { name: /^close/ }).tap()
+        await ui(title(page)).not.toHaveText('First')
+        await ui.poll(live).toBe(0)
+    }, count)
+})
+
 test('the top bar names the tab, shows its work, and changes tab by a swipe or a button', async () => {
     await phone(agents, async ({ page, cdp }) => {
         await ready(page)
@@ -266,6 +296,23 @@ test('a long press on a tab renames or closes it, and does not also pick it', as
         await ui(field).toBeFocused()
         await field.fill('Renamed'); await page.keyboard.press('Enter')
         await ui(title(page)).toHaveText('Renamed'); await isShut(page)
+    })
+})
+
+test('an agent whose parent is not here can be renamed, also with the agents folded away', async () => {
+    await phone([{ id: 'child', type: 'agent', label: 'Child', parent: 'gone' }, ...agents], async ({ page }) => {
+        await ready(page)
+        await page.locator('#bar .tabs').tap(); await isOpen(page)
+        await page.locator('aside .heading', { hasText: 'agents' }).tap()
+        await ui(page.locator('aside [data-tab]')).toHaveCount(0)
+        await page.touchscreen.tap(350, 400); await isShut(page)
+        await ui.poll(() => sidebarLeft(page)).toBeLessThan(-200)
+        await page.locator('#bar .title').tap()
+        await page.getByRole('button', { name: 'rename' }).tap()
+        const field = page.getByRole('textbox', { name: 'tab name' })
+        await ui(field).toBeFocused()
+        await field.fill('Renamed'); await page.keyboard.press('Enter')
+        await ui(title(page)).toHaveText('Renamed')
     })
 })
 
@@ -340,6 +387,10 @@ test('picking a tab leaves the keyboard down, and a terminal gets the keys a pho
         await page.keyboard.insertText('c'); await last().toBe(JSON.stringify(['c']))
         await key('alt').tap(); await page.keyboard.insertText('b'); await last().toBe(JSON.stringify(['\x1bb']))
         await key('ctrl').tap(); await key('right').tap(); await last().toBe(JSON.stringify(['\x1b[1;5C']))
+        await ui(key('ctrl')).toHaveAttribute('aria-pressed', 'false')
+        // a whole word at once, by voice or a suggestion, is no key to hold ctrl with
+        await key('ctrl').tap(); await page.keyboard.insertText('hello'); await last().toBe(JSON.stringify(['hello']))
+        await ui(key('ctrl')).toHaveAttribute('aria-pressed', 'false')
 
         // android's keyboards compose: the word is not sent until it is done, or one of these keys follows it
         sent.length = 0
@@ -368,6 +419,11 @@ test('picking a tab leaves the keyboard down, and a terminal gets the keys a pho
         expect(held).toBeGreaterThan(2); expect(new Set(sent)).toEqual(new Set(['\x1b[D']))
         await Bun.sleep(200); expect(sent.length).toBe(held)
         expect(await page.evaluate(() => document.body.dataset.clicked)).toBeUndefined()
+        // and ctrl lasts as long as the finger does
+        await key('ctrl').tap(); sent.length = 0
+        await press(cdp, await middle(page, '.view.active .keys [aria-label=right]'), 800)
+        await ui(key('ctrl')).toHaveAttribute('aria-pressed', 'false')
+        expect(sent.length).toBeGreaterThan(2); expect(new Set(sent)).toEqual(new Set(['\x1b[1;5C']))
     }, watch)
 }, 40_000)
 
@@ -404,8 +460,22 @@ test('dragging a terminal scrolls its scrollback, and turns the wheel in a full 
         await drag(cdp, [180, 350], [180, 500], 300, 150)
         await ui.poll(() => sent.length).toBeGreaterThan(1)
         expect(sent.every(input => input.startsWith('\x1b[<64;'))).toBe(true)
+        // a paste from android's own menu lets go of ctrl, a program's question does not
+        sent.length = 0
+        const ctrl = page.locator('.keys').getByRole('button', { name: 'ctrl' })
+        await ctrl.tap(); print('\x1b[?2004h\x1b[c')
+        await ui.poll(() => sent.length).toBe(1)
+        await ui(ctrl).toHaveAttribute('aria-pressed', 'true')
+        await page.locator('.xterm-helper-textarea').evaluate(field => {
+            const clipboardData = new DataTransfer()
+            clipboardData.setData('text/plain', 'words')
+            field.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+        })
+        await ui.poll(() => sent.at(-1)).toBe('\x1b[200~words\x1b[201~')
+        await ui(ctrl).toHaveAttribute('aria-pressed', 'false')
     }, stand)
 })
+
 test('the sidebar lists agents running elsewhere, and a tap opens one here', async () => {
     // a stand-in for GET /running
     const running = [{ id: 'one', name: 'one', title: 'First', cwd: 'C:\\', model: 'claude/opus', busy: false },
@@ -417,7 +487,7 @@ test('the sidebar lists agents running elsewhere, and a tap opens one here', asy
         const heading = page.locator('aside .heading', { hasText: 'running elsewhere' }), row = page.locator('aside .row', { hasText: 'work on the pc' })
         await ui(heading).toBeVisible()
         await ui(row).toHaveText(/nova · work on the pc\s*sonnet/)
-        await ui(page.locator('aside .row', { hasText: 'First' })).toHaveCount(1) // it has a tab here
+        await ui(page.locator('aside .heading:has-text("running elsewhere") + .row + .row:not(.heading)')).toHaveCount(0) // the first has a tab here
         await row.tap()
         await isShut(page)
         await ui(title(page)).toHaveText(/work on the pc|nova/)

@@ -94,5 +94,7 @@ export function onBack(close: () => void, windows: Window[]) {
         return Kind ? [new Kind()] : []
     })
     for (const watcher of watchers) watcher.onclose = close
-    return () => { for (const watcher of watchers) watcher.destroy() }
+    const free = () => { removeEventListener('pagehide', free); for (const watcher of watchers) watcher.destroy() }
+    addEventListener('pagehide', free) // a closed tab takes its page away, but not what that left in the shell's window
+    return free
 }

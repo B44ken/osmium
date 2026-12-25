@@ -214,7 +214,7 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
     useEffect(() => { transport.current({ t: 'draft', on: drafting }) }, [drafting])
 
     useEffect(() => {
-        if (!active) { setPicking(false); return }
+        if (!active) { setPicking(false); setAttaching(false); return }
         const toggle = () => setPicking(old => { if (old) refocus(); return !old })
         const down = (event: KeyboardEvent) => {
             if (!event.altKey || event.ctrlKey || event.code !== 'KeyM') return

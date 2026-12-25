@@ -188,16 +188,20 @@ export function touch(shell: Shell) {
         }
         const arrow = (letter: string) => () => {
             const with_ = 1 + (sticky.alt ? 2 : 0) + (sticky.ctrl ? 4 : 0)
-            release()
             term.input(with_ > 1 ? `\x1b[1;${with_}${letter}` : `\x1b${term.modes.applicationCursorKeysMode ? 'O' : '['}${letter}`)
         }
         const key = (label: string, press: () => void, text: string | Node = label, repeats = false) => {
-            const el = button('', label, () => { flush(); press() }, text)
+            const el = button('', label, () => { flush(); press(); if (repeats) release() }, text)
             let timer: ReturnType<typeof setTimeout> | undefined, repeated = false
             const again = () => { repeated = true; press(); timer = setTimeout(again, REPEAT) }
             if (repeats) {
                 el.ontouchstart = () => { repeated = false; timer = setTimeout(again, HOLD) }
-                el.ontouchend = el.ontouchcancel = event => { clearTimeout(timer); if (repeated && event.cancelable) event.preventDefault() } // or a click would add one more
+                el.ontouchend = el.ontouchcancel = event => {
+                    clearTimeout(timer)
+                    if (!repeated) return
+                    release() // ctrl and alt last as long as the finger does
+                    if (event.cancelable) event.preventDefault() // or a click would add one more
+                }
             }
             return el
         }
@@ -218,12 +222,12 @@ export function touch(shell: Shell) {
         tab.el.append(keys)
 
         typing.set(term, input => {
-            const reply = input.length > 1 && input[0] === '\x1b' // the terminal answering a program, not a key
+            const reply = input.length > 1 && input[0] === '\x1b' && !input.startsWith('\x1b[200~') // the terminal answering a program, not a key or a paste
             if (reply || !sticky.ctrl && !sticky.alt) return input
             const code = input.toUpperCase().charCodeAt(0), { ctrl, alt } = sticky
             release()
-            const first = !ctrl ? input[0]! : code >= 64 && code < 96 ? String.fromCharCode(code & 31) : input[0] === ' ' ? '\0' : input[0]!
-            return (alt ? '\x1b' : '') + first + input.slice(1)
+            if (input.length > 1) return input // pasted, or a whole word by voice or a suggestion
+            return (alt ? '\x1b' : '') + (!ctrl ? input : code >= 64 && code < 96 ? String.fromCharCode(code & 31) : input === ' ' ? '\0' : input)
         })
         field.addEventListener('compositionupdate', event => {
             composing = event.data

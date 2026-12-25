@@ -209,8 +209,9 @@ function reveal(tab: Tab) {
     const seen = new Set<string>()
     for (let up: Tab | undefined = tab; up?.type === 'agent' && !seen.has(up.id); up = tabs.find(other => other.id === up!.parent)) {
         seen.add(up.id)
-        closed.delete(up.parent ?? 'agents')
+        if (up.parent) closed.delete(up.parent)
     }
+    if (tab.type === 'agent') closed.delete('agents') // also when a parent is not open here
 }
 
 // a tab asked for by name. a phone's sidebar covers it, and there is no alt key to let go of
