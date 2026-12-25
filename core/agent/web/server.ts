@@ -16,7 +16,7 @@ export type Extend = (request: Request, url: URL, server: Bun.Server<any>) => Pr
 export const busy = (session: Session) => session.status !== 'exited'
     && (session.status === 'working' || session.state.loop || session.state.queued.length > 0 || !!session.state.ask || !!session.state.askq)
 
-export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent, extend = undefined as Extend | undefined, onSpawn = undefined as ((session: Session, parent?: { id: string }, sender?: { id: string }) => void) | undefined, onUsage = undefined as ((usage: Usage) => void) | undefined, onTurn = undefined as ((session: Session) => void) | undefined, loop = undefined as number | undefined } = {}) {
+export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent, extend = undefined as Extend | undefined, onSpawn = undefined as ((session: Session, parent?: { id: string }, sender?: { id: string }) => void) | undefined, onUsage = undefined as ((usage: Usage) => void) | undefined, onTurn = undefined as ((session: Session) => void) | undefined, onSession = undefined as ((session: Session) => void) | undefined, loop = undefined as number | undefined } = {}) {
     const chats = new Chats(home)
     const sessions = new Map<string, Promise<Session>>(), names = new Map<string, string>()
     const ended = new WeakSet<Session>(), owners = new WeakMap<Session, Promise<Session>>()
@@ -52,7 +52,7 @@ export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent
         naming = started.then(() => {}, () => {})
         sessions.set(id, started)
         started.catch(() => { if (sessions.get(id) === started) sessions.delete(id) })
-        started.then(session => owners.set(session, started), () => {})
+        started.then(session => { owners.set(session, started); onSession?.(session) }, () => {})
         void started.then(() => chats.touch(id), () => {})
         return started
     }

@@ -74,7 +74,7 @@ curl localhost:7222/agents -d '{"action":"end_loop","name":"luna"}'             
 
 ## always on
 
-the osmium server keeps running on its own. closing the window, reloading or a phone turning its screen off stops nothing: terminals and agents keep going, and their tabs are there when a window opens again. `opt q` quits everything (agents, terminals and the server), the same as `osm stop`.
+the osmium server keeps running on its own. closing the window, reloading or a phone turning its screen off stops nothing: terminals and agents keep going, and their tabs are there when a window opens again. `opt q` quits everything (agents, terminals and the server), the same as `osm stop`. while an agent is working, each kind that has a window open (desktop or phone) gets its tab in the background in that kind's newest window, with its parents, unless a window of that kind already shows it.
 
 on windows `osm always on` starts the server at login without a window or a console, `osm always off` removes that, and `osm always` prints which it is. a small supervisor starts the server again if it crashes, waiting a second at first, doubling to a minute, and back to a second after a minute up; `osm stop` or quitting ends it cleanly. opening osmium on a server whose code is newer than the running one restarts it first, unless a window is open, an agent is working or looping or has messages or a question waiting, or a terminal is alive.
 

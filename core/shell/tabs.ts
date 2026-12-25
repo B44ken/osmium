@@ -71,6 +71,19 @@ export class Tabs {
         for (const [page, entry] of this.live) if (this.stored.windows[entry.window]?.tabs.some(tab => tab.id === agent)) return page
     }
 
+    // whether a connected window, of one kind or any, still shows this tab
+    shows(id: string, kind?: Kind) {
+        for (const entry of this.live.values())
+            if ((!kind || entry.kind === kind) && this.stored.windows[entry.window]?.tabs.some(tab => tab.id === id)) return true
+        return false
+    }
+
+    // the agent tabs this page's window had saved before its next layout arrives
+    agentIds(sock: unknown) {
+        const entry = this.live.get(sock)
+        return this.stored.windows[entry?.window ?? '']?.tabs.filter(tab => tab.type === 'agent').map(tab => tab.id) ?? []
+    }
+
     // whether any window, open or closed, still keeps this tab; a terminal with no page and no tab is ended
     has(id: string) {
         return Object.values(this.stored.windows).some(layout => layout.tabs.some(tab => tab.id === id))

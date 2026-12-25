@@ -2,8 +2,10 @@
 import { readdir } from 'node:fs/promises'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
+import { pathToFileURL } from 'node:url'
 import { load } from '../config'
 import { serveAgent, busy, surviveErrors, type Extend, type Handler } from '../agent/web/server'
+import type { Session } from '../agent/web/session'
 import { editor } from '../web/server'
 import { Tabs, type Saved } from './tabs'
 import { Usage } from './usage'
@@ -130,10 +132,51 @@ const stopAllTerms = (code = 1000, reason = 'exit') => { for (const running of [
 const quit = () => {
     if (quitting) return
     quitting = true
+    for (const timer of leaveTimers) clearTimeout(timer)
+    leaveTimers.clear()
     // pages close their windows when the server says it is quitting
     for (const page of pages) { try { page.send(JSON.stringify({ quit: true })) } catch {} }
     stopAllTerms(1012, 'server stopping')
     setTimeout(() => void app.stop().finally(() => process.exit(0)), 150)
+}
+
+// a working agent always gets a background tab in the newest connected window of each kind that does not show it
+const LEAVE = 5000
+const dismissed = new Set<string>()   // tabs the user closed while their agent was still stopping
+const leaveTimers = new Set<ReturnType<typeof setTimeout>>()
+let checking: Promise<void> = Promise.resolve()
+const ensureTabs = () => {
+    checking = checking.then(runEnsureTabs).catch(error => console.error('could not open agent tabs', error))
+    return checking
+}
+async function runEnsureTabs() {
+    if (quitting) return
+    const live = (await Promise.allSettled(app.sessions.values())).flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
+    for (const kind of ['phone', 'desk'] as const) {
+        const windows = [...pages].filter(ws => ws.data?.kind === kind && ws.readyState === 1)
+        if (!windows.length) continue
+        const target = windows.at(-1)!   // newest window of this kind
+        for (const session of live) {
+            // check again here: a tab may have been closed while this check was waiting
+            if (session.status !== 'working' || dismissed.has(session.id) || saved.shows(session.id, kind)) continue
+            try { target.send(JSON.stringify({ type: 'agent', id: session.id, path: session.cwd, parent: session.parent, name: session.name, background: true })) } catch {}
+        }
+    }
+}
+// a session starting to work is what asks for its tab; the client's family request brings its parents
+const watch = (session: Session) => {
+    dismissed.delete(session.id)   // a new or reopened session is not the tab the user closed
+    let working = session.status === 'working'
+    const publish = session.publish.bind(session)
+    session.publish = () => {
+        publish()
+        const now = session.status === 'working'
+        if (now === working) return
+        working = now
+        dismissed.delete(session.id)
+        if (now) void ensureTabs()
+    }
+    if (working) void ensureTabs()
 }
 // the agents below and above one: the ones open under it in windows since closed, and its parents
 async function kin(ws: any, agent: string) {
@@ -163,10 +206,18 @@ const events: Handler = {
         ws.send(JSON.stringify({ window, layout, places: saved.places, running: layout.tabs.filter(tab => app.sessions.has(tab.id)).map(tab => tab.id) }))
         usage.connect(ws)
         for (const item of queued.splice(0)) ws.send(JSON.stringify(item))
+        void ensureTabs()
     },
     message(ws: any, raw) {
         const { save, family } = JSON.parse(raw.toString())
-        if (save) { saved.save(ws, save); pruneTerminals() }
+        if (save) {
+            const before = saved.agentIds(ws)
+            saved.save(ws, save)
+            const after = new Set<string>((save.tabs ?? []).filter((tab: Saved) => tab.type === 'agent').map((tab: Saved) => tab.id))
+            for (const id of before) if (!after.has(id)) dismissed.add(id)
+            for (const id of after) dismissed.delete(id)
+            pruneTerminals()
+        }
         if (family) void kin(ws, family).catch(error => {
             console.error('could not find the family', error)
             ws.send(JSON.stringify({ family: [], above: [], id: family }))
@@ -175,6 +226,9 @@ const events: Handler = {
     // the window leaving stops nothing; its tabs stay saved for the next window
     close(ws: any) {
         pages.delete(ws); saved.release(ws); pruneTerminals()
+        // wait a moment: a reload comes back as a new page and must not look like a closed window
+        const timer = setTimeout(() => { leaveTimers.delete(timer); void ensureTabs() }, LEAVE)
+        leaveTimers.add(timer)
     },
 }
 
@@ -274,7 +328,11 @@ const extend: Extend = async (request, url, server) => {
 }
 
 surviveErrors()
+// tests point this at the bridge fixture instead of a real provider
+const testLaunch = process.env.OSM_TEST_LAUNCH ? (await import(pathToFileURL(process.env.OSM_TEST_LAUNCH).href)).fixture : undefined
 const app = serveAgent({ port, extend,
+    ...(testLaunch ? { launch: testLaunch } : {}),
+    onSession: watch,
     onUsage: event => usage.record('claude', event.percent, event.resets),
     onTurn: session => { if (/^opencode(\/|$)/.test(session.spec)) usage.turn() },
     // show agents that other agents start, without pulling the user away from their tab

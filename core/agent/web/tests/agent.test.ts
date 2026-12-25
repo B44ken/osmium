@@ -72,14 +72,14 @@ test('/running lists every live agent with its busy state, model and parent', as
         const running = () => fetch(`${other.server.url}running`).then(r => r.json()) as Promise<any[]>
         expect(await running()).toEqual([{ id, name: session.name, title: '', cwd: session.cwd, model: 'fixture/model', busy: false }])
 
-        await fetch(`${other.server.url}agents/${session.name}`, { method: 'PUT', body: 'Mine' })
+        await agentApi(other.server.url, { action: 'rename', name: session.name, text: 'Mine' })
         expect((await running())[0].title).toBe('Mine')
 
         // working, then queued messages, then looping all count as busy
         await say(page, 'wait')
         await ui(page.locator('.assistant')).toHaveText('working')
         expect((await running())[0].busy).toBe(true)
-        await fetch(`${other.server.url}agents/${session.name}?from=nova`, { method: 'POST', body: 'later' })
+        await agentApi(other.server.url, { action: 'message', name: session.name, text: 'later', from: 'nova' })
         expect(session.state.queued).toHaveLength(1)
         expect((await running())[0].busy).toBe(true)
         await page.getByRole('button', { name: 'thinking', exact: true }).click()
@@ -87,26 +87,27 @@ test('/running lists every live agent with its busy state, model and parent', as
         await ui(page.locator('.assistant').last()).toHaveText('finished')
         expect(session.state.loop).toBe(true)
         expect((await running())[0].busy).toBe(true)   // still looping
-        await fetch(`${other.server.url}agents/${session.name}/loop`, { method: 'DELETE' })
+        await agentApi(other.server.url, { action: 'end_loop', name: session.name })
         await ui.poll(async () => (await running())[0].busy).toBe(false)
 
         // a question waiting for an answer is busy too, even when the turn has ended and the loop is off
         await say(page, 'ask later')
         await ui(page.locator('.questions')).toHaveCount(1)
         await ui.poll(() => session.status).toBe('idle')
-        await fetch(`${other.server.url}agents/${session.name}/loop`, { method: 'DELETE' })
+        await agentApi(other.server.url, { action: 'end_loop', name: session.name })
         expect((await running())[0].busy).toBe(true)
         await page.getByRole('button', { name: 'skip', exact: true }).click()
         await ui.poll(async () => (await running())[0].busy).toBe(false)
 
         // a child started by another agent carries its parent id
-        const reply = await fetch(`${other.server.url}agents?from=${session.name}`, { method: 'POST', body: 'hi' }).then(r => r.text())
+        const started = await agentApi(other.server.url, { action: 'start', text: 'hi', from: session.name })
+        expect(started.status).toBe(200)
         const child = await [...other.sessions.values()].at(-1)!
+        expect(started.body.name).toBe(child.name)
         await ui.poll(async () => (await running()).length).toBe(2)
         await ui.poll(async () => (await running()).find(agent => agent.id === child.id)?.model).toBe('fixture/model')
         const kid = (await running()).find(agent => agent.id === child.id)!
         expect(kid).toMatchObject({ id: child.id, name: child.name, parent: id, title: '', cwd: child.cwd, model: 'fixture/model' })
-        expect(reply).toContain(child.name)
         await page.close()
     } finally { await other.stop() }
 }, 20_000)

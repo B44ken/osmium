@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test"
+﻿import { afterAll, beforeAll, expect, test } from "bun:test"
 import { chromium, expect as ui, type Browser, type Page } from "@playwright/test"
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -36,15 +36,17 @@ const newHome = () => {
 const clean = (home: string) => {
     for (let i = 0; i < 20; i++) { try { rmSync(home, { recursive: true, force: true }); return } catch { Bun.sleepSync(50) } }
 }
-async function startServer(port: number, home: string) {
+async function startServer(port: number, home: string, env: Record<string, string> = {}) {
     const proc = Bun.spawn([process.execPath, serverFile], {
-        env: { ...process.env, OSM_PORT: String(port), USERPROFILE: home, HOME: home },
+        env: { ...process.env, OSM_PORT: String(port), USERPROFILE: home, HOME: home, ...env },
         cwd: home, stdin: "ignore", stdout: "ignore", stderr: "ignore",
     })
-    const up = await waitFor(async () => (await fetch(`${base(port)}/health`)).status === 200)
+    const up = await waitFor(async () => (await fetch(`${base(port)}/health`)).status === 200, 25_000)
     if (!up) { proc.kill(); throw new Error("server did not start") }
     return proc
 }
+// the real shell server uses the bridge fixture for these tests instead of a provider
+const fixtureEnv = { OSM_TEST_LAUNCH: join(import.meta.dir, "tabs-fixture.ts") }
 // a crash, not a quit: the server gets no chance to tell its pages anything
 async function crashServer(proc: ReturnType<typeof Bun.spawn>) {
     if (process.platform === "win32") await Bun.spawn(["taskkill", "/F", "/PID", String(proc.pid)], { stdout: "ignore", stderr: "ignore" }).exited
@@ -1191,6 +1193,177 @@ test("a missing parent and a circle of parents do not hang or throw", async () =
         expect(back.find(row => row.tab === a)).toMatchObject({ label: "Circle One", margin: "16px" })
         expect(back.find(row => row.tab === self)).toMatchObject({ label: "Self Parent", margin: "0px" })
         expect(errors).toEqual([])
+    } finally {
+        if (page) await page.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 30_000)
+
+const statusOf = async (port: number, name: string) => agentStatus(await agentsText(port), name)
+
+test("a working agent's tab moves to the other window when the window showing it closes", async () => {
+    const port = await freePort(), home = newHome()
+    writeChat(home, P, "luna", "Parent")
+    let proc: ReturnType<typeof Bun.spawn> | undefined, a: Page | undefined, b: Page | undefined
+    try {
+        proc = await startServer(port, home, fixtureEnv)
+        a = await openPage(port)
+        await ui(a.locator(".term")).toHaveCount(1)
+        await agentCall(port, { action: "message", name: "luna", text: "wait", from: "script" })
+        expect(await waitFor(async () => await statusOf(port, "luna") === "working", 8000)).toBe(true)
+        await ui.poll(() => a!.locator(".view").count()).toBe(2)
+        await ui.poll(async () => (await tabRows(a!)).some(row => row.tab === P)).toBe(true)
+        expect(await waitLayout(home, port, layout => layout.tabs.some(tab => tab.id === P))).toBeTruthy()
+
+        // a second window opens while the first still shows the working agent: it gets nothing yet
+        b = await openPage(port)
+        await ui(b.locator(".term")).toHaveCount(1)
+        await sleep(400)
+        expect(await b.locator(".view").count()).toBe(1)
+        expect((await tabRows(b)).some(row => row.tab === P)).toBe(false)
+
+        // the window showing it closes mid-turn: five seconds later the other window gets its tab, in the background
+        a.close(); a = undefined
+        await waitFor(async () => (await fetch(`${base(port)}/windows`).then(r => r.json())) === 1, 3000)
+        await ui.poll(() => b!.locator(".view").count(), { timeout: 12_000 }).toBe(2)
+        await ui.poll(async () => (await tabRows(b!)).some(row => row.tab === P)).toBe(true)
+        expect(await isTermActive(b)).toBe(1)   // the user's tab stayed current
+        expect(await statusOf(port, "luna")).toBe("working")
+        expect(await waitLayout(home, port, layout => layout.tabs.some(tab => tab.id === P))).toBeTruthy()
+    } finally {
+        if (a) await a.close().catch(() => {})
+        if (b) await b.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 40_000)
+
+test("an agent woken with no tab gets one in the background, with its closed parents", async () => {
+    const port = await freePort(), home = newHome()
+    writeChat(home, P, "luna", "Parent")
+    writeChat(home, C, "nova", "Child One", P)
+    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined
+    try {
+        proc = await startServer(port, home, fixtureEnv)
+        page = await openPage(port)
+        await ui(page.locator(".term")).toHaveCount(1)
+        const answer = await agentCall(port, { action: "message", name: "nova", text: "wait", from: "script" })
+        expect(answer).toEqual({ name: "nova", status: "reopened" })
+        await ui.poll(async () => await statusOf(port, "nova"), { timeout: 8000 }).toBe("working")
+        await ui.poll(() => page!.locator(".view").count(), { timeout: 8000 }).toBe(3)
+        await ui.poll(async () => (await tabRows(page!)).some(row => row.tab === P)).toBe(true)
+        await ui.poll(async () => (await tabRows(page!)).some(row => row.tab === C)).toBe(true)
+        const list = await tabRows(page)
+        expect(list.find(row => row.tab === P)).toMatchObject({ label: "Parent", margin: "0px" })
+        expect(list.find(row => row.tab === C)).toMatchObject({ label: "Child One", margin: "16px" })
+        expect(await isTermActive(page)).toBe(1)   // it did not pull the user off their tab
+    } finally {
+        if (page) await page.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 30_000)
+
+test("a phone connecting while the desk shows a working agent gets its own tab for it", async () => {
+    const port = await freePort(), home = newHome()
+    writeChat(home, P, "luna", "Parent")
+    let proc: ReturnType<typeof Bun.spawn> | undefined, desk: Page | undefined, phone: Page | undefined, context: any
+    try {
+        proc = await startServer(port, home, fixtureEnv)
+        desk = await openPage(port)
+        await ui(desk.locator(".term")).toHaveCount(1)
+        await agentCall(port, { action: "message", name: "luna", text: "wait", from: "script" })
+        await ui.poll(async () => await statusOf(port, "luna"), { timeout: 8000 }).toBe("working")
+        await ui.poll(() => desk!.locator(".view").count()).toBe(2)
+        await ui.poll(async () => (await iframeIds(desk!)).includes(P)).toBe(true)
+
+        context = await browser.newContext({ viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true })
+        phone = await context.newPage()
+        await phone!.goto(`${base(port)}/`)
+        await ui.poll(async () => (await iframeIds(phone!)).includes(P), { timeout: 8000 }).toBe(true)
+        expect((await tabRows(phone!)).some(row => row.tab === P)).toBe(true)
+        // both kinds keep their own window and their own copy of the tab
+        expect(await waitFor(() => Object.values(windowsOf(home, port) as Record<string, StoredLayout & { kind?: string }>)
+            .some(layout => layout.kind === "phone" && layout.tabs.some(tab => tab.id === P)), 5000)).toBe(true)
+        expect(await desk.locator(".view").count()).toBe(2)
+        expect((await iframeIds(desk)).filter(id => id === P)).toHaveLength(1)
+        expect(await statusOf(port, "luna")).toBe("working")
+    } finally {
+        if (phone) await phone.close().catch(() => {})
+        if (context) await context.close().catch(() => {})
+        if (desk) await desk.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 30_000)
+
+test("closing a working agent's tab stops it and the tab does not come back", async () => {
+    const port = await freePort(), home = newHome()
+    writeChat(home, P, "luna", "Parent")
+    writeChat(home, C, "nova", "Child One")
+    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined, extra: Page | undefined
+    try {
+        proc = await startServer(port, home, fixtureEnv)
+        page = await openPage(port)
+        await ui(page.locator(".term")).toHaveCount(1)
+        await agentCall(port, { action: "message", name: "luna", text: "wait", from: "script" })
+        await ui.poll(async () => await statusOf(port, "luna"), { timeout: 8000 }).toBe("working")
+        await ui.poll(() => page!.locator(".view").count()).toBe(2)
+        await ui.poll(async () => (await iframeIds(page!)).includes(P)).toBe(true)
+        await pickRow(page, P)
+        await ui.poll(() => activeId(page!)).toBe(P)
+
+        // closing the tab and another agent starting to work race with each other
+        await Promise.all([
+            page.keyboard.press("Alt+KeyW"),
+            agentCall(port, { action: "message", name: "nova", text: "wait", from: "script" }),
+        ])
+        await ui.poll(async () => await statusOf(port, "luna"), { timeout: 8000 }).toBe("stopped")
+        await ui.poll(async () => await statusOf(port, "nova"), { timeout: 8000 }).toBe("working")
+        await ui.poll(async () => (await iframeIds(page!)).includes(C), { timeout: 8000 }).toBe(true)
+        await sleep(800)
+        expect((await tabRows(page)).some(row => row.tab === P)).toBe(false)
+        expect((await iframeIds(page)).filter(id => id === P)).toHaveLength(0)
+        expect(await page.locator(".view").count()).toBe(2)   // terminal and nova, no luna
+
+        // another window connecting runs the check again; the closed tab still stays closed
+        extra = await openPage(port)
+        await ui(extra.locator(".term")).toHaveCount(1)
+        await sleep(500)
+        expect((await tabRows(page)).some(row => row.tab === P)).toBe(false)
+        expect(await page.locator(".view").count()).toBe(2)
+    } finally {
+        if (extra) await extra.close().catch(() => {})
+        if (page) await page.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 40_000)
+
+test("a reload of a window showing a working agent adds no tabs", async () => {
+    const port = await freePort(), home = newHome()
+    writeChat(home, P, "luna", "Parent")
+    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined
+    try {
+        proc = await startServer(port, home, fixtureEnv)
+        page = await openPage(port)
+        await ui(page.locator(".term")).toHaveCount(1)
+        await agentCall(port, { action: "message", name: "luna", text: "wait", from: "script" })
+        await ui.poll(async () => await statusOf(port, "luna"), { timeout: 8000 }).toBe("working")
+        await ui.poll(() => page!.locator(".view").count()).toBe(2)
+        await ui.poll(async () => (await iframeIds(page!)).includes(P)).toBe(true)
+        await waitLayout(home, port, layout => layout.tabs.some(tab => tab.id === P))
+
+        await page.reload()
+        await ui.poll(() => page!.locator(".view").count()).toBe(2)
+        await ui.poll(async () => (await iframeIds(page!)).includes(P)).toBe(true)
+        // past the five second check after the old page left
+        await sleep(5600)
+        expect(await page.locator(".view").count()).toBe(2)
+        expect((await tabRows(page)).filter(row => row.tab === P)).toHaveLength(1)
+        expect((await iframeIds(page)).filter(id => id === P)).toHaveLength(1)
+        expect((await tabRows(page)).length).toBe(2)
     } finally {
         if (page) await page.close().catch(() => {})
         if (proc) await stopServer(proc, port)
