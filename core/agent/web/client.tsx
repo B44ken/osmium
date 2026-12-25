@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks"
 import { marked } from "marked"
 import DOMPurify from "dompurify"
 import type { Command, PastChat, Row, Settings, State } from "./state"
+import { ModelPicker } from "./picker"
 
 declare global {
     interface Window {
@@ -23,7 +24,7 @@ const post = (message: object) => {
     if (window.webkit?.messageHandlers.agent) window.webkit.messageHandlers.agent.postMessage(message as any)
     else if (window.parent !== window) window.parent.postMessage({ agent: params.get('id'), ...message }, location.origin)
 }
-const initial = { id: params.get('id') ?? crypto.randomUUID(), cwd: params.get('cwd') ?? settings.cwd }
+const initial = { id: params.get('id') ?? crypto.randomUUID(), cwd: params.get('cwd') ?? settings.cwd, spec: params.get('spec') ?? '' }
 document.documentElement.classList.toggle('embedded', embedded)
 document.documentElement.style.setProperty('--mono', JSON.stringify(settings.mono))
 document.documentElement.style.setProperty('--sidebar-width', `${settings.sidebar.width}px`)
@@ -140,25 +141,7 @@ function Questions({ ask, send }: { ask: NonNullable<State['askq']>; send: (comm
     </form>
 }
 
-function ModelPicker({ models, busy, pick, close }: { models: State['models']; busy: boolean; pick: (value: string) => void; close: () => void }) {
-    const list = useRef<HTMLDivElement>(null)
-    useLayoutEffect(() => { (list.current!.querySelector<HTMLElement>('[aria-selected=true]') ?? list.current!).focus() }, [!models])
-    return <div class="models bar" role="listbox" aria-label="model" tabIndex={-1} ref={list} onKeyDown={event => {
-        if (event.key === 'Escape') { event.preventDefault(); close(); return }
-        const offset = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
-        if (!offset || !models?.list.length) return
-        event.preventDefault()
-        const rows = [...list.current!.querySelectorAll('button')], at = rows.indexOf(document.activeElement as HTMLButtonElement)
-        rows[(at + offset + rows.length) % rows.length].focus()
-    }}>
-        {!models && <span>loading models…</span>}
-        {models && busy && <span>the model can be changed once this reply finishes</span>}
-        {models?.list.map(model => <button type="button" role="option" key={model.value} aria-selected={model.value === models.current}
-            aria-disabled={busy} class={model.value === models.current ? 'selected' : ''} onClick={() => { if (!busy) pick(model.value) }}>{model.name}</button>)}
-    </div>
-}
-
-function Surface({ id, cwd, active, status }: { id: string; cwd: string; active: boolean; status: (state: State) => void }) {
+function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd: string; spec?: string; active: boolean; status: (state: State) => void; open?: (spec: string) => void }) {
     const [state, setState] = useState<State>({ id, name: '', title: '', cwd, rows: [], queued: [], buttonState: 'send', ask: null, askq: null, unseen: false, loop: false, models: null })
     const [picking, setPicking] = useState(false)
     const [input, setInput] = useState('')
@@ -173,7 +156,7 @@ function Surface({ id, cwd, active, status }: { id: string; cwd: string; active:
     useEffect(() => {
         const url = new URL('/session', location.href)
         url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-        url.search = new URLSearchParams({ id, cwd }).toString()
+        url.search = new URLSearchParams({ id, cwd, ...(spec ? { spec } : {}) }).toString()
         let socket: WebSocket, retry: ReturnType<typeof setTimeout>, wait = 250
         const pending: Command[] = []
         transport.current = command => socket.readyState === WebSocket.CONNECTING ? void pending.push(command) : socket.send(JSON.stringify(command))
@@ -287,8 +270,8 @@ function Surface({ id, cwd, active, status }: { id: string; cwd: string; active:
             <button class="default-action" onClick={() => transport.current({ t: 'perm', id: state.ask!.id, allow: true })}>allow</button>
         </div></div>}
         {state.askq && <Questions key={state.askq.id} ask={state.askq} send={command => transport.current(command)} />}
-        {picking && <ModelPicker models={state.models} busy={state.buttonState !== 'send'} close={closePicker}
-            pick={value => { if (value !== state.models?.current) transport.current({ t: 'model', value }); closePicker() }} />}
+        {picking && <ModelPicker models={state.models} spec={state.spec || spec} busy={state.buttonState !== 'send'} hasMessages={state.rows.length > 0}
+            canNew={!embedded || !window.webkit} send={command => transport.current(command)} open={open} close={closePicker} />}
         {/* outside the form, so enter on a remove button presses it instead of sending */}
         {(images.length > 0 || problem) && <div class="attached">
             {images.map((image, i) => <div key={i}>
@@ -318,8 +301,13 @@ function App() {
     const [past, setPast] = useState<PastChat[]>([]), [statuses, setStatuses] = useState<Record<string, State>>({})
     const size = useRef(settings.size), dismissed = useRef(false)
     const cwd = tabs.find(tab => tab.id === current)?.cwd ?? initial.cwd
-    const pick = (chat: { id: string; cwd: string }) => {
-        setTabs(old => old.some(tab => tab.id === chat.id) ? old : [...old, chat]); setCurrent(chat.id)
+    const spec = tabs.find(tab => tab.id === current)?.spec ?? ''
+    const pick = (chat: { id: string; cwd: string; spec?: string }) => {
+        setTabs(old => old.some(tab => tab.id === chat.id) ? old : [...old, { ...chat, spec: chat.spec ?? '' }]); setCurrent(chat.id)
+    }
+    const openChat = (model: string) => {
+        if (embedded) { if (!window.webkit) post({ start: { cwd, spec: model } }) }
+        else pick({ id: crypto.randomUUID(), cwd, spec: model })
     }
     const status = (state: State) => {
         setStatuses(old => ({ ...old, [state.id]: state }))
@@ -336,6 +324,7 @@ function App() {
     useEffect(() => {
         const url = new URL(location.href)
         url.searchParams.set('id', current); url.searchParams.set('cwd', cwd)
+        if (spec) url.searchParams.set('spec', spec); else url.searchParams.delete('spec')
         history.replaceState(null, '', url)
     }, [current])
     useEffect(() => {
@@ -374,7 +363,7 @@ function App() {
 
     const tilde = (path: string) => path.startsWith(settings.home) ? `~${path.slice(settings.home.length)}` : path
     return <main class="viewer">
-        {tabs.map(tab => <Surface key={tab.id} {...tab} active={active && current === tab.id} status={status} />)}
+        {tabs.map(tab => <Surface key={tab.id} {...tab} active={active && current === tab.id} status={status} open={openChat} />)}
         {!embedded && <aside class={sidebar ? 'visible' : ''}>
             {tabs.map(tab => <button class={`sidebar-row ${tab.id === current ? 'selected' : ''}`} onClick={() => setCurrent(tab.id)}>
                 <span>{tilde(tab.cwd)}</span>{statuses[tab.id]?.buttonState !== 'send' && statuses[tab.id] ? <i class="busy" /> : statuses[tab.id]?.unseen && <i />}

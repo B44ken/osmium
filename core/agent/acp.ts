@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as acp from '@agentclientprotocol/sdk'
 import { z } from 'zod'
-import type { Backend, Io, Picture, Question, Start } from './proto'
+import type { Backend, Effort, Io, Picture, Question, Start } from './proto'
 
 const agents = {
     claude: { package: 'claude-agent-acp', modes: { auto: 'auto', bypass: 'bypassPermissions', ask: 'default' } },
@@ -14,7 +14,15 @@ const agents = {
 }
 // opencode has no permission modes; its rules come from config instead
 const opencodeRules: Record<string, object> = { auto: {}, bypass: { permission: 'allow' }, ask: { permission: { edit: 'ask', bash: 'ask' } } }
-const ladder = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+export const ladder = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+// a picked level stays across model switches: the same level when the new model has it, else the nearest one it does
+export function nearestEffort(values: string[], wanted: string, fallback?: string) {
+    if (values.includes(wanted)) return wanted
+    const at = ladder.indexOf(wanted), supported = values.filter(value => ladder.includes(value))
+    if (at < 0 || !supported.length) return fallback !== undefined && values.includes(fallback) ? fallback : supported[0] ?? values[0]
+    const distance = (value: string) => Math.abs(ladder.indexOf(value) - at)
+    return supported.reduce((a, b) => distance(b) < distance(a) ? b : a)
+}
 type CodexMeta = {
     threadStatus?: { type: string }
 }
@@ -219,7 +227,7 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
     })
     // the pipe can close before the exit is known. one with no exit to follow is reported anyway
     void connection.closed.then(() => { if (!closing) setTimeout(() => { die(new Error(`${provider} adapter closed its connection`)); proc.kill() }, 3000) })
-    let sessionId: string, takesImages: boolean | undefined
+    let sessionId: string, takesImages: boolean | undefined, wanted = config.effort
     const steerFailed = (error: unknown) => Object.assign(new Error(error instanceof Error ? error.message : String(error)), { steer: true })
     const once = async (params: acp.PromptRequest) => {
         prompts++; unprompted = false
@@ -287,16 +295,21 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
         const setEffort = async () => {
             const effort = options.find(o => o.category === 'thought_level')
             if (effort?.type !== 'select') return
-            const values = choices(effort).map(o => o.value)
-            const supported = values.filter(v => ladder.includes(v))
-            const distance = (v: string) => Math.abs(ladder.indexOf(v) - ladder.indexOf(config.effort))
-            await set(effort.id, values.includes(config.effort) ? config.effort
-                : supported.reduce((a, b) => distance(b) < distance(a) ? b : a))
+            const value = nearestEffort(choices(effort).map(o => o.value), wanted, effort.currentValue)
+            if (value !== undefined && value !== effort.currentValue) await set(effort.id, value)
         }
         const sendModels = () => {
             const option = options.find(o => o.id === 'model')
-            if (option?.type === 'select') io.chat({ t: 'models', models: { current: option.currentValue,
-                list: choices(option).map(({ value, name }) => ({ value, name })) } })
+            if (option?.type !== 'select') return
+            const thought = options.find(o => o.category === 'thought_level')
+            let effort: Effort | undefined
+            if (thought?.type === 'select') {
+                const rank = (value: string) => { const at = ladder.indexOf(value); return at < 0 ? ladder.length : at }
+                effort = { current: thought.currentValue,
+                    list: choices(thought).map(({ value, name }) => ({ value, name })).sort((a, b) => rank(a.value) - rank(b.value)) }
+            }
+            io.chat({ t: 'models', models: { current: option.currentValue,
+                list: choices(option).map(({ value, name }) => ({ value, name })), ...(effort && { effort }) } })
         }
         await setEffort()
         io.chat({ t: 'session', id: sessionId, spec })
@@ -312,6 +325,13 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
                 if (current?.type === 'select' && current.currentValue !== mode && choices(current).some(o => o.value === mode)) await set('mode', mode)
                 await setEffort()
                 io.chat({ t: 'session', id: sessionId, spec: `${provider}/${value}` })
+                sendModels()
+            },
+            effort: async (value: string) => {
+                const option = options.find(o => o.category === 'thought_level')
+                if (option?.type !== 'select' || !choices(option).some(o => o.value === value)) return
+                await set(option.id, value)
+                wanted = value
                 sendModels()
             },
             stop: () => orDied(remote.notify(acp.methods.agent.session.cancel, { sessionId })),

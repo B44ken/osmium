@@ -177,6 +177,7 @@ const extend: Extend = async (request, url, server) => {
 
 surviveErrors()
 const app = serveAgent({ port, extend,
+    usage: () => usage.snapshot(),
     onUsage: event => usage.record('claude', event.percent, event.resets),
     onTurn: session => { if (/^opencode(\/|$)/.test(session.spec)) usage.turn() },
     // show agents that other agents start, without pulling the user away from their tab
