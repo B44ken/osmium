@@ -136,6 +136,7 @@ test('the picker shows groups, nice names, check on the current model, thinking 
     await ui(selected).toContainText('Opus')
     await ui(selected).toHaveAttribute('aria-selected', 'true')
     await ui(selected).toBeFocused()
+    expect(await selected.evaluate(el => getComputedStyle(el).outlineStyle)).toBe('none')
     const text = await page.locator('.picker').innerText()
     expect(text).not.toContain('claude/opus')
     expect(text).not.toContain('vercel/')
@@ -146,13 +147,19 @@ test('the picker shows groups, nice names, check on the current model, thinking 
     await ui(page.locator('.picker-level.selected')).toHaveText('xhigh')
     await ui(page.locator('.picker-level[aria-pressed=true]')).toHaveText('xhigh')
     // usage bars: the sidebar's own bars, claude and vercel monthly
-    await ui(page.locator('.picker .usage .bar')).toHaveCount(2)
-    await ui(page.locator('.picker .usage .bar span:first-child')).toHaveText(['claude 5h', 'vercel monthly'])
+    await ui(page.locator('.picker .usage .usage-row')).toHaveCount(2)
+    await ui(page.locator('.picker .usage .usage-row span:first-child')).toHaveText(['claude 5h', 'vercel monthly'])
+    expect(await page.locator('.picker .usage .usage-row').first().evaluate(el => { const s = getComputedStyle(el); return { top: s.paddingTop, left: s.paddingLeft, bg: s.backgroundColor } })).toEqual({ top: '0px', left: '0px', bg: 'rgba(0, 0, 0, 0)' })
     // panel above the composer, aligned left, at most 420px wide
     const box = (await page.locator('.picker').boundingBox())!, composer = (await page.locator('.surface.active .composer').boundingBox())!
     expect(box.width).toBeLessThanOrEqual(420)
     expect(Math.abs(box.x - composer.x)).toBeLessThanOrEqual(1)
     expect(box.y + box.height).toBeLessThanOrEqual(composer.y)
+    // as much room under the last bar as the panel has on its sides
+    const padding = await page.locator('.picker').evaluate(el => { const s = getComputedStyle(el); return [parseFloat(s.paddingLeft), parseFloat(s.paddingBottom)] })
+    expect(padding[1]).toBe(padding[0])
+    const lastBar = (await page.locator('.picker .usage .usage-row').last().boundingBox())!
+    expect(box.y + box.height - (lastBar.y + lastBar.height)).toBeLessThanOrEqual(padding[0]! + 2)
     await page.close()
 })
 
@@ -172,6 +179,12 @@ test('keys move through models, type-ahead jumps by name, escape and alt+m close
     await ui(page.getByRole('option', { name: 'GLM 5.4' })).toBeFocused()
     await page.keyboard.press('l')
     await ui(page.getByRole('option', { name: 'GLM 5.4' })).toBeFocused()
+    for (let i = 0; i < 20; i++) {
+        await page.keyboard.press('Tab')
+        if (await page.evaluate(() => document.activeElement?.classList.contains('picker-level'))) break
+    }
+    expect(await page.evaluate(() => document.activeElement?.classList.contains('picker-level'))).toBe(true)
+    expect(await page.locator('.picker-level:focus').evaluate(el => getComputedStyle(el).outlineStyle)).not.toBe('none')
     await page.keyboard.press('Escape')
     await ui(page.locator('.picker')).toHaveCount(0)
     await ui(page.locator('.surface.active textarea')).toBeFocused()
@@ -359,13 +372,42 @@ test('inside the mac app new chat rows are left out when the chat has messages',
 })
 
 test('under 480px the picker becomes a bottom sheet with 44px rows', async () => {
-    const { page } = await pageFor(crypto.randomUUID(), { viewport: { width: 360, height: 800 } })
-    await openPicker(page)
-    const box = (await page.locator('.picker').boundingBox())!
-    expect(Math.round(box.x)).toBe(0)
-    expect(Math.round(box.width)).toBe(360)
-    expect(Math.abs(box.y + box.height - 800)).toBeLessThanOrEqual(1)
-    const row = (await page.locator('.picker-model').first().boundingBox())!
-    expect(row.height).toBeGreaterThanOrEqual(44)
-    await page.close()
+    // all nine token pass models, so the sheet has to scroll to fit
+    const many = new Models({ home, ids: ['deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4.1-flash-1017', 'deepseek/deepseek-v4.1-flash-1214',
+        'zai/glm-5.3', 'zai/glm-5.3-flash', 'zai/glm-5.4', 'moonshotai/kimi-k3', 'moonshotai/kimi-k3.1-pro', 'amazon/ergo-1.0'],
+        env: { AI_GATEWAY_API_KEY: 'test-key' }, fetch: async () => { throw new Error('offline') } })
+    const extra = serveAgent({ port: 0, home, launch, models: many, usage: () => usage })
+    const page = await browser.newPage({ viewport: { width: 360, height: 800 } })
+    try {
+        await page.goto(`${extra.server.url}?${new URLSearchParams({ id: crypto.randomUUID(), cwd: home })}`)
+        await ui(page.locator('.surface.active textarea')).toBeFocused()
+        await openPicker(page)
+        const box = (await page.locator('.picker').boundingBox())!
+        expect(Math.round(box.x)).toBe(0)
+        expect(Math.round(box.width)).toBe(360)
+        expect(Math.abs(box.y + box.height - 800)).toBeLessThanOrEqual(1)
+        expect(box.height).toBeLessThanOrEqual(800 * 0.85 + 0.5)
+        const row = (await page.locator('.picker-model').first().boundingBox())!
+        expect(row.height).toBeGreaterThanOrEqual(44)
+        // only the model list scrolls; thinking and usage stay visible at the bottom
+        const scrolling = await page.locator('.picker').evaluate(el => {
+            const list = el.querySelector('.picker-models') as HTMLElement
+            return { panel: el.scrollHeight <= el.clientHeight + 1, list: list.scrollHeight > list.clientHeight }
+        })
+        expect(scrolling).toEqual({ panel: true, list: true })
+        const levels = await page.locator('.picker-level').evaluateAll(list => list.map(el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } }))
+        expect(levels.every(level => level.y >= 0 && level.y + level.height <= 800)).toBe(true)
+        expect(levels.every(level => level.height >= 44)).toBe(true)
+        expect(Math.max(...levels.map(level => level.width)) - Math.min(...levels.map(level => level.width))).toBeLessThanOrEqual(1)
+        expect(Math.min(...levels.map(level => level.x))).toBeLessThanOrEqual(box.x + 14)
+        expect(Math.max(...levels.map(level => level.x + level.width))).toBeGreaterThanOrEqual(box.x + box.width - 14)
+        const last = (await page.locator('.picker .usage .usage-row').last().boundingBox())!
+        expect(last.y + last.height).toBeLessThanOrEqual(800)
+        const padding = await page.locator('.picker').evaluate(el => { const s = getComputedStyle(el); return [parseFloat(s.paddingLeft), parseFloat(s.paddingBottom)] })
+        expect(padding[1]).toBeGreaterThanOrEqual(padding[0])
+        expect(800 - (last.y + last.height)).toBeGreaterThanOrEqual(padding[0]! - 1)
+    } finally {
+        await page.close()
+        await extra.stop()
+    }
 })

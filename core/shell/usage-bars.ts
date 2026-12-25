@@ -12,10 +12,10 @@ export const resetText = (resets: number, now = Date.now()) => `resets ${resets 
 export const tone = (percent: number) => percent >= 95 ? 'hot' : percent >= 80 ? 'warn' : ''
 
 const css = `.usage { display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; padding: 0 12px 12px; }
-.usage .bar { display: flex; flex-direction: column; gap: 4px; font-size: 11px; line-height: 1.25; color: #ffffffb3; }
-.usage .bar > div { display: flex; justify-content: space-between; gap: 8px; }
-.usage .bar span { white-space: nowrap; }
-.usage .bar span:last-child { color: #ffffff80; }
+.usage .usage-row { display: flex; flex-direction: column; gap: 4px; font-size: 11px; line-height: 1.25; color: #ffffffb3; }
+.usage .usage-row > div { display: flex; justify-content: space-between; gap: 8px; }
+.usage .usage-row span { white-space: nowrap; }
+.usage .usage-row span:last-child { color: #ffffff80; }
 .usage .track { height: 4px; border-radius: 2px; background: #ffffff1a; overflow: hidden; }
 .usage .fill { height: 100%; border-radius: inherit; background: #61afef; }
 .usage .fill.warn { background: #d19a66; }
@@ -47,7 +47,7 @@ export function usageView(): UsageView {
             if (!value || !Number.isFinite(value.percent) || !Number.isFinite(value.resets) || value.resets <= now) continue
             next = Math.min(next, value.resets)
             const row = document.createElement('div'), line = document.createElement('div'), track = document.createElement('div')
-            row.className = 'bar'; row.dataset.provider = provider
+            row.className = 'usage-row'; row.dataset.provider = provider
             const name = document.createElement('span'), detail = document.createElement('span')
             name.textContent = labels[provider]
             detail.textContent = `${percentText(value.percent)} · ${resetText(value.resets, now)}`
