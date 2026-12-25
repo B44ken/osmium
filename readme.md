@@ -29,7 +29,7 @@ curl $something | install.sh
 
 **closing and quitting**
 
-closing a window stops nothing, and neither does a reload or a lost connection: agents and terminals keep going, and their tabs are back in the next window. closing a tab stops what is in it. quitting stops everything, and keeps the tabs for next time.
+quitting stops everything and keeps the tabs for next time, and the next open runs the newest code. on windows `alt+f4` and the window's x quit too. a reload, a lost connection or closing osmium on your phone stops nothing. closing a tab stops what is in it.
 
 **from the terminal**
 

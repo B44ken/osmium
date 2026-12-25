@@ -3,6 +3,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Net;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -49,7 +50,7 @@ static class Osmium
                 string[] settings = url != null
                     ? new string[] { url, (width > 0 ? width : 900).ToString(), (height > 0 ? height : 600).ToString() }
                     : StartServer();
-                Application.Run(new Window(settings, address));
+                Application.Run(new Window(settings, address, url == null));
             }
             catch (Exception error) { MessageBox.Show(error.Message, "Osmium", MessageBoxButtons.OK, MessageBoxIcon.Error); }
         }
@@ -104,12 +105,37 @@ static class Osmium
         }
     }
 
+    static void Quit(string address)
+    {
+        try
+        {
+            var request = (HttpWebRequest)WebRequest.Create(address.Replace("localhost", "127.0.0.1") + "quit");
+            request.Method = "POST"; request.ContentLength = 0; request.Proxy = null; request.Timeout = 3000;
+            request.GetResponse().Close();
+        }
+        catch { } // already gone
+    }
+
+    // a changed window is built on the way out, so the next open has it
+    static void Rebuild()
+    {
+        try
+        {
+            string win = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..")), script = Path.Combine(win, "build.ps1");
+            DateTime built = File.GetLastWriteTimeUtc(Path.Combine(win, "build", "Osmium.exe"));
+            if (File.GetLastWriteTimeUtc(Path.Combine(win, "Osmium.cs")) <= built && File.GetLastWriteTimeUtc(script) <= built) return;
+            Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\"") { UseShellExecute = false, CreateNoWindow = true });
+        }
+        catch { }
+    }
+
     class Window : Form
     {
         readonly WebView2 web = new WebView2();
         readonly string file;
+        bool told; // the server is already quitting
 
-        public Window(string[] settings, string address)
+        public Window(string[] settings, string address, bool local)
         {
             file = Key(address);
             var background = Color.FromArgb(0x30, 0x31, 0x33);
@@ -123,6 +149,13 @@ static class Osmium
             int dark = 1; DwmSetWindowAttribute(Handle, 20, ref dark, 4);
             try { File.WriteAllText(file, Handle.ToInt64().ToString()); } catch { }   // handle made above
             FormClosed += delegate { try { if (File.Exists(file)) File.Delete(file); } catch { } };
+            // alt+f4 and the x quit osmium, as alt+q does. a window on another pc's osmium only closes
+            if (local) FormClosed += (sender, e) =>
+            {
+                if (e.CloseReason == CloseReason.WindowsShutDown) return;
+                if (!told) Quit(address);
+                Rebuild();
+            };
             web.Dock = DockStyle.Fill;
             web.DefaultBackgroundColor = background;
             Controls.Add(web);
@@ -137,7 +170,7 @@ static class Osmium
                     core.Settings.IsStatusBarEnabled = false;
                     core.DocumentTitleChanged += delegate { Text = core.DocumentTitle; };
                     // the page calls window.close() when the server says it is quitting; leave no reconnect behind
-                    core.WindowCloseRequested += delegate { Close(); };
+                    core.WindowCloseRequested += delegate { told = true; Close(); };
                     core.NewWindowRequested += (sender, e) =>
                     {
                         e.Handled = true;
