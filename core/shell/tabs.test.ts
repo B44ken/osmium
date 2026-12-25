@@ -1370,3 +1370,91 @@ test("a reload of a window showing a working agent adds no tabs", async () => {
         clean(home)
     }
 }, 30_000)
+
+test("a page's start message opens a new chat in a new tab with that spec", async () => {
+    const port = await freePort(), home = newHome()
+    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined
+    try {
+        proc = await startServer(port, home, fixtureEnv)
+        page = await openPage(port)
+        await ui(page.locator(".term")).toHaveCount(1)
+        await newTab(page, "agent")
+        const firstId = (await activeId(page))!
+        const frame = page.frameLocator(".view.active iframe")
+        const box = frame.getByRole("textbox", { name: "message" })
+        await ui(box).toBeVisible()
+        await box.fill("hello")
+        await box.press("Enter")
+        await ui(frame.locator(".assistant").last()).toHaveText("finished")
+        await box.press("Alt+KeyM")
+        await ui(frame.locator(".picker")).toBeVisible()
+        await frame.getByRole("option").filter({ hasText: "Sonnet" }).click()
+
+        await ui.poll(() => page!.locator(".view").count(), { timeout: 8000 }).toBe(3)
+        const secondId = (await activeId(page))!
+        expect(secondId).not.toBe(firstId)
+        const src = await page.locator(".view.active iframe").getAttribute("src")
+        expect(new URL(src!, base(port)).searchParams.get("spec")).toBe("claude/sonnet")
+        await ui.poll(async () => {
+            const agents = (await agentCall(port, { action: "list" })).agents as any[]
+            return agents.some(agent => agent.model === "claude/sonnet" && agent.cwd === home)
+        }, { timeout: 8000 }).toBe(true)
+
+        // the new chat is a normal tab of this window: working keeps it and ensureTabs adds nothing
+        const next = page.frameLocator(".view.active iframe").getByRole("textbox", { name: "message" })
+        await next.fill("wait")
+        await next.press("Enter")
+        await ui(page.frameLocator(".view.active iframe").locator(".assistant")).toHaveText("working")
+        await sleep(500)
+        expect(await page.locator(".view").count()).toBe(3)
+        expect((await iframeIds(page)).filter(id => id === secondId)).toHaveLength(1)
+        expect((await tabRows(page)).filter(row => row.tab === secondId)).toHaveLength(1)
+    } finally {
+        if (page) await page.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 40_000)
+
+test("switching an empty chat to another provider keeps its tab and keeps working", async () => {
+    const port = await freePort(), home = newHome()
+    let proc: ReturnType<typeof Bun.spawn> | undefined, page: Page | undefined
+    try {
+        proc = await startServer(port, home, fixtureEnv)
+        page = await openPage(port)
+        await ui(page.locator(".term")).toHaveCount(1)
+        await newTab(page, "agent")
+        const id = (await activeId(page))!
+        const frame = page.frameLocator(".view.active iframe")
+        const box = frame.getByRole("textbox", { name: "message" })
+        await ui(box).toBeVisible()
+        await waitLayout(home, port, layout => layout.tabs.some(tab => tab.id === id))
+
+        await box.press("Alt+KeyM")
+        await ui(frame.locator(".picker")).toBeVisible()
+        await frame.getByRole("option").filter({ hasText: "Sonnet" }).click()
+        const running = () => fetch(`${base(port)}/running`).then(r => r.json()) as Promise<any[]>
+        await ui.poll(async () => (await running()).find(agent => agent.id === id)?.model, { timeout: 8000 }).toBe("claude/sonnet")
+
+        // same tab, same window, still live and connected to the fresh session
+        expect(await page.locator(".view").count()).toBe(2)
+        expect(await activeId(page)).toBe(id)
+        expect((await iframeIds(page)).filter(other => other === id)).toHaveLength(1)
+        expect((await tabRows(page)).filter(row => row.tab === id)).toHaveLength(1)
+        const next = frame.getByRole("textbox", { name: "message" })
+        await next.fill("wait")
+        await next.press("Enter")
+        await ui(frame.locator(".assistant")).toHaveText("working")
+        await sleep(500)
+        expect(await page.locator(".view").count()).toBe(2)
+        expect(await activeId(page)).toBe(id)
+        expect((await iframeIds(page)).filter(other => other === id)).toHaveLength(1)
+        expect((await tabRows(page)).filter(row => row.tab === id)).toHaveLength(1)
+        const now = (await running()).find(agent => agent.id === id)
+        expect(now).toMatchObject({ id, model: "claude/sonnet", busy: true })
+    } finally {
+        if (page) await page.close().catch(() => {})
+        if (proc) await stopServer(proc, port)
+        clean(home)
+    }
+}, 40_000)

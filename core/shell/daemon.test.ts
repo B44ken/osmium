@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setPassword, updateStore } from '../remote/password'
 import { supervise } from './daemon'
 import { always, connect } from './open'
 
@@ -183,3 +184,83 @@ test('osm connect tunnels an ssh host with a stand-in ssh, opens a window and en
         cleanup(dir)
     }
 }, 30_000)
+
+test('remote restores after the supervisor restarts a crashed server, and quit stops its door and tunnel', async () => {
+    let port = 0
+    for (;;) {
+        port = await freePort()
+        try {
+            const probe = Bun.serve({ port: port + 3, hostname: '127.0.0.1', fetch: () => new Response('') })
+            await probe.stop(true)
+            break
+        } catch {}
+    }
+    const dir = tempDir(), bin = join(dir, 'bin'), log = join(dir, 'tailscale.log')
+    const pids: number[] = []
+    let running: Promise<number> | undefined
+    try {
+        mkdirSync(join(dir, '.osm'), { recursive: true })
+        mkdirSync(bin, { recursive: true })
+        writeFileSync(join(dir, '.osm', 'osm.yaml'), "remote:\n  tunnel: 'tailscale'\n  host: ''\nagent:\n  loop: 0\n")
+        writeFileSync(join(bin, 'tailscale.cmd'), [
+            '@echo off',
+            'echo %*>>"%FAKE_TAILSCALE_LOG%"',
+            'if "%~1"=="status" (',
+            '  echo {"Self":{"DNSName":"fake.ts.net."}}',
+            '  exit /b 0',
+            ')',
+            'exit /b 0',
+            '',
+        ].join('\r\n'))
+        await setPassword(dir, 'correct horse battery')
+        await updateStore(dir, store => { store.enabled = true })
+
+        const env = {
+            ...process.env, OSM_PORT: String(port), USERPROFILE: dir, HOME: dir,
+            [Object.keys(process.env).find(key => key.toUpperCase() === 'PATH') ?? 'PATH']: `${bin};${process.env.PATH ?? process.env.Path ?? ''}`,
+            FAKE_TAILSCALE_LOG: log,
+        }
+        running = supervise(join(import.meta.dir, 'server.ts'), {
+            env, onServer: proc => pids.push(proc.pid), stdout: 'ignore', stderr: 'ignore',
+        })
+        expect(await waitFor(async () => (await health(port)).status === 200, 25_000)).toBe(true)
+        const door = () => fetch(`http://127.0.0.1:${port + 3}/`, { signal: AbortSignal.timeout(500) }).then(r => r.status, () => 0)
+        const remoteState = async () => {
+            try {
+                const body = await fetch(`http://127.0.0.1:${port}/remote`, { method: 'POST', body: JSON.stringify({ cmd: 'status' }), signal: AbortSignal.timeout(1000) }).then(r => r.json()) as any
+                return body?.state
+            } catch { return undefined }
+        }
+        expect(await waitFor(async () => {
+            const state = await remoteState()
+            return state?.on === true && state?.address === 'https://fake.ts.net'
+        }, 15_000)).toBe(true)
+        expect(await door()).toBe(200)
+        const calls = () => readFileSync(log, 'utf8').split(/\r?\n/).filter(Boolean)
+        expect(calls().filter(line => line.startsWith(`serve --bg --https=443 http://127.0.0.1:${port + 3}`))).toHaveLength(1)
+
+        // the supervisor restarts a crashed server; the new process restores remote access by itself
+        const before = await health(port)
+        if (process.platform === 'win32') await Bun.spawn(['taskkill', '/F', '/PID', String(pids[0])], { stdout: 'ignore', stderr: 'ignore' }).exited
+        else process.kill(pids[0]!, 'SIGKILL')
+        expect(await waitFor(async () => { const now = await health(port); return now.status === 200 && now.started !== before.started }, 20_000)).toBe(true)
+        expect(await waitFor(async () => {
+            const state = await remoteState()
+            return state?.on === true && state?.address === 'https://fake.ts.net'
+        }, 15_000)).toBe(true)
+        expect(await door()).toBe(200)
+        expect(calls().filter(line => line.startsWith(`serve --bg --https=443 http://127.0.0.1:${port + 3}`))).toHaveLength(2)
+
+        // quitting stops the door and the tunnel (tailscale serve off), and ends the supervisor
+        await fetch(`http://127.0.0.1:${port}/quit`, { method: 'POST' })
+        expect(await running).toBe(0)
+        running = undefined
+        expect(await waitFor(async () => await door() === 0, 5000)).toBe(true)
+        expect(await waitFor(() => calls().some(line => line === 'serve --bg --https=443 off'), 5000)).toBe(true)
+    } finally {
+        await fetch(`http://127.0.0.1:${port}/quit`, { method: 'POST' }).catch(() => {})
+        for (const pid of pids) { try { process.kill(pid) } catch {} }
+        await running?.catch(() => {})
+        cleanup(dir)
+    }
+}, 50_000)

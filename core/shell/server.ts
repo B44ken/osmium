@@ -139,7 +139,8 @@ const quit = () => {
     // pages close their windows when the server says it is quitting
     for (const page of pages) { try { page.send(JSON.stringify({ quit: true })) } catch {} }
     stopAllTerms(1012, 'server stopping')
-    setTimeout(() => void app.stop().finally(() => process.exit(0)), 150)
+    const shutdown = async () => { try { await remote.stop() } catch {}; await app.stop() }
+    setTimeout(() => void shutdown().finally(() => process.exit(0)), 150)
 }
 
 // a working agent always gets a background tab in the newest connected window of each kind that does not show it
