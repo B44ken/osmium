@@ -1,0 +1,217 @@
+// passwords, sessions and devices for the remote door. only the hash of each session token is kept.
+import { mkdir } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { atomicWrite } from '../agent/web/chats'
+
+export type Device = { hash: string; created: number; lastUsed: number; label: string }
+export type Store = { password?: string; token?: string; enabled?: boolean; devices?: Device[] }
+
+export const SESSION_DAYS = 90
+export const SESSION_MS = SESSION_DAYS * 24 * 60 * 60 * 1000
+export const COOKIE = '__Host-osmium'
+export const LOCAL_COOKIE = 'osmium_session'
+export const MAX_AGE = SESSION_DAYS * 24 * 60 * 60
+
+export const storeFile = (home = homedir()) => join(home, '.osm', 'remote.json')
+export const readStore = (home = homedir()): Store => {
+    try { return JSON.parse(readFileSync(storeFile(home), 'utf8')) ?? {} } catch { return {} }
+}
+
+const queues = new Map<string, Promise<void>>()
+export async function writeStore(home: string, store: Store) {
+    const path = storeFile(home)
+    const previous = queues.get(path) ?? Promise.resolve()
+    const next = previous.catch(() => {}).then(async () => {
+        await mkdir(dirname(path), { recursive: true })
+        await atomicWrite(path, JSON.stringify(store, null, 2))
+    })
+    queues.set(path, next)
+    await next
+}
+export async function updateStore(home: string, change: (store: Store) => void | Promise<void>) {
+    const store = readStore(home)
+    await change(store)
+    await writeStore(home, store)
+    return store
+}
+
+export function generatePassword() {
+    return randomBytes(18).toString('base64url')
+}
+
+export async function hashPassword(password: string) {
+    if (typeof password !== 'string' || Array.from(password).length < 10) throw new Error('password must be at least 10 characters')
+    return Bun.password.hash(password, { algorithm: 'argon2id' })
+}
+
+export async function verifyPassword(hash: string, password: string) {
+    if (!hash || typeof password !== 'string') return false
+    try { return await Bun.password.verify(password, hash) } catch { return false }
+}
+
+// a new password signs every device out
+export async function setPassword(home: string, password: string) {
+    const hash = await hashPassword(password)
+    const store = readStore(home)
+    store.password = hash
+    store.devices = []
+    await writeStore(home, store)
+    return hash
+}
+
+export const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex')
+
+export function deviceLabel(ua = '') {
+    const os = /iPhone|iPad|iPod/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac OS X|Macintosh/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : ''
+    const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : /curl\//i.test(ua) ? 'curl' : ''
+    if (browser && os) return `${browser} on ${os}`
+    return browser || os || (ua.trim().slice(0, 32) || 'unknown device')
+}
+
+export async function createDevice(home: string, ua = '', now = Date.now()) {
+    const token = randomBytes(32).toString('base64url')
+    const device: Device = { hash: tokenHash(token), created: now, lastUsed: now, label: deviceLabel(ua) }
+    await updateStore(home, store => { (store.devices ??= []).push(device) })
+    return { token, device }
+}
+
+export function listDevices(home: string) {
+    return [...(readStore(home).devices ?? [])].sort((a, b) => a.created - b.created)
+}
+
+export async function revokeDevice(home: string, number: number) {
+    const devices = listDevices(home)
+    if (!Number.isInteger(number) || number < 1 || number > devices.length) return undefined
+    const removed = devices[number - 1]!
+    const store = readStore(home)
+    store.devices = (store.devices ?? []).filter(device => device.hash !== removed.hash)
+    await writeStore(home, store)
+    return removed
+}
+
+export async function revokeAllDevices(home: string) {
+    await updateStore(home, store => { store.devices = [] })
+}
+
+export function isLocalHost(host: string) {
+    let name = host.trim().toLowerCase()
+    if (name.startsWith('[')) name = name.slice(0, name.indexOf(']') + 1)
+    else if (name.includes(':') && name.indexOf(':') === name.lastIndexOf(':')) name = name.slice(0, name.indexOf(':'))
+    return name === 'localhost' || name === '127.0.0.1' || name === '[::1]' || name === '::1'
+}
+
+// __Host- needs Secure, which plain http localhost does not have
+export const cookieName = (host: string) => isLocalHost(host) ? LOCAL_COOKIE : COOKIE
+
+export function sessionCookie(host: string, token: string) {
+    const parts = [`${cookieName(host)}=${token}`, 'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${MAX_AGE}`]
+    if (!isLocalHost(host)) parts.push('Secure')
+    return parts.join('; ')
+}
+
+export function cookieToken(header: string | null | undefined, host: string) {
+    if (!header) return undefined
+    const name = cookieName(host)
+    let found: string | undefined
+    for (const part of header.split(';')) {
+        const at = part.indexOf('=')
+        if (at < 0 || part.slice(0, at).trim() !== name) continue
+        const value = part.slice(at + 1).trim()
+        found = value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value
+    }
+    return found || undefined
+}
+
+// compares every stored hash in constant time, so timing says nothing about which devices exist
+export function findDevice(store: Store, token: string, now = Date.now()) {
+    if (!token) return undefined
+    const wanted = Buffer.from(tokenHash(token), 'hex')
+    let found: Device | undefined
+    for (const device of store.devices ?? []) {
+        const have = Buffer.from(device.hash, 'hex')
+        if (have.length === wanted.length && timingSafeEqual(have, wanted)) found = device
+    }
+    if (!found || now - found.lastUsed > SESSION_MS) return undefined
+    return found
+}
+
+// reads the store every time, so a revoked device or changed password stops working at once
+export async function authenticate(home: string, cookieHeader: string | null | undefined, host: string, now = Date.now(), touchEvery = 60_000) {
+    const token = cookieToken(cookieHeader, host)
+    if (!token) return undefined
+    const store = readStore(home)
+    const device = findDevice(store, token, now)
+    if (!device) return undefined
+    if (now - device.lastUsed >= touchEvery) {
+        const fresh = readStore(home)
+        const again = findDevice(fresh, token, now)
+        if (!again) return undefined
+        again.lastUsed = now
+        await writeStore(home, fresh)
+    }
+    return { device, token, store }
+}
+
+export function safeNext(value: unknown): string {
+    if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return '/'
+    if (/[\\\x00-\x1f\x7f]/.test(value)) return '/'
+    let url: URL
+    try { url = new URL(value, 'https://osmium.invalid') } catch { return '/' }
+    if (url.origin !== 'https://osmium.invalid') return '/'
+    let decoded = ''
+    try { decoded = decodeURIComponent(url.pathname) } catch { return '/' }
+    if (decoded.startsWith('//') || decoded.includes('\\')) return '/'
+    return url.pathname + url.search + url.hash
+}
+
+const escapeHtml = (text: string) => text.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
+
+export function signInPage({ next = '/', error = '' }: { next?: string; error?: string } = {}) {
+    return `<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><meta name=color-scheme content=dark><title>osmium</title><style>
+*{box-sizing:border-box}html,body{margin:0;min-height:100%}body{background:#282c34;color:#abb2bf;font:16px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;display:grid;place-items:center;padding:16px;min-height:100vh}
+form{width:100%;max-width:340px}h1{font-size:15px;font-weight:600;letter-spacing:.04em;text-transform:lowercase;margin:0 0 16px;color:#dcdfe4}
+input[type=password]{width:100%;padding:12px 14px;border-radius:10px;border:1px solid #3e4451;background:#1e2127;color:#dcdfe4;font:inherit;font-size:16px;outline:none}
+input[type=password]:focus{border-color:#528bff}button{width:100%;margin-top:12px;padding:12px;border:0;border-radius:10px;background:#528bff;color:#fff;font:inherit;font-weight:600;cursor:pointer}
+button:hover{background:#61afef}.error{color:#e06c75;font-size:14px;margin:0 0 12px}
+</style>
+<form method=post action=/login><h1>osmium</h1>${error ? `<p class=error role=alert>${escapeHtml(error)}</p>` : ''}<input type=password name=password autocomplete=current-password required autofocus aria-label=password><input type=hidden name=next value="${escapeHtml(next)}"><button type=submit>unlock</button></form>`
+}
+
+// serializes password checks: one at a time, 1s after a wrong one, doubling to 30s after ten in a row.
+export class PasswordGate {
+    private pending = 0
+    private active = false
+    private failures = 0
+    private tail: Promise<void> = Promise.resolve()
+    constructor(private wait: (ms: number) => Promise<void> = ms => Bun.sleep(ms), private unit = 1000) {}
+
+    get waiting() { return Math.max(0, this.pending - 1) }
+
+    async attempt(verify: () => Promise<boolean>): Promise<{ ok: boolean } | { busy: true }> {
+        // the queue holds the one being checked plus up to five waiting; a sixth waiter is refused
+        if (this.pending >= 6) return { busy: true }
+        this.pending++
+        let release!: () => void
+        const mine = new Promise<void>(resolve => { release = resolve })
+        const previous = this.tail
+        this.tail = previous.then(() => mine)
+        try {
+            await previous
+            this.active = true
+            let ok = false
+            try { ok = await verify() } catch { ok = false }
+            if (ok) { this.failures = 0; return { ok: true } }
+            this.failures++
+            const seconds = this.failures > 10 ? Math.min(30, 2 ** (this.failures - 10)) : 1
+            await this.wait(this.unit * seconds)
+            return { ok: false }
+        } finally {
+            this.active = false
+            this.pending--
+            release()
+        }
+    }
+}

@@ -19,3 +19,6 @@ agent:
   effort: 'xhigh'
   model: 'claude/opus'
   loop: 10
+remote:
+  tunnel: 'quick'
+  host: ''

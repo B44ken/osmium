@@ -64,6 +64,31 @@ curl localhost:7222/agents -d '{"action":"rename","name":"luna","text":"Docs"}' 
 curl localhost:7222/agents -d '{"action":"end_loop","name":"luna"}'                             # end its loop
 ```
 
+**from your phone**
+
+the app stays local on port 7222 with no password. for your phone, remote access opens a second port (7225) behind a password and puts a tunnel in front of it:
+
+```bash
+osm password        # set one: asked twice, never echoed. empty generates one and shows it once
+osm remote on       # start the door and tunnel, wait for the address, print it with a QR code
+osm remote          # is it on? which address?
+osm devices         # devices signed in
+osm devices rm 1    # sign one out and close its sockets at once
+osm remote off      # stop the tunnel and the door
+```
+
+pick the tunnel in `~/.osm/osm.yaml`:
+
+```yaml
+remote:
+  tunnel: 'quick' # cloudflared quick tunnel: no account, new address each start
+  host: ''
+```
+
+`cloudflare` runs a named tunnel in your own domain (`osm remote token` saves its token without echoing it, and `host` is its address). `tailscale` runs `tailscale serve` to the door, reachable only from your own devices, and undoes it on off. `none` runs only the door, for a tunnel you already have. cloudflared is taken from PATH or downloaded to `~/.osm/bin` on the first `osm remote on`.
+
+only the phone's install files (`/manifest.webmanifest`, `/sw.js`, the icons) load without signing in; nothing private does. changing the password signs every device out. while remote is on, the PC stays awake (the screen may still turn off).
+
 **settings**
 
 edit `~/.osm/osm.yaml` to change these. for example:
