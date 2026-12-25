@@ -884,7 +884,8 @@ const texts = (messages?: { text: string }[]) => messages?.map(m => m.text)
 
 test('queued messages are kept when the agent exits, and sent when the chat is reopened', async () => {
     const { page, id } = await pageFor()
-    const session = await app.sessions.get(id)!, queued = page.locator('.queued')
+    await ui.poll(() => app.sessions.has(id)).toBe(true)
+    const session = (await app.sessions.get(id))!, queued = page.locator('.queued')
     await say(page, 'wait')
     await ui(page.locator('.assistant')).toHaveText('working')
     await queueSay(page, 'one')

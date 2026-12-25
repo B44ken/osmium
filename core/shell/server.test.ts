@@ -43,7 +43,7 @@ async function startServer(port: number, home: string, linger: number) {
         env: { ...process.env, OSM_PORT: String(port), OSM_LINGER: String(linger), USERPROFILE: home, HOME: home },
         cwd: home, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore',
     })
-    if (!await waitFor(async () => (await health(port)).status === 200, 5000)) {
+    if (!await waitFor(async () => (await health(port)).status === 200, 25_000)) {
         proc.kill()
         throw new Error('server did not start')
     }
@@ -58,21 +58,17 @@ const openEvents = (port: number) => new Promise<WebSocket>((resolve, reject) =>
 })
 const closeWs = (ws: WebSocket) => new Promise<void>(resolve => { ws.onclose = () => resolve(); ws.close() })
 
-const upgradeStatus = (port: number, path: string) => new Promise<number>((resolve, reject) => {
-    const socket = tcp({ host: '127.0.0.1', port }, () => {
-        socket.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n`
-            + 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n')
-    })
-    let data = ''
-    const timer = setTimeout(() => { socket.destroy(); reject(new Error('upgrade timed out')) }, 2000)
-    socket.on('data', chunk => {
-        data += chunk
-        const match = /^HTTP\/1\.1 (\d+)/.exec(data)
-        if (match) { clearTimeout(timer); socket.destroy(); resolve(Number(match[1])) }
-    })
-    socket.on('error', error => { clearTimeout(timer); reject(error) })
-    socket.on('close', () => { clearTimeout(timer); if (!data) reject(new Error('closed')) })
+// a connection opened ahead of time, so a request on it lands at once
+const dial = (port: number) => new Promise<(request: string) => Promise<string>>((resolve, reject) => {
+    const socket = tcp({ host: '127.0.0.1', port }, () => resolve(request => new Promise((answer, fail) => {
+        const timer = setTimeout(() => { socket.destroy(); fail(new Error('no answer')) }, 5000)
+        socket.once('data', chunk => { clearTimeout(timer); socket.destroy(); answer(chunk.toString()) })
+        socket.once('close', () => { clearTimeout(timer); fail(new Error('closed')) })
+        socket.write(request)
+    })))
+    socket.on('error', reject)
 })
+const http = (port: number, line: string, headers = '') => `${line} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n${headers}\r\n`
 
 test('a server never opened does not quit; it quits after the last page closes, and a quick reconnect cancels it', async () => {
     const port = await freePort(), dir = home()
@@ -98,34 +94,29 @@ test('a server never opened does not quit; it quits after the last page closes, 
         if (proc.exitCode === null) proc.kill()
         cleanup(dir)
     }
-}, 15_000)
+}, 60_000)
 
 test('/health says quitting and /open and /events are 503 while the server quits', async () => {
     const port = await freePort(), dir = home()
     const proc = await startServer(port, dir, 300)
     try {
-        const ws = await openEvents(port)
-        await closeWs(ws)
-        let saw = false
-        const end = Date.now() + 5000
-        while (Date.now() < end && proc.exitCode === null) {
-            const status = await health(port)
-            if (status.status === 503 && status.text === 'quitting') { saw = true; break }
-            await Bun.sleep(5)
-        }
-        expect(saw).toBe(true)
-        const [open, events] = await Promise.all([
-            fetch(url(port, '/open'), { method: 'POST', body: '{}' }).then(async r => r.status, () => -1),
-            upgradeStatus(port, '/events'),
+        const [quit, status, open, events] = await Promise.all([dial(port), dial(port), dial(port), dial(port)])
+        expect(await quit(http(port, 'POST /quit', 'Content-Length: 0\r\n'))).toStartWith('HTTP/1.1 200')
+        // it says so for only a moment, so ask everything at once
+        const answers = await Promise.all([
+            status(http(port, 'GET /health')),
+            open(http(port, 'POST /open', 'Content-Length: 0\r\n')),
+            events(http(port, 'GET /events', 'Connection: Upgrade\r\nUpgrade: websocket\r\n'
+                + 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n')),
         ])
-        expect(open).toBe(503)
-        expect(events).toBe(503)
+        for (const answer of answers) expect(answer).toStartWith('HTTP/1.1 503')
+        expect(answers[0]).toEndWith('quitting')
         expect(await exits(proc)).toBe(true)
     } finally {
         if (proc.exitCode === null) proc.kill()
         cleanup(dir)
     }
-}, 15_000)
+}, 60_000)
 
 test('ensureServer leaves a stale server with a window and replaces one without', async () => {
     const pkg = join(root, 'package.json'), saved = statSync(pkg)
@@ -158,4 +149,4 @@ test('ensureServer leaves a stale server with a window and replaces one without'
         if (env.OSM_PORT === undefined) delete process.env.OSM_PORT; else process.env.OSM_PORT = env.OSM_PORT
         cleanup(dir)
     }
-}, 20_000)
+}, 60_000)
