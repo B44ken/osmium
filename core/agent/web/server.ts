@@ -148,7 +148,9 @@ export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent
             // a page leaving stops nothing: only closing its tab (DELETE /session) does
             close(client: any) {
                 if (client.data.handler) return client.data.handler.close?.(client)
-                client.data.session.clients.delete(client)
+                const session = client.data.session
+                session.clients.delete(client)
+                session.detach(client)
             },
         },
     })

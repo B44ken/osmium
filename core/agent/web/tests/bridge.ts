@@ -34,7 +34,17 @@ process.on('message', async (message: msgIn) => {
             : block.type === 'image' ? `${block.mimeType} ${block.data}` : block.type)
         delta(JSON.stringify(blocks.filter(Boolean))); end(); return
     }
-    switch (message.text.replace(/^<osmium>.*?<\/osmium>\n\n/s, '')) {
+    const text = message.text.replace(/^<osmium>.*?<\/osmium>\n\n/s, '')
+    if (/^stream(\s|$)/.test(text)) {
+        // normal streaming speed: one small piece every ~40ms (25/s), e.g. "stream 500 40" for 20 seconds
+        const [, count = '500', gap = '40'] = text.split(/\s+/)
+        for (let i = 0; i < Number(count); i++) {
+            delta(i % 25 === 0 ? `\n**part ${i}** ` : `token${i} `)
+            await Bun.sleep(Number(gap))
+        }
+        end(); return
+    }
+    switch (text) {
         case 'show me how the agent works':
             delta('the agent streams **responses** and `tool calls`.\nhere is a [link](https://example.com).\n\n# heading\n- first item\n- second item')
             emit({ t: 'tool', name: 'Read', input: { path: '/Users/brad/git/osmium/core/agent/index.ts' } })

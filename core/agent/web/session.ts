@@ -3,11 +3,13 @@ import type { msgIn, msgOut, Picture, Usage } from "../proto"
 import type { Agent, Launch } from "../launch"
 import { load } from "../../config"
 import { Chats, toolLine } from "./chats"
-import type { Command, Row, State } from "./state"
+import { sameRow, type Command, type Row, type State } from "./state"
 import { primer } from "./peers"
 
 export type Client = ServerWebSocket<{ session: Session; viewing: boolean; drafting?: boolean }>
 const slash = ({ from, text }: State['queued'][number]) => !from && text.startsWith('/')
+type Sent = { rows?: Row[], head: string, lastSent: number, timer?: ReturnType<typeof setTimeout> }
+const copyRows = (rows: Row[]) => rows.map(row => ({ ...row, ...(row.images ? { images: [...row.images] } : {}) }))
 export class Session {
     state: State
     session = ''
@@ -27,6 +29,7 @@ export class Session {
     private url = ''
     private primed = false
     private timer?: ReturnType<typeof setTimeout>
+    private sent = new Map<Client, Sent>()
 
     // wait is the minutes of quiet after which a looping agent is woken, 0 for never
     constructor(readonly id: string, readonly cwd: string, readonly chats: Chats, readonly name = 'agent', private wait = load().agent.loop, parent?: string,
@@ -63,7 +66,60 @@ export class Session {
     }
 
     row(kind: Row['kind'], text: string, id: string = crypto.randomUUID(), images?: string[]) { this.state.rows.push({ id, kind, text, images }) }
-    publish() { for (const client of this.clients) client.send(JSON.stringify(this.state)) }
+
+    // the first message on a socket is the full state; later ones are the state without rows plus the changed rows, joined while text streams
+    publish(piece = false) {
+        const now = Date.now()
+        for (const client of this.clients) {
+            let meta = this.sent.get(client)
+            if (!meta) { meta = { head: '', lastSent: 0 }; this.sent.set(client, meta) }
+            if (!meta.rows) {
+                if (meta.timer) { clearTimeout(meta.timer); meta.timer = undefined }
+                this.push(client, meta, true, now)
+                continue
+            }
+            if (piece) {
+                if (meta.timer) continue
+                const wait = meta.lastSent + (client.data.viewing ? 50 : 1000) - now
+                if (wait <= 0) this.push(client, meta, false, now)
+                else meta.timer = setTimeout(() => {
+                    meta.timer = undefined
+                    if (!this.clients.has(client)) { this.sent.delete(client); return }
+                    this.push(client, meta, false, Date.now())
+                }, wait)
+                continue
+            }
+            // not a text piece: go out at once, together with what was waiting
+            if (meta.timer) { clearTimeout(meta.timer); meta.timer = undefined }
+            this.push(client, meta, false, now)
+        }
+    }
+
+    private push(client: Client, meta: Sent, full: boolean, now: number) {
+        const { rows, ...rest } = this.state
+        const head = JSON.stringify(rest)
+        let payload: string
+        if (full) payload = JSON.stringify(this.state)
+        else {
+            const sent = meta.rows!
+            let from = 0
+            const max = Math.min(sent.length, rows.length)
+            while (from < max && sameRow(sent[from], rows[from])) from++
+            const tail = rows.slice(from)
+            if (from === sent.length && tail.length === 0 && head === meta.head) return
+            payload = head.slice(0, -1) + ',"from":' + from + ',"tail":' + JSON.stringify(tail) + '}'
+        }
+        try { client.send(payload) } catch { return }
+        meta.rows = copyRows(rows)
+        meta.head = head
+        meta.lastSent = now
+    }
+
+    detach(client: Client) {
+        const meta = this.sent.get(client)
+        if (meta?.timer) clearTimeout(meta.timer)
+        this.sent.delete(client)
+    }
 
     command(command: Command, client: Client) {
         if (command.t === 'draft') {   // only the wait cares, so no page is told
@@ -133,6 +189,7 @@ export class Session {
 
     private handle(event: msgOut) {
         if (event.t === 'usage') return this.onUsage?.(event)
+        const streaming = event.t === 'delta' && !!(event.think || event.response)
         switch (event.t) {
             case 'ready':
                 this.ready = true
@@ -199,7 +256,7 @@ export class Session {
             }
         }
         this.rest()
-        this.publish()
+        this.publish(streaming)
     }
 
     get status() { return !this.agent.alive ? 'exited' : this.state.buttonState === 'send' ? 'idle' : 'working' }
@@ -297,6 +354,8 @@ export class Session {
 
     async close() {
         this.closing = true
+        for (const meta of this.sent.values()) if (meta.timer) clearTimeout(meta.timer)
+        this.sent.clear()
         clearTimeout(this.timer)   // a stopped agent is not woken
         this.requeue()
         this.save()   // mid-turn rows, the session id and the queue are kept as they are now

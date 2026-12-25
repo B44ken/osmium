@@ -1,7 +1,31 @@
 import type { Models, Question, msgIn } from "../proto"
 
-// images are names under /images/: the whole state goes to every page on every streamed piece, so no data in it
+// images are names under /images/: rows carry no data, so a page can receive one row at a time
 export type Row = { id: string; kind: "user" | "peer" | "assistant" | "tool" | "error"; text: string; images?: string[] }
+// the first message on a socket is the full State; after that the same state without rows plus the changed rows from `from` on
+export type Update = Omit<State, "rows"> & { from: number; tail: Row[] }
+export const sameRow = (a?: Row, b?: Row) => !!a && !!b && a.id === b.id && a.kind === b.kind && a.text === b.text
+    && (a.images === b.images || (!!a.images && !!b.images && a.images.length === b.images.length && a.images.every((image, i) => image === b.images![i])))
+// put the tail in, reusing old row objects whose content did not change (even when an earlier row was removed and rows shifted)
+export function mergeRows(old: Row[], from: number, tail: Row[]) {
+    const start = Math.max(0, Math.min(from, old.length))
+    const known = new Map<string, Row>()
+    for (let i = start; i < old.length; i++) known.set(old[i]!.id, old[i]!)
+    const rows = old.slice(0, start)
+    for (let i = 0; i < tail.length; i++) {
+        const row = tail[i]!, at = old[start + i]
+        const previous = at && sameRow(at, row) ? at : known.get(row.id)
+        rows.push(previous && sameRow(previous, row) ? previous : row)
+    }
+    return rows
+}
+// one helper applies both the full first message and every later update
+export function applyUpdate(state: State, message: any): State {
+    if (Array.isArray(message?.rows)) return message as State
+    const { from, tail, ...rest } = message ?? {}
+    if (typeof from !== "number" || !Array.isArray(tail)) return state
+    return { ...state, ...rest, rows: mergeRows(state.rows, from, tail) }
+}
 export type PastChat = { id: string; title: string; cwd: string; updated: string; name?: string }
 export type State = {
     id: string; name: string; title: string; cwd: string; spec?: string; rows: Row[]

@@ -1,8 +1,10 @@
 /** @jsxImportSource preact */
 import { render } from "preact"
+import { memo } from "preact/compat"
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks"
 import { marked } from "marked"
 import DOMPurify from "dompurify"
+import { applyUpdate } from "./state"
 import type { Command, PastChat, Row, Settings, State } from "./state"
 import { ModelPicker } from "./picker"
 
@@ -11,6 +13,7 @@ declare global {
         osmActive: (active: boolean) => void
         osmFont: (size: number) => void
         osmModels?: () => void
+        osmRowRender?: (id: string) => void
         webkit?: { messageHandlers: { agent?: { postMessage: (state: { busy: boolean; unseen: boolean } | { ready: true }) => void } } }
     }
 }
@@ -70,7 +73,8 @@ function splitBlocks(text: string) {
     return parts
 }
 
-function RowView({ row }: { row: Row }) {
+function RowViewInner({ row }: { row: Row }) {
+    window.osmRowRender?.(row.id)
     if (row.kind === 'assistant') {
         const parts = splitBlocks(row.text)
         // separate elements, so a table keeps its sideways scroll while the reply streams
@@ -87,6 +91,7 @@ function RowView({ row }: { row: Row }) {
     }
     return <div class={`row ${row.kind}`}>{row.text}<Pictures images={row.images} /></div>
 }
+const RowView = memo(RowViewInner)
 
 // a sent row holds the names the server kept them under; one just sent from here still holds the data
 function Pictures({ images }: { images?: string[] }) {
@@ -143,6 +148,10 @@ function Questions({ ask, send }: { ask: NonNullable<State['askq']>; send: (comm
 
 function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd: string; spec?: string; active: boolean; status: (state: State) => void; open?: (spec: string) => void }) {
     const [state, setState] = useState<State>({ id, name: '', title: '', cwd, rows: [], queued: [], buttonState: 'send', ask: null, askq: null, unseen: false, loop: false, models: null })
+    const stateRef = useRef(state)
+    const writeState = (next: State) => { stateRef.current = next; setState(next) }
+    const changeState = (change: (old: State) => State) => writeState(change(stateRef.current))
+    const [optimisticRows, setOptimisticRows] = useState<Row[]>([])
     const [picking, setPicking] = useState(false)
     const [input, setInput] = useState('')
     const [images, setImages] = useState<string[]>([])   // data urls, waiting to be sent
@@ -168,11 +177,21 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
                 wait = 250
                 pending.splice(0).forEach(transport.current)
             }
-            // the whole state arrives on connecting, and replaces the disconnected note
-            socket.onmessage = event => { const next: State = JSON.parse(event.data); optimistic.current.clear(); setState(next); status(next) }
+            // the full state arrives on connecting, then only changed rows; optimistic rows wait apart until the server answers
+            socket.onmessage = event => {
+                const next = applyUpdate(stateRef.current, JSON.parse(event.data))
+                optimistic.current.clear()
+                setOptimisticRows([])
+                writeState(next)
+                status(next)
+            }
             // the server has gone: keep trying, and a new one resumes the chat. 4000 means it stopped this agent on purpose
             socket.onclose = event => {
-                if (!lost.current) { lost.current = true; setState(old => ({ ...old, buttonState: 'send', rows: [...old.rows, { id: crypto.randomUUID(), kind: 'error', text: 'agent disconnected' }] })) }
+                if (!lost.current) {
+                    lost.current = true
+                    changeState(old => ({ ...old, buttonState: 'send' }))
+                    setOptimisticRows(old => [...old, { id: crypto.randomUUID(), kind: 'error', text: 'agent disconnected' }])
+                }
                 if (event.code !== 4000) retry = setTimeout(connect, wait = Math.min(wait * 2, 5000))
             }
         }
@@ -203,11 +222,12 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
     }, [active])
     const closePicker = () => { setPicking(false); field.current?.focus() }
 
-    const lastText = state.rows.at(-1)?.text
+    const rows = optimisticRows.length ? [...state.rows, ...optimisticRows] : state.rows
+    const lastText = rows.at(-1)?.text
     useLayoutEffect(() => {
         if (first.current || atBottom.current) scroller.current!.scrollTop = scroller.current!.scrollHeight
-        if (state.rows.length) first.current = false
-    }, [lastText, state.rows.length, state.queued.length])
+        if (rows.length) first.current = false
+    }, [lastText, rows.length, state.queued.length])
     useEffect(() => { if (active) field.current?.focus() }, [])
     // a growing composer or a new bar shrinks the transcript, and images grow it as they load: neither may hide its end
     useEffect(() => {
@@ -224,9 +244,11 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
         if (lost.current) { setProblem('not sent: the agent is disconnected'); return false }
         transport.current({ t: 'say', text, images: attached, ...(queue ? { queue: true } : {}) })
         optimistic.current.add(id)
-        setState(old => queue && old.buttonState !== 'send'
+        const held = queue && stateRef.current.buttonState !== 'send'
+        changeState(old => held
             ? { ...old, queued: [...old.queued, { id, from: '', text, images: attached }] }
-            : { ...old, buttonState: old.buttonState === 'send' ? 'pending' : old.buttonState, rows: [...old.rows, { id, kind: 'user', text, images: attached }] })
+            : { ...old, buttonState: old.buttonState === 'send' ? 'pending' : old.buttonState })
+        if (!held) setOptimisticRows(old => [...old, { id, kind: 'user', text, images: attached }])
         setInput(''); setImages([]); setProblem('')
         return true
     }
@@ -260,7 +282,7 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
             const view = scroller.current!
             atBottom.current = view.scrollTop >= view.scrollHeight - view.clientHeight - 24
         }}><div class="rows">
-            {state.rows.map(row => <RowView key={row.id} row={row} />)}
+            {rows.map(row => <RowView key={row.id} row={row} />)}
             {state.queued.map(message => <div key={message.id} class="row queued">{message.from && `${message.from}: `}{message.text}
                 {!message.from && !optimistic.current.has(message.id) && <button type="button" class="unqueue" aria-label="×" onClick={() => unqueue(message)} />}
                 <Pictures images={message.images} /></div>)}
@@ -270,7 +292,7 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
             <button class="default-action" onClick={() => transport.current({ t: 'perm', id: state.ask!.id, allow: true })}>allow</button>
         </div></div>}
         {state.askq && <Questions key={state.askq.id} ask={state.askq} send={command => transport.current(command)} />}
-        {picking && <ModelPicker models={state.models} spec={state.spec || spec} busy={state.buttonState !== 'send'} hasMessages={state.rows.length > 0}
+        {picking && <ModelPicker models={state.models} spec={state.spec || spec} busy={state.buttonState !== 'send'} hasMessages={rows.length > 0}
             canNew={!embedded || !window.webkit} send={command => transport.current(command)} open={open} close={closePicker} />}
         {/* outside the form, so enter on a remove button presses it instead of sending */}
         {(images.length > 0 || problem) && <div class="attached">
