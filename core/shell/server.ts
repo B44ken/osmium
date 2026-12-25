@@ -172,8 +172,8 @@ const watch = (session: Session) => {
     dismissed.delete(session.id)   // a new or reopened session is not the tab the user closed
     let working = session.status === 'working'
     const publish = session.publish.bind(session)
-    session.publish = () => {
-        publish()
+    session.publish = (...args: Parameters<Session['publish']>) => {
+        publish(...args)
         const now = session.status === 'working'
         if (now === working) return
         working = now
