@@ -16,12 +16,13 @@ const agents = {
 const opencodeRules: Record<string, object> = { auto: {}, bypass: { permission: 'allow' }, ask: { permission: { edit: 'ask', bash: 'ask' } } }
 const ladder = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
 type CodexMeta = {
-    asyncUserInput?: { itemId: string, questions: { title: string, options: string[] | null }[] }
     threadStatus?: { type: string }
 }
 
 // both adapters express built-in questions and mcp forms as json schema.
-export async function elicit(params: acp.CreateElicitationRequest, io: Io, signal: AbortSignal, provider: string): Promise<acp.CreateElicitationResponse> {
+// codex's async questions come the same way, marked in _meta, and the adapter sends the answer back itself.
+export async function elicit(params: acp.CreateElicitationRequest, io: Io, signal: AbortSignal, provider: string,
+    turnActive: () => boolean = () => true): Promise<acp.CreateElicitationResponse> {
     if (!acp.CreateElicitationRequest.isForm(params)) throw new Error('unsupported elicitation mode')
     const properties = Object.entries(params.requestedSchema.properties ?? {})
     const questions: Question[] = properties.map(([id, field]) => {
@@ -40,6 +41,23 @@ export async function elicit(params: acp.CreateElicitationRequest, io: Io, signa
             multiSelect: field.type === 'array', required: params.requestedSchema.required?.includes(id) ?? false }
     })
     const answers = await io.ask({ t: 'askq', title: `${provider}: ${params.message}`, questions }, signal)
+    const asyncQuestion = ((params._meta as { codex?: { delivery?: string } } | undefined)?.codex)?.delivery === 'async'
+    if (asyncQuestion && answers !== undefined && (answers !== null || turnActive())) {
+        const list = (value: string | string[] | undefined) => value === undefined ? [] : Array.isArray(value) ? value : [value]
+        const noteId = (id: string) => properties.find(([, field]) => {
+            const codex = (field as any)._meta?.codex
+            return codex?.role === 'user_note' && codex?.questionId === id
+        })?.[0]
+        const parts = properties.flatMap(([id, field]) => {
+            if ((field as any)._meta?.codex?.role === 'user_note') return []
+            const title = String(field.title ?? id)
+            if (answers === null) return [`${title}\n(skipped)`]
+            const note = noteId(id)
+            const values = [...list(answers[id]), ...note ? list(answers[note]) : []].filter(value => value !== 'None of the above')
+            return values.length ? [`${title}\n${values.join(', ')}`] : []
+        })
+        if (parts.length) io.chat({ t: 'reply', text: parts.join('\n\n') })
+    }
     if (answers === undefined) return { action: 'cancel' }
     if (answers === null) return { action: 'decline' }
     const content = Object.fromEntries(properties.filter(([id]) => answers[id]?.length).map(([id, field]) => {
@@ -132,24 +150,18 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr }, io) =>
         clearTimeout(timer)
         connection.close()
     }
-    let prompts = 0, detached = false, threadStatus = ''
+    let prompts = 0, detached = false
     let promptError: unknown
     let unprompted = false   // claude starts turns by itself, such as when a background command finishes; no prompt reports their end
-    let questions = new AbortController()
     const tool = toolEvents(provider!)
     const connection = acp.client({ name: 'osmium' })
         .onNotification(acp.methods.client.session.update, ({ params: { update } }) => {
             const meta = update._meta?.codex as CodexMeta | undefined
-            if (meta?.asyncUserInput) {
-                void askAsync(meta.asyncUserInput).catch(error => {
-                    io.log('question error', String(error))
-                    io.chat({ t: 'end', error: true, message: String(error) })
-                })
-                return
-            }
             if (meta?.threadStatus) {
-                threadStatus = meta.threadStatus.type
-                if (detached && threadStatus === 'idle') {
+                const type = meta.threadStatus.type
+                // an active thread with no prompt of ours is a turn the adapter started, such as from an async answer
+                if (type === 'active' && !prompts) detached = true
+                if (detached && type === 'idle') {
                     detached = false
                     io.chat({ t: 'end', error: false }); void quota()
                 }
@@ -186,7 +198,8 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr }, io) =>
             const option = params.options.find(o => o.kind === (allow ? 'allow_once' : 'reject_once'))!
             return { outcome: { outcome: 'selected', optionId: option.optionId } }
         })
-        .onRequest(acp.methods.client.elicitation.create, ({ params, signal }) => elicit(params, io, signal, provider!))
+        .onRequest(acp.methods.client.elicitation.create, ({ params, signal }) =>
+            elicit(params, io, signal, provider!, () => prompts > 0 || detached))
         .connect(acp.ndJsonStream(Writable.toWeb(proc.stdin), Readable.toWeb(proc.stdout) as unknown as ReadableStream<Uint8Array>))
     const remote = connection.agent
     // a failed quota read only costs the bar its freshness; it must never disturb the turn
@@ -237,32 +250,16 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr }, io) =>
         const params: acp.PromptRequest = { sessionId, prompt: promptContent(text, images) }
         if (steer && (prompts || detached)) {
             if (provider === 'opencode') { await counted(params); return }
-            const request = provider === 'claude'
-                ? { ...params, _meta: { steering: { idleBehavior: 'promptRequired' } } } as acp.PromptRequest
-                : params
+            const request = { ...params, _meta: { steering: { idleBehavior: 'promptRequired' } } } as acp.PromptRequest
             let result: { outcome: string }
             try { result = await orDied(remote.request<{ outcome: string }>('_session/steering', request)) }
             catch (error) { throw steerFailed(error) }
             if (result.outcome === 'injected') return
             // the turn ended just before this came. its end already went out, so the message goes back to start a turn of its own
             if (result.outcome === 'promptRequired') throw steerFailed(new Error('the turn had ended'))
-            if (result.outcome === 'startedNewTurn') {
-                detached = threadStatus !== 'idle'
-                if (!detached) { io.chat({ t: 'end', error: false }); void quota() }
-                return
-            }
             throw steerFailed(new Error('could not deliver the answer'))
         }
         return provider === 'opencode' ? counted(params) : once(params)
-    }
-    const askAsync = async (request: NonNullable<CodexMeta['asyncUserInput']>) => {
-        const fields = request.questions.map((q, i) => ({ id: String(i), question: q.title,
-            options: (q.options ?? []).map(value => ({ label: value, value })), required: true, freeform: true }))
-        const answers = await io.ask({ t: 'askq', title: 'codex', questions: fields }, questions.signal)
-        if (answers === undefined) return
-        const text = fields.map(q => `${q.question}\n${answers === null ? '(skipped)' : [answers[q.id]].flat().join(', ')}`).join('\n\n')
-        io.chat({ t: 'reply', text })
-        await say(text, [], true)
     }
     const setup = async (): Promise<Backend> => {
         const { agentCapabilities } = await remote.request(acp.methods.agent.initialize, {
@@ -316,13 +313,9 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr }, io) =>
                 io.chat({ t: 'session', id: sessionId, spec: `${provider}/${value}` })
                 sendModels()
             },
-            stop: () => {
-                questions.abort(); questions = new AbortController()
-                return orDied(remote.notify(acp.methods.agent.session.cancel, { sessionId }))
-            },
+            stop: () => orDied(remote.notify(acp.methods.agent.session.cancel, { sessionId })),
             close: async () => {
                 closing = true
-                questions.abort()
                 // ask politely, but never let a stuck agent hold up closing its tab
                 await Promise.race([remote.request(acp.methods.agent.session.close, { sessionId }).catch(() => {}), exited, new Promise(resolve => setTimeout(resolve, 3000))])
                 await shutdown()

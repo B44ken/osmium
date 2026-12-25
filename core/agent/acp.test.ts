@@ -1,8 +1,9 @@
 import { expect, mock, test } from 'bun:test'
 import * as childProcess from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { elicit, fiveHour, start, toolEvents } from './acp'
 import { launch, type Launch } from './launch'
 import { Chats, toolLine } from './web/chats'
@@ -239,16 +240,9 @@ for await (const line of console) {
     const meta = params._meta?.steering?.idleBehavior === 'promptRequired'
     if (method === '_session/steering') {
         if (text === 'injected') { reply(id, { result: { outcome: meta ? 'injected' : 'failed' } }); setTimeout(finish, 15); continue }
-        if (text === 'codexinjected') { reply(id, { result: { outcome: params._meta === undefined ? 'injected' : 'failed' } }); setTimeout(finish, 15); continue }
+        if (text === 'codexinjected') { reply(id, { result: { outcome: meta ? 'injected' : 'failed' } }); setTimeout(finish, 15); continue }
         if (text === 'failed' || text === 'codexfailed') { reply(id, { result: { outcome: 'failed' } }); setTimeout(finish, 15); continue }
         if (text === 'promptRequired') { reply(id, { result: { outcome: meta ? 'promptRequired' : 'failed' } }); setTimeout(finish, 15); continue }
-        if (text === 'newturn') {
-            update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '' }, _meta: { codex: { threadStatus: { type: 'active' } } } })
-            reply(id, { result: { outcome: 'startedNewTurn' } })
-            finish()
-            setTimeout(() => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '' }, _meta: { codex: { threadStatus: { type: 'idle' } } } }), 20)
-            continue
-        }
         reply(id, { result: { outcome: 'failed' } }); continue
     }
     held.set(id, text)
@@ -320,9 +314,9 @@ test('steered prompts use each provider path and report each turn end once', asy
         {
             const { backend, ends } = await open('codex/gpt')
             const first = backend.say('first', [])
-            await backend.say('newturn', [], true)
+            await expect(backend.say('promptRequired', [], true)).rejects.toMatchObject({ steer: true })
             await first
-            await until(() => ends().length === 2, 'codex startedNewTurn ends')
+            await until(() => ends().length === 1, 'codex promptRequired end')
             await backend.close()
         }
         {
@@ -346,5 +340,314 @@ test('steered prompts use each provider path and report each turn end once', asy
         }
     } finally {
         mock.module('node:child_process', () => real)
+    }
+}, 30_000)
+
+// stands in for codex-acp 2.18.0: async questions are ordinary form elicitations and the adapter sends the answer itself
+const asyncAdapter = `
+const out = value => process.stdout.write(JSON.stringify(value) + '\\n')
+const reply = (id, body) => out({ jsonrpc: '2.0', id, ...body })
+const update = update => out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'fake', update } })
+const thread = type => update({ sessionUpdate: 'session_info_update', _meta: { codex: { threadStatus: { type } } } })
+const text = value => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: value } })
+const modes = [
+  { value: 'read-only', name: 'Read-only', description: 'Requires approval to edit files and access the internet.' },
+  { value: 'workspace-write', name: 'Workspace access', description: 'Edit workspace files.' },
+  { value: 'agent', name: 'Auto review', description: 'Only ask for actions detected as potentially unsafe' },
+  { value: 'agent-full-access', name: 'Full access', description: 'Unrestricted access' },
+]
+let model = 'gpt-5', effort = 'medium', mode = 'agent'
+const configOptions = () => [
+  { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'gpt-5', name: 'GPT-5' }, { value: 'gpt-5-mini', name: 'GPT-5 mini' }] },
+  { id: 'reasoning_effort', name: 'Reasoning effort', category: 'thought_level', type: 'select', currentValue: effort, options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] },
+  { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode, options: modes },
+]
+let next = 1000
+let pending = null
+const askQuestion = (title, choices, answered) => {
+  const id = next++
+  const properties = {
+    question_0: { title, _meta: { codex: { isOther: true, isSecret: false } }, type: 'string',
+      oneOf: [...choices.map(value => ({ const: value, title: value, description: '' })), { const: 'None of the above', title: 'None of the above', description: 'Provide a different answer in the note field.' }] },
+    question_0_note: { type: 'string', title: 'Additional answer or note', _meta: { codex: { questionId: 'question_0', role: 'user_note', isSecret: false } } },
+  }
+  pending = { id, answered }
+  out({ jsonrpc: '2.0', id, method: 'elicitation/create', params: {
+    sessionId: 'fake', mode: 'form', message: title,
+    requestedSchema: { type: 'object', properties, description: 'Codex keeps working while you answer. Your answer continues the conversation.' },
+    _meta: { codex: { delivery: 'async' } },
+  } })
+}
+const held = new Map()
+const clean = value => value.replace(/^<osmium>[\\s\\S]*?<\\/osmium>\\n\\n/, '')
+for await (const line of console) {
+  if (!line.trim()) continue
+  const message = JSON.parse(line)
+  const { id, method, params } = message
+  if (!method) {
+    if (pending !== null && id === pending.id) {
+      const current = pending
+      pending = null
+      current.answered(message.result)
+    }
+    continue
+  }
+  if (method === 'initialize') {
+    reply(id, { result: {
+      protocolVersion: 1,
+      agentInfo: { name: '@agentclientprotocol/codex-acp', title: 'Codex', version: '2.18.0' },
+      agentCapabilities: { auth: { logout: {}, status: {} }, providers: {}, quota: {}, loadSession: true,
+        promptCapabilities: { embeddedContext: true, image: true },
+        sessionCapabilities: { resume: {}, list: {}, close: {}, delete: {}, fork: {}, options: {}, title: {}, additionalDirectories: {}, systemPrompt: {}, _meta: { ephemeral: {} } },
+        mcpCapabilities: { acp: true, http: true, sse: false }, _meta: { authStatus: {} } },
+      authMethods: [{ id: 'api-key', name: 'API Key', description: 'Use an API key to authenticate', _meta: { 'api-key': { provider: 'openai' } } }, { id: 'chat-gpt', name: 'ChatGPT', description: 'Use ChatGPT to authenticate' }],
+      _meta: { steering: { supported: true }, sessionRead: { supported: true } },
+    } })
+    continue
+  }
+  if (method === 'session/new' || method === 'session/resume') {
+    reply(id, { result: { sessionId: 'fake', configOptions: configOptions() } })
+    continue
+  }
+  if (method === 'session/set_config_option') {
+    if (params.configId === 'mode') { if (!modes.some(m => m.value === params.value)) { reply(id, { error: { code: -32602, message: 'invalid mode' } }); continue } mode = params.value }
+    if (params.configId === 'model') model = params.value
+    if (params.configId === 'reasoning_effort') effort = params.value
+    reply(id, { result: { configOptions: configOptions() } })
+    continue
+  }
+  if (method === 'session/cancel') {
+    const had = held.size > 0
+    for (const [promptId] of held) reply(promptId, { result: { stopReason: 'cancelled' } })
+    held.clear()
+    if (had) thread('idle')
+    continue
+  }
+  if (method === 'session/close') { reply(id, { result: {} }); continue }
+  if (method === 'session/prompt') {
+    const value = clean(params.prompt[0].text)
+    if (value === 'ask during') {
+      held.set(id, value)
+      thread('active')
+      askQuestion('Which color?', ['violet', 'amber'], result => {
+        if (result.action === 'accept') text('noted')
+        if (result.action !== 'cancel' && held.has(id)) { reply(id, { result: { stopReason: 'end_turn' } }); held.delete(id) }
+        if (result.action !== 'cancel') thread('idle')
+      })
+      continue
+    }
+    if (value === 'ask after') {
+      thread('active')
+      askQuestion('Which snack?', ['apple', 'cookie'], result => {
+        if (result.action !== 'accept') return
+        thread('active')
+        text('the snack is ' + (result.content?.question_0 ?? ''))
+        thread('idle')
+      })
+      reply(id, { result: { stopReason: 'end_turn' } })
+      thread('idle')
+      continue
+    }
+    if (value === 'hello') {
+      thread('active')
+      text('hello there')
+      update({ sessionUpdate: 'usage_update', used: 1, size: 100 })
+      reply(id, { result: { stopReason: 'end_turn' } })
+      thread('idle')
+      continue
+    }
+    reply(id, { result: { stopReason: 'end_turn' } })
+    continue
+  }
+  if (method === '_session/steering') { reply(id, { result: { outcome: 'failed' } }); continue }
+  reply(id, { error: { code: -32601, message: 'Method not found' } })
+}
+`
+
+const waitFor = async (check: () => boolean, label: string) => {
+    for (let i = 0; i < 300; i++) { if (check()) return; await Bun.sleep(10) }
+    throw new Error('timed out: ' + label)
+}
+
+const openCodex = async () => {
+    const events: any[] = [], asked: any[] = []
+    let reply: ((value: any) => void) | undefined
+    const io = {
+        chat: (event: any) => events.push(event), log: () => {},
+        ask: (request: any) => { asked.push(request); return new Promise(resolve => { reply = resolve }) },
+    } as unknown as Io
+    const backend = await start({ cwd: tmpdir(), spec: 'codex/gpt', config: { permissions: 'auto', effort: 'low', model: '', loop: 0 }, stderr: () => {} }, io)
+    return { backend, events, asked, reply: (value: any) => reply!(value),
+        ends: () => events.filter(event => event.t === 'end'), replies: () => events.filter(event => event.t === 'reply') }
+}
+
+test('an async question answered during the turn is steered in and ends once', async () => {
+    const real = { ...childProcess }
+    mock.module('node:child_process', () => ({ ...real, spawn: (_: string, __: string[], options: childProcess.SpawnOptions) => real.spawn(process.execPath, ['-e', asyncAdapter], options) }))
+    try {
+        const { backend, asked, reply, ends, replies } = await openCodex()
+        const turn = backend.say('ask during', [])
+        await waitFor(() => asked.length === 1, 'async question')
+        expect(asked[0].title).toBe('codex: Which color?')
+        expect(asked[0].questions[0]).toMatchObject({ id: 'question_0', question: 'Which color?' })
+        expect(asked[0].questions[0].options.map((option: any) => option.value)).toEqual(['violet', 'amber', 'None of the above'])
+        reply({ question_0: ['violet'], question_0_note: ['teal'] })
+        await turn
+        await waitFor(() => ends().length === 1, 'single end')
+        await Bun.sleep(60)
+        expect(ends()).toEqual([{ t: 'end', error: false, message: 'end_turn' }])
+        expect(replies()).toEqual([{ t: 'reply', text: 'Which color?\nviolet, teal' }])
+        await backend.close()
+    } finally {
+        mock.module('node:child_process', () => real)
+    }
+}, 30_000)
+
+test('an async answer after the turn ended starts a new turn that ends once', async () => {
+    const real = { ...childProcess }
+    mock.module('node:child_process', () => ({ ...real, spawn: (_: string, __: string[], options: childProcess.SpawnOptions) => real.spawn(process.execPath, ['-e', asyncAdapter], options) }))
+    try {
+        const { backend, events, asked, reply, ends, replies } = await openCodex()
+        await backend.say('ask after', [])
+        await waitFor(() => ends().length === 1 && asked.length === 1, 'question after end')
+        expect(ends()).toEqual([{ t: 'end', error: false, message: 'end_turn' }])
+        reply({ question_0: ['cookie'] })
+        await waitFor(() => ends().length === 2, 'new turn end')
+        await Bun.sleep(80)
+        expect(ends()).toEqual([{ t: 'end', error: false, message: 'end_turn' }, { t: 'end', error: false }])
+        expect(replies()).toEqual([{ t: 'reply', text: 'Which snack?\ncookie' }])
+        expect(events.filter(event => event.t === 'delta').map(event => event.response ?? '').join('')).toContain('the snack is cookie')
+        await backend.close()
+    } finally {
+        mock.module('node:child_process', () => real)
+    }
+}, 30_000)
+
+test('ordinary codex prompts report one end despite thread status notifications', async () => {
+    const real = { ...childProcess }
+    mock.module('node:child_process', () => ({ ...real, spawn: (_: string, __: string[], options: childProcess.SpawnOptions) => real.spawn(process.execPath, ['-e', asyncAdapter], options) }))
+    try {
+        const { backend, events, ends } = await openCodex()
+        await backend.say('hello', [])
+        await waitFor(() => ends().length === 1, 'hello end')
+        await Bun.sleep(60)
+        expect(ends()).toEqual([{ t: 'end', error: false, message: 'end_turn' }])
+        expect(events.filter(event => event.t === 'delta').map(event => event.response ?? '').join('')).toContain('hello there')
+        await backend.close()
+    } finally {
+        mock.module('node:child_process', () => real)
+    }
+}, 30_000)
+
+test('a question left open after a turn ends stays idle when skipped or cancelled', async () => {
+    const real = { ...childProcess }, home = await mkdtemp(join(tmpdir(), 'osmium-codex-ask-'))
+    mock.module('node:child_process', () => ({ ...real, spawn: (_: string, __: string[], options: childProcess.SpawnOptions) => real.spawn(process.execPath, ['-e', asyncAdapter], options) }))
+    try {
+        const session = await new Session(crypto.randomUUID(), tmpdir(), new Chats(home), 'fake').start((options, emit) =>
+            launch({ ...options, spec: 'codex/gpt', config: { permissions: 'auto', effort: 'low', model: '', loop: 0 } }, emit))
+        const viewer = { data: { viewing: false } } as any
+        session.command({ t: 'say', text: 'ask after' }, viewer)
+        await waitFor(() => session.state.askq !== null && session.status === 'idle', 'question open after end')
+        expect(session.state.askq!.questions.map(question => question.question)).toEqual(['Which snack?', 'Additional answer or note'])
+        expect(session.state.buttonState).toBe('send')
+        session.command({ t: 'answer', id: session.state.askq!.id, answers: null }, viewer)
+        await waitFor(() => session.state.askq === null, 'skipped question closed')
+        await Bun.sleep(80)
+        expect([session.state.buttonState, session.status]).toEqual(['send', 'idle'])
+        expect(session.state.rows.filter(row => row.kind === 'user').map(row => row.text)).toEqual(['ask after'])
+
+        session.command({ t: 'say', text: 'ask after' }, viewer)
+        await waitFor(() => session.state.askq !== null && session.status === 'idle', 'second question open after end')
+        session.command({ t: 'cancel' }, viewer)
+        await waitFor(() => session.state.askq === null, 'cancelled question closed')
+        await Bun.sleep(80)
+        expect([session.state.buttonState, session.status]).toEqual(['send', 'idle'])
+        await session.close()
+    } finally {
+        mock.module('node:child_process', () => real)
+        await rm(home, { recursive: true, force: true })
+    }
+}, 30_000)
+
+test('stopping a turn or closing the agent dismisses an open async question', async () => {
+    const real = { ...childProcess }
+    mock.module('node:child_process', () => ({ ...real, spawn: (_: string, __: string[], options: childProcess.SpawnOptions) => real.spawn(process.execPath, ['-e', asyncAdapter], options) }))
+    const config = { permissions: 'auto' as const, effort: 'low' as const, model: '', loop: 0 }
+    try {
+        const events: any[] = []
+        let agent = launch({ cwd: tmpdir(), spec: 'codex/gpt', config }, event => events.push(event))
+        await waitFor(() => events.some(event => event.t === 'ready'), 'ready')
+        agent.send({ t: 'say', text: 'ask during' })
+        await waitFor(() => events.some(event => event.t === 'askq'), 'open question')
+        const ask = events.find(event => event.t === 'askq')
+        agent.send({ t: 'stop' })
+        await waitFor(() => events.some(event => event.t === 'dismiss' && event.id === ask.id), 'dismissed on stop')
+        await waitFor(() => events.some(event => event.t === 'end'), 'cancelled end')
+        await Bun.sleep(60)
+        expect(events.filter(event => event.t === 'end')).toEqual([{ t: 'end', error: false, message: 'cancelled' }])
+        expect(events.filter(event => event.t === 'reply')).toHaveLength(0)
+        await agent.close()
+
+        events.length = 0
+        agent = launch({ cwd: tmpdir(), spec: 'codex/gpt', config }, event => events.push(event))
+        await waitFor(() => events.some(event => event.t === 'ready'), 'second ready')
+        agent.send({ t: 'say', text: 'ask during' })
+        await waitFor(() => events.some(event => event.t === 'askq'), 'second open question')
+        const second = events.find(event => event.t === 'askq')
+        await agent.close()
+        expect(events.some(event => event.t === 'dismiss' && event.id === second.id)).toBe(true)
+    } finally {
+        mock.module('node:child_process', () => real)
+    }
+}, 30_000)
+
+test('the real codex-acp 2.18.0 adapter advertises its mcp capabilities and asks for sign-in', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'osmium-codex-real-')), cwd = await mkdtemp(join(tmpdir(), 'osmium-codex-cwd-'))
+    const env = { ...process.env, USERPROFILE: home, HOME: home, CODEX_HOME: join(home, '.codex') } as Record<string, string | undefined>
+    delete env.CODEX_API_KEY
+    delete env.OPENAI_API_KEY
+    await mkdir(join(home, '.codex'), { recursive: true })
+    const adapter = join(dirname(fileURLToPath(import.meta.resolve('@agentclientprotocol/codex-acp/package.json'))), 'dist/index.js')
+    const proc = Bun.spawn(['node', adapter], { cwd, env, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
+    const reader = proc.stdout.getReader(), decoder = new TextDecoder()
+    let buffer = ''
+    const send = async (message: object) => { proc.stdin.write(JSON.stringify(message) + '\n'); await proc.stdin.flush() }
+    const response = async (wanted: number) => {
+        for (;;) {
+            const line = buffer.indexOf('\n')
+            if (line >= 0) {
+                const text = buffer.slice(0, line); buffer = buffer.slice(line + 1)
+                if (!text.trim()) continue
+                const message = JSON.parse(text)
+                if (message.id === wanted) return message
+                continue
+            }
+            const { value, done } = await reader.read()
+            if (done) throw new Error('codex adapter closed: ' + await new Response(proc.stderr).text())
+            buffer += decoder.decode(value, { stream: true })
+        }
+    }
+    try {
+        await send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {
+            protocolVersion: 1, clientInfo: { name: 'osmium', version: '0.1' }, clientCapabilities: { elicitation: { form: {} } },
+        } })
+        const initialized = await response(1)
+        expect(initialized.result.agentInfo.version).toBe('2.18.0')
+        expect(initialized.result.agentCapabilities.mcpCapabilities).toEqual({ acp: true, http: true, sse: false })
+        expect(initialized.result.agentCapabilities.promptCapabilities.image).toBe(true)
+        await send({ jsonrpc: '2.0', id: 2, method: 'session/new', params: { cwd, mcpServers: [] } })
+        const created = await response(2)
+        expect(created.error).toMatchObject({ code: -32000, message: 'Authentication required' })
+    } finally {
+        reader.releaseLock()
+        proc.kill()
+        await proc.exited
+        // windows can hold the temp home for a moment after the adapter's app-server child is gone
+        for (const path of [home, cwd]) {
+            for (let i = 0; i < 20; i++) {
+                try { await rm(path, { recursive: true, force: true }); break }
+                catch { await Bun.sleep(100) }
+            }
+        }
     }
 }, 30_000)

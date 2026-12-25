@@ -154,7 +154,11 @@ export class Session {
                 break
             }
             case 'ask': this.state.ask = { id: event.id, name: event.name }; break
-            case 'askq': this.state.buttonState = 'thinking'; this.state.askq = { id: event.id, title: event.title, questions: event.questions }; break
+            case 'askq':
+                // a question that arrives after the turn ended leaves the tab idle; only a running turn is busy
+                if (this.state.buttonState !== 'send') this.state.buttonState = 'thinking'
+                this.state.askq = { id: event.id, title: event.title, questions: event.questions }
+                break
             case 'dismiss':
                 if (this.state.ask?.id === event.id) this.state.ask = null
                 if (this.state.askq?.id === event.id) this.state.askq = null
