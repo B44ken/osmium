@@ -31,3 +31,7 @@ agent:
     - moonshotai/kimi-k3
     - moonshotai/kimi-k3.1-pro
     - amazon/ergo-1.0
+
+remote:
+  tunnel: 'quick'
+  host: ''

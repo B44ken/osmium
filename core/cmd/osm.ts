@@ -4,12 +4,16 @@ import { resolve } from "path"
 import { closeSync, openSync } from "node:fs"
 
 const base = `${import.meta.dir}/../../`
-const help = `osmium\n  osm term\n  osm edit PATH\n  osm web URL\n  osm agent\n  osm connect TARGET [--port PORT]\n  osm always [on|off]`
+const help = `osmium\n  osm term\n  osm edit PATH\n  osm web URL\n  osm agent\n  osm connect TARGET [--port PORT]\n  osm always [on|off]\n  osm password\n  osm devices [rm N]\n  osm remote [on|off|token]`
 
 const types = ["term", "edit", "web", "agent"]
 const [sub, ...rest] = process.argv.slice(2)
 const arg = rest[0]
 
+if (sub === 'password' || sub === 'devices' || sub === 'remote') {
+  const { runCli } = await import('../remote/cli')
+  process.exit(await runCli(process.argv.slice(2)))
+}
 if (process.platform === 'win32' && sub === 'start') await (await import('../shell/open')).start(), process.exit(0)
 if (process.platform === 'win32' && sub === 'stop') await (await import('../shell/open')).stop(), process.exit(0)
 if (process.platform === 'win32' && sub === 'always') {
