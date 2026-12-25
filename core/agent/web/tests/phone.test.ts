@@ -5,13 +5,14 @@ import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { serveAgent } from '../server'
+import { Models } from '../models'
 import { fixture } from './fixture'
 
 const home = join(tmpdir(), `osmium-phone-test-${crypto.randomUUID()}`)
 let app: ReturnType<typeof serveAgent>, browser: Browser
 beforeAll(async () => {
     await Bun.write(`${home}/.osm/osm.yaml`, 'agent:\n  loop: 0\n')
-    app = serveAgent({ port: 0, home, launch: fixture })
+    app = serveAgent({ port: 0, home, launch: fixture, models: new Models({ home, ids: [], env: {} }) })
     browser = await chromium.launch()
 })
 afterAll(async () => { await browser.close(); await app.stop(); await rm(home, { recursive: true, force: true }) })
@@ -103,19 +104,24 @@ test('pictures come from the gallery or the camera, and a large one is made smal
     })
 })
 
-test('a button opens the model picker, and back closes it without the keyboard', async () => {
+test('a button opens the model picker, and back, a tap beside it or a choice closes it without the keyboard', async () => {
     await phone(async page => {
-        const button = page.getByRole('button', { name: 'model', exact: true })
+        const button = page.getByRole('button', { name: 'model', exact: true }), picker = page.locator('.picker')
         await ui(button).toHaveText('Small')
         await button.tap()
-        await ui(page.locator('.models')).toBeVisible()
+        await ui(picker).toBeVisible()
         await page.evaluate(() => (document.activeElement as HTMLElement).blur()) // the picker has a key handler of its own, which back does not reach
         await page.keyboard.press('Escape')
-        await ui(page.locator('.models')).toHaveCount(0)
+        await ui(picker).toHaveCount(0)
         await ui(field(page)).not.toBeFocused()
+        await button.tap(); await ui(picker).toBeVisible()
+        await page.touchscreen.tap(180, 40) // it covers its own button
+        await ui(picker).toHaveCount(0)
         await button.tap()
-        await page.getByRole('option', { name: 'Large' }).tap()
-        await ui(button).toHaveText('Large')
+        await page.getByRole('option', { name: 'Sonnet' }).tap()
+        await ui(picker).toHaveCount(0)
+        await ui(field(page)).not.toBeFocused()
+        await ui.poll(() => fetch(`${app.server.url}running`).then(r => r.json()).then(list => list.map((agent: { model: string }) => agent.model))).toContain('claude/sonnet')
         // and what the attach button opened
         await page.getByRole('button', { name: 'attach a picture' }).tap()
         await ui(page.getByRole('button', { name: 'camera' })).toBeVisible()
@@ -125,9 +131,17 @@ test('a button opens the model picker, and back closes it without the keyboard',
 })
 
 test('everything to tap is big enough and on screen, with the keyboard up too', async () => {
+    const measure = (page: Page) => () => page.locator('.surface button:visible, .surface textarea:visible').evaluateAll(list => list.map(el => ({ name: el.textContent || el.getAttribute('aria-label'), box: el.getBoundingClientRect() }))
+        .filter(({ box }) => box.width < 44 || box.height < 44 || box.left < 0 || box.right > innerWidth + .5 || box.bottom > innerHeight + .5).map(({ name, box }) => `${name} ${box.width}x${box.height} at ${box.left},${box.top}`))
+    for (const [width, height] of [[360, 800], [800, 360]] as const) await phone(async page => { // on its side too
+        await page.getByRole('button', { name: 'model', exact: true }).tap()
+        await ui(page.locator('.picker-model').first()).toBeVisible()
+        expect(await measure(page)()).toEqual([])
+        await page.getByRole('option', { name: 'Opus' }).tap()
+        await ui(page.locator('.picker')).toHaveCount(0)
+    }, width, height)
     for (const width of [360, 412]) await phone(async page => {
-        const small = () => page.locator('.surface button:visible, .surface textarea:visible').evaluateAll(list => list.map(el => ({ name: el.textContent || el.getAttribute('aria-label'), box: el.getBoundingClientRect() }))
-            .filter(({ box }) => box.width < 44 || box.height < 44 || box.left < 0 || box.right > innerWidth + .5 || box.bottom > innerHeight + .5).map(({ name, box }) => `${name} ${box.width}x${box.height} at ${box.left},${box.top}`))
+        const small = measure(page)
         await say(page, 'permissions'); await ui(page.locator('.permission')).toBeVisible()
         expect(await small()).toEqual([])
         await page.getByRole('button', { name: 'allow', exact: true }).tap()

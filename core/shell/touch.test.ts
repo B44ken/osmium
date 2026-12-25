@@ -4,6 +4,8 @@ import { chromium, devices, expect as ui, type Browser, type CDPSession, type Pa
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { openDoor } from '../remote/door'
+import { hashPassword, setPasswordHash } from '../remote/password'
 
 let browser: Browser
 beforeAll(async () => { browser = await chromium.launch() })
@@ -18,7 +20,7 @@ async function freePort() {
 }
 async function startServer(port: number, home: string) {
     const proc = Bun.spawn([process.execPath, join(import.meta.dir, 'server.ts')], {
-        env: { ...process.env, OSM_PORT: String(port), OSM_LINGER: '120000', USERPROFILE: home, HOME: home },
+        env: { ...process.env, OSM_PORT: String(port), OSM_TEST_LAUNCH: join(import.meta.dir, 'tabs-fixture.ts'), USERPROFILE: home, HOME: home },
         cwd: home, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore',
     })
     for (const end = Date.now() + 8000; Date.now() < end; await Bun.sleep(25)) if (await fetch(`${base(port)}/health`).then(r => r.ok, () => false)) return proc
@@ -30,7 +32,7 @@ async function stopServer(proc: ReturnType<typeof Bun.spawn>, port: number) {
     if (!await Promise.race([proc.exited.then(() => true), Bun.sleep(5000).then(() => false)])) { proc.kill(); await proc.exited }
 }
 
-type Seed = { id: string; type: 'term' | 'agent' | 'edit'; label?: string; path?: string; parent?: string; shut?: boolean }
+type Seed = { id: string; type: 'term' | 'agent' | 'edit'; label?: string; path?: string; parent?: string; shut?: boolean; desk?: boolean }
 const table = `| ${Array.from({ length: 12 }, (_, i) => `column ${i}`).join(' | ')} |\n|${'---|'.repeat(12)}\n| ${Array.from({ length: 12 }, (_, i) => `value${i}`).join(' | ')} |`
 const agents: Seed[] = [{ id: 'one', type: 'agent', label: 'First' }, { id: 'two', type: 'agent', label: 'Second' }, { id: 'three', type: 'agent', label: 'Third' }]
 
@@ -45,7 +47,7 @@ async function open(port: number, width = 360, height = 800, prepare?: (page: Pa
     await ui(page.locator('.view.active')).toHaveCount(1)
     return { context, page, cdp: await context.newCDPSession(page) }
 }
-async function phone(tabs: Seed[], run: (it: Phone & { port: number; home: string }) => Promise<void>, prepare?: (page: Page) => Promise<unknown>) {
+async function phone(tabs: Seed[], run: (it: Phone & { port: number; home: string; proc: ReturnType<typeof Bun.spawn> }) => Promise<void>, prepare?: (page: Page) => Promise<unknown>) {
     const port = await freePort(), home = join(tmpdir(), `osmium-touch-${crypto.randomUUID()}`)
     mkdirSync(join(home, '.osm', 'chats'), { recursive: true })
     writeFileSync(join(home, '.osm', 'osm.yaml'), "agent:\n  model: 'invalid/model'\n  loop: 0\n")
@@ -53,12 +55,12 @@ async function phone(tabs: Seed[], run: (it: Phone & { port: number; home: strin
         id, name: id, parent, title: label, renamed: label, cwd: home, updated: new Date().toISOString(), session: '', spec: 'invalid/model',
         rows: [{ kind: 'assistant', text: `${label}\n\n${table}\n\n${'more words to scroll past\n'.repeat(80)}` }],
     }))
-    writeFileSync(join(home, '.osm', `tabs-${port}.json`), JSON.stringify({ places: {}, windows: { seed: {
-        current: tabs[0]!.id, folded: [], saved: Date.now(), tabs: tabs.filter(tab => !tab.shut).map((tab, at) => ({ path: home, ...tab, at: at + 1 })),
-    } } }))
+    const kept = (kind: 'phone' | 'desk') => tabs.filter(tab => !tab.shut && !!tab.desk === (kind === 'desk')).map((tab, at) => ({ path: home, ...tab, at: at + 1 }))
+    writeFileSync(join(home, '.osm', `tabs-${port}.json`), JSON.stringify({ places: {}, windows: Object.fromEntries((['phone', 'desk'] as const).filter(kind => kept(kind).length)
+        .map(kind => [kind, { kind, current: kept(kind)[0]!.id, folded: [], saved: Date.now(), tabs: kept(kind) }])) }))
     const proc = await startServer(port, home)
     let it: Phone | undefined
-    try { it = await open(port, 360, 800, prepare); await run({ ...it, port, home }) }
+    try { it = await open(port, 360, 800, prepare); await run({ ...it, port, home, proc }) }
     finally {
         await it?.context.close(); await stopServer(proc, port)
         for (let i = 0; i < 20; i++) try { rmSync(home, { recursive: true, force: true }); break } catch { Bun.sleepSync(50) }
@@ -112,12 +114,11 @@ test('what a phone needs to install the app is served, and none of it is private
 })
 
 test('without the pc a plain page says so, and gives way to the app once it answers', async () => {
-    await phone(agents, async ({ page, port, home }) => {
+    await phone(agents, async ({ page, port, home, proc }) => {
         await page.evaluate(() => navigator.serviceWorker.ready)
         await ui.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true)
         expect(await page.evaluate(() => caches.keys())).toEqual([])
-        await fetch(`${base(port)}/quit`, { method: 'POST' })
-        await ui.poll(() => fetch(`${base(port)}/health`).then(() => 'up', () => 'down')).toBe('down')
+        proc.kill(); await proc.exited // gone without a word, as when the pc loses its power
         await page.reload()
         await ui(page.getByRole('heading')).toHaveText("can't reach your pc")
         // a tunnel that is up while the pc is not answers for it
@@ -127,6 +128,36 @@ test('without the pc a plain page says so, and gives way to the app once it answ
         await tunnel.stop(true)
         const again = await startServer(port, home)
         try { await ui(page.locator('#bar')).toBeVisible({ timeout: 10_000 }) } finally { await page.goto('about:blank'); await stopServer(again, port) }
+    })
+}, 40_000)
+
+test('quitting on the pc ends at that page too, where chrome does not let the app close itself', async () => {
+    await phone(agents, async ({ page, port }) => {
+        await page.evaluate(() => navigator.serviceWorker.ready)
+        await page.goto(`${base(port)}/?again`) // a page with a past may not
+        await ready(page)
+        await fetch(`${base(port)}/quit`, { method: 'POST' })
+        await ui(page.getByRole('heading')).toHaveText("can't reach your pc", { timeout: 15_000 })
+    })
+}, 40_000)
+
+test('through the door it asks for the password first, works, and asks again once signed out', async () => {
+    await phone([...agents, { id: 'shell', type: 'term', label: 'Shell' }], async ({ port, home }) => {
+        await setPasswordHash(home, await hashPassword('a long enough one'))
+        const door = openDoor({ port: 0, target: base(port), home })
+        const signIn = async (page: Page) => { await page.locator('input[type=password]').fill('a long enough one'); await page.getByRole('button', { name: 'unlock' }).tap() }
+        try {
+            const { page, context } = await open(door.port, 360, 800, async page => { await page.goto(door.url); await signIn(page); await ui(page.locator('#bar')).toBeVisible() })
+            try {
+                await ui.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true)
+                await ui(page.locator('.view.active :is(.term, iframe)')).toHaveCount(1)
+                await setPasswordHash(home, await hashPassword('a long enough one')) // which signs every device out
+                door.sync()
+                await ui(page.locator('input[type=password]')).toBeVisible({ timeout: 10_000 }) // an installed app has no button to load it again
+                await signIn(page)
+                await ui(page.locator('#bar')).toBeVisible()
+            } finally { await context.close() }
+        } finally { await door.close() }
     })
 }, 40_000)
 
@@ -477,24 +508,27 @@ test('dragging a terminal scrolls its scrollback, and turns the wheel in a full 
 })
 
 test('the sidebar lists agents running elsewhere, and a tap opens one here', async () => {
-    // a stand-in for GET /running
-    const running = [{ id: 'one', name: 'one', title: 'First', cwd: 'C:\\', model: 'claude/opus', busy: false },
-        { id: 'far', name: 'nova', title: 'work on the pc', cwd: tmpdir(), model: 'claude/sonnet', busy: true }]
-    const stand = (page: Page) => page.route('**/running', route => route.fulfill({ json: running }))
-    await phone(agents, async ({ page }) => {
+    await phone([...agents, { id: 'far', type: 'agent', label: 'work on the pc', desk: true }], async ({ page, port }) => {
         await ready(page)
+        const desk = await browser.newPage({ viewport: { width: 900, height: 600 } })
+        await desk.goto(`${base(port)}/`); await ready(desk)
         await page.locator('#bar .tabs').tap(); await isOpen(page)
         const heading = page.locator('aside .heading', { hasText: 'running elsewhere' }), row = page.locator('aside .row', { hasText: 'work on the pc' })
         await ui(heading).toBeVisible()
-        await ui(row).toHaveText(/nova · work on the pc\s*sonnet/)
+        await ui(row).toHaveText('far · work on the pc')
         await ui(page.locator('aside .heading:has-text("running elsewhere") + .row + .row:not(.heading)')).toHaveCount(0) // the first has a tab here
         await row.tap()
         await isShut(page)
-        await ui(title(page)).toHaveText(/work on the pc|nova/)
+        await ui(title(page)).toHaveText('work on the pc')
         await page.locator('#bar .tabs').tap()
         await ui(heading).toHaveCount(0)
         await ui(page.locator('aside [data-tab=far]')).toHaveCount(1)
-    }, stand)
+        await ui(desk.locator('aside [data-tab=far]')).toHaveCount(1) // which keeps its own
+        // one at work comes by itself
+        await frame(desk).getByRole('textbox', { name: 'message' }).fill('wait'); await desk.keyboard.press('Enter')
+        await ui(page.locator('aside [data-tab=far] b.busy')).toHaveCount(1)
+        await desk.close()
+    })
 })
 
 test('a file opens to be read, and is saved by a button', async () => {

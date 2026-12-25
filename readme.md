@@ -19,9 +19,9 @@ curl $something | install.sh
 
 `opt [` `opt ]` switch tabs
 
-`opt w` close the current tab (stops its agent or terminal)
+`opt w` close a tab
 
-`opt q` quit (cmd+q on mac: stops every agent and terminal, ends the server, closes the window)
+`opt q` quit (`cmd+q` on mac)
 
 `opt m` pick the model for the current agent
 
@@ -29,7 +29,7 @@ curl $something | install.sh
 
 **closing and quitting**
 
-closing a window, reloading, or losing the connection stops nothing: agents and terminals keep running, and the tabs are back with the next window. closing one tab (`opt w`) stops that tab's agent or terminal. quitting (`opt q`, `cmd+q` on mac) stops everything, ends the server, and closes the window; saved tabs stay on disk for the next start.
+closing a window stops nothing, and neither does a reload or a lost connection: agents and terminals keep going, and their tabs are back in the next window. closing a tab stops what is in it. quitting stops everything, and keeps the tabs for next time.
 
 **from the terminal**
 
@@ -74,39 +74,41 @@ curl localhost:7222/agents -d '{"action":"end_loop","name":"luna"}'             
 
 ## always on
 
-the osmium server keeps running on its own. closing the window, reloading or a phone turning its screen off stops nothing: terminals and agents keep going, and their tabs are there when a window opens again. `opt q` quits everything (agents, terminals and the server), the same as `osm stop`. while an agent is working, each kind that has a window open (desktop or phone) gets its tab in the background in that kind's newest window, with its parents, unless a window of that kind already shows it.
+on windows the server needs no window, and starts again if it crashes. `osm always on` also starts it at login, `osm always off` undoes that, and `osm always` says which it is. `osm stop` quits, as `opt q` does.
 
-on windows `osm always on` starts the server at login without a window or a console, `osm always off` removes that, and `osm always` prints which it is. a small supervisor starts the server again if it crashes, waiting a second at first, doubling to a minute, and back to a second after a minute up; `osm stop` or quitting ends it cleanly. opening osmium on a server whose code is newer than the running one restarts it first, unless a window is open, an agent is working or looping or has messages or a question waiting, or a terminal is alive.
+an agent at work gets a tab by itself in the window you have open, and in the one on your phone. after an update osmium restarts the next time you open it, but not while there is a window, a terminal or a busy agent.
 
 ## from your phone
 
-
-the app stays local on port 7222 with no password. for your phone, remote access opens a second port (7225) behind a password and puts a tunnel in front of it:
+osmium has no password, because only your pc can reach it. for your phone there is a second way in, with a password and a tunnel:
 
 ```bash
-osm password        # set one: asked twice, never echoed. empty generates one and shows it once
-osm remote on       # start the door and tunnel, wait for the address, print it with a QR code
-osm remote          # is it on? which address?
-osm devices         # devices signed in
-osm devices rm 1    # sign one out and close its sockets at once
-osm remote off      # stop the tunnel and the door
+osm password        # set one, or press enter to be given one
+osm remote on       # prints the address and a qr code
+osm remote          # is it on, and where?
+osm devices         # what is signed in
+osm devices rm 1    # sign one out
+osm remote off
 ```
 
-pick the tunnel in `~/.osm/osm.yaml`:
+a new password signs every device out. without it only the app's name and icons load. your pc stays awake while remote is on, though its screen may turn off.
+
+`~/.osm/osm.yaml` says which tunnel:
 
 ```yaml
 remote:
-  tunnel: 'quick' # cloudflared quick tunnel: no account, new address each start
-  host: ''
+  tunnel: 'quick' # or `cloudflare`, `tailscale` or `none`
+  host: '' # your address, for `cloudflare`
 ```
 
-`cloudflare` runs a named tunnel in your own domain (`osm remote token` saves its token without echoing it, and `host` is its address). `tailscale` runs `tailscale serve` to the door, reachable only from your own devices, and undoes it on off. `none` runs only the door, for a tunnel you already have. cloudflared is taken from PATH or downloaded to `~/.osm/bin` on the first `osm remote on`.
+- `quick` needs no account, but its address is new each time, so an installed app won't find it again
+- `cloudflare` is a named tunnel on your own domain. `osm remote token` saves its token
+- `tailscale` can be reached only from your own devices
+- `none` is for a tunnel you already have. point it at port 7225
 
-only the phone's install files (`/manifest.webmanifest`, `/sw.js`, the icons) load without signing in; nothing private does. changing the password signs every device out. while remote is on, the PC stays awake (the screen may still turn off).
+the first two use cloudflared, which is downloaded to `~/.osm/bin` if you don't have it.
 
-**on a phone**
-
-open osmium in chrome on android and pick `install app` (or `add to home screen`) from its menu. it then starts like any other app, and says so when it can't reach your pc.
+then open the address in chrome on android, and pick `install app` (or `add to home screen`) from its menu.
 
 | finger | does | or tap |
 |---|---|---|
@@ -117,18 +119,18 @@ open osmium in chrome on android and pick `install app` (or `add to home screen`
 | long press on `send` | sends when the turn ends | `queue` |
 | drag in a terminal | scrolls back | |
 
-android's back closes whatever is open before it leaves. in the message box enter makes a new line, `+` attaches a picture from the camera or gallery, and the model's name opens the picker. terminals have a row of keys above the keyboard, where `ctrl` and `alt` hold for the next key.
+android's back closes whatever is open. in the message box enter is a new line, `+` adds a picture, and the model's name opens the picker. terminals get a row of the keys a phone lacks, where `ctrl` and `alt` hold for the next key.
 
-a wide table keeps its own sideways scroll, and pages of other sites keep all of their touches, so there the top bar is the way out. distances and timings are at the top of `core/shell/gestures.ts`.
+pages of other sites keep their touches to themselves, so there the top bar is the way out. distances and timings are at the top of `core/shell/gestures.ts`.
 
 ## from another computer
 
-`osm connect user@host` runs `ssh -N -L` to the server there (port 7222; add `--port` for another), waits until it answers, opens a window on the local end of the tunnel, and ends ssh when that window closes. `osm connect https://address` opens a window on that address directly. the server accepts `localhost` and `127.0.0.1` on any port as long as the page's origin is its own, so a plain tunnel works too:
+on windows `osm connect user@host` opens a window on the osmium there, through ssh. add `--port` if it isn't on 7222. `osm connect https://address` needs no ssh.
+
+your own tunnel works too:
 
 ```bash
-ssh -L 9000:127.0.0.1:7222 pc
-# then open http://127.0.0.1:9000/ in a browser, or:
-Osmium.exe --url http://127.0.0.1:9000/
+ssh -L 9000:127.0.0.1:7222 pc # then open http://127.0.0.1:9000
 ```
 
 **settings**
