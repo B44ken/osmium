@@ -281,14 +281,39 @@ test('a second supervisor exits and the first keeps its server', async () => {
     try {
         first = Bun.spawn([process.execPath, daemonFile], { env, cwd: dir, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
         expect(await waitFor(async () => (await health(port)).status === 200, 25_000)).toBe(true)
+        const began = Date.now()
         second = Bun.spawn([process.execPath, daemonFile], { env, cwd: dir, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
         expect(await Promise.race([second.exited, Bun.sleep(8000).then(() => 'waiting')])).toBe(0)
+        expect(Date.now() - began).toBeLessThan(6000)   // a healthy server makes the second one give up at once
         expect((await health(port)).status).toBe(200)
         await fetch(`http://127.0.0.1:${port}/quit`, { method: 'POST' })
         expect(await Promise.race([first.exited, Bun.sleep(8000).then(() => 'waiting')])).toBe(0)
     } finally {
         await fetch(`http://127.0.0.1:${port}/quit`, { method: 'POST', signal: AbortSignal.timeout(1000) }).catch(() => {})
         for (const child of [first, second]) if (child && child.exitCode === null) child.kill()
+        cleanup(dir)
+    }
+}, 45_000)
+
+test('a supervisor waits for a taken control pipe to clear, then starts its server', async () => {
+    const port = await freePort(), dir = tempDir()
+    const held = await listenControl(port, dir, () => {})
+    expect(held).toBeTruthy()
+    const env = { ...process.env, OSM_PORT: String(port), USERPROFILE: dir, HOME: dir }
+    const daemon = Bun.spawn([process.execPath, daemonFile], { env, cwd: dir, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
+    try {
+        await Bun.sleep(1000)
+        expect(daemon.exitCode).toBeNull()   // no healthy server yet, so it keeps waiting for the pipe
+        expect((await health(port)).status).toBe(0)
+        await held!.close()
+        expect(await waitFor(async () => (await health(port)).status === 200, 25_000)).toBe(true)
+        expect(daemon.exitCode).toBeNull()
+        await fetch(`http://127.0.0.1:${port}/quit`, { method: 'POST' })
+        expect(await Promise.race([daemon.exited, Bun.sleep(8000).then(() => 'waiting')])).toBe(0)
+    } finally {
+        await fetch(`http://127.0.0.1:${port}/quit`, { method: 'POST', signal: AbortSignal.timeout(1000) }).catch(() => {})
+        if (daemon.exitCode === null) daemon.kill()
+        await held?.close()
         cleanup(dir)
     }
 }, 45_000)

@@ -101,15 +101,26 @@ export async function supervise(script = server, {
 }
 
 if (import.meta.main) {
-    const port = Number(process.env.OSM_PORT) || 7222
+    const port = Number(process.env.OSM_PORT) || 7222, home = homedir()
     const control: Control = { stopping: false }
     const stop = () => {
         control.stopping = true
         control.wake?.()
         try { control.proc?.kill() } catch {}
     }
-    const held = await listenControl(port, homedir(), stop)
-    if (!held) process.exit(0)   // another supervisor is running
+    // during quit-and-reopen the old supervisor still holds the pipe until its server exits; wait for it
+    let held: Awaited<ReturnType<typeof listenControl>>
+    const deadline = Date.now() + 10_000
+    for (;;) {
+        held = await listenControl(port, home, stop)
+        if (held) break
+        try {
+            const text = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(400) }).then(r => r.text())
+            if (text === 'osmium agent') process.exit(0)   // someone else really runs the server on this port
+        } catch {}
+        if (Date.now() >= deadline) process.exit(0)
+        await Bun.sleep(200)
+    }
     let code = 0
     try { code = await supervise(server, { control }) }
     finally { await held.close() }
