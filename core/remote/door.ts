@@ -246,11 +246,13 @@ export function openDoor(options: DoorOptions = {}): Door {
                 } else return text('unsupported form', 415)
                 const store = readStore(home)
                 if (!store.password) return html(signInPage({ next, error: 'no password has been set' }), 401)
-                const result = await gate.attempt(() => verifyPassword(store.password!, password))
+                const checkedHash = store.password
+                const result = await gate.attempt(() => verifyPassword(checkedHash, password))
                 if ('busy' in result) return text('too many attempts', 429, { 'retry-after': '1' })
                 if (!result.ok) return html(signInPage({ next, error: 'wrong password' }), 401)
-                const { token } = await createDevice(home, request.headers.get('user-agent') ?? '', now())
-                return html('', 303, { location: next, 'set-cookie': sessionCookie(host, token) })
+                const created = await createDevice(home, request.headers.get('user-agent') ?? '', now(), checkedHash)
+                if (!created) return html(signInPage({ next, error: 'wrong password' }), 401)
+                return html('', 303, { location: next, 'set-cookie': sessionCookie(host, created.token) })
             }
             return text('method not allowed', 405, { allow: 'GET, POST' })
         }

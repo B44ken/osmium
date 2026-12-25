@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -200,5 +200,58 @@ test('a password change racing 50 touches and sign-ins never comes back and neve
         expect(store.devices!.length).toBe(10)
         expect(store.devices!.every(device => device.label.startsWith('new phone'))).toBe(true)
         expect(await authenticate(dir, `osmium_session=${old.token}`, '127.0.0.1:7225', base + 2 * 60 * 60_000, 1000)).toBeUndefined()
+    } finally { cleanup(dir) }
+})
+
+test('changeStore treats only a missing remote.json as empty, retries a bad read, and never overwrites it with {}', async () => {
+    const dir = home()
+    try {
+        const file = storeFile(dir)
+        // missing file is empty and a change creates it
+        await updateStore(dir, store => { store.token = 'first' })
+        expect(readStore(dir).token).toBe('first')
+
+        // a half-written file is retried; when it becomes readable the change is applied to the real contents
+        const good = JSON.stringify({ password: 'keep-me', devices: [{ hash: 'ab', created: 1, lastUsed: 2, label: 'phone' }], token: 'before' })
+        writeFileSync(file, '{"password": "half')
+        const applying = updateStore(dir, store => { store.token = 'after' })
+        await Bun.sleep(40)
+        writeFileSync(file, good)
+        await applying
+        const recovered = readStore(dir)
+        expect(recovered.password).toBe('keep-me')
+        expect(recovered.devices!.length).toBe(1)
+        expect(recovered.token).toBe('after')
+
+        // a file that never becomes readable throws after retries and is left untouched
+        const broken = '{"password": "still half'
+        writeFileSync(file, broken)
+        await expect(updateStore(dir, store => { store.token = 'should not happen' })).rejects.toThrow()
+        expect(readFileSync(file, 'utf8')).toBe(broken)
+        // later changes still work once the file is valid again
+        writeFileSync(file, JSON.stringify({ password: 'back', devices: [] }))
+        await updateStore(dir, store => { store.token = 'again' })
+        expect(readStore(dir).token).toBe('again')
+        expect(readStore(dir).password).toBe('back')
+    } finally { cleanup(dir) }
+})
+
+test('createDevice adds a device only if the checked password hash is still the current one', async () => {
+    const dir = home()
+    try {
+        await setPassword(dir, 'correct horse battery')
+        const oldHash = readStore(dir).password!
+        const good = await createDevice(dir, 'Chrome on Windows', Date.now(), oldHash)
+        expect(good).toBeDefined()
+        expect(listDevices(dir).length).toBe(1)
+
+        const newHash = await hashPassword('new correct horse')
+        await setPasswordHash(dir, newHash)
+        const stale = await createDevice(dir, 'Safari on iPhone', Date.now(), oldHash)
+        expect(stale).toBeUndefined()
+        expect(listDevices(dir).length).toBe(0)
+        const fresh = await createDevice(dir, 'Safari on iPhone', Date.now(), newHash)
+        expect(fresh).toBeDefined()
+        expect(listDevices(dir).length).toBe(1)
     } finally { cleanup(dir) }
 })

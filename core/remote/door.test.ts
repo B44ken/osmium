@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDoor } from './door'
 import {
-    PasswordGate, authenticate, cookieName, createDevice, readStore, revokeDevice, sessionCookie, setPassword,
+    PasswordGate, authenticate, cookieName, createDevice, hashPassword, readStore, revokeDevice, sessionCookie,
+    setPassword, setPasswordHash, verifyPassword,
 } from './password'
 
 const home = () => mkdtempSync(join(tmpdir(), 'osmium-door-'))
@@ -567,5 +568,36 @@ test('login refuses bodies over 64 KB by content-length and stops reading chunke
         expect(ok.status).toBe(303)
         expect(ok.headers.get('set-cookie')).toContain('__Host-osmium=')
         expect(readStore(s.dir).devices!.length).toBe(before + 1)
+    } finally { await s.done() }
+})
+
+test('a password change during the sign-in check does not let the old password create a device', async () => {
+    let changingDir = ''
+    let changed = false
+    const gate = {
+        attempt: async (verify: () => Promise<boolean>) => {
+            const ok = await verify()
+            if (ok && !changed) {
+                changed = true
+                await setPasswordHash(changingDir, await hashPassword('new correct horse'))
+            }
+            return { ok }
+        },
+    }
+    const s = await setup({ gate: gate as any })
+    changingDir = s.dir
+    try {
+        const before = readStore(s.dir).devices!.length
+        const response = await fetch(s.url('/login'), {
+            method: 'POST', redirect: 'manual',
+            headers: { Host: REMOTE, Origin: ORIGIN, 'content-type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ password: 'correct horse battery', next: '/' }),
+        })
+        expect(response.status).toBe(401)
+        expect(await response.text()).toContain('wrong password')
+        expect(response.headers.get('set-cookie')).toBeNull()
+        expect(readStore(s.dir).devices).toEqual([])
+        expect(before).toBe(1)
+        expect(await verifyPassword(readStore(s.dir).password!, 'new correct horse')).toBe(true)
     } finally { await s.done() }
 })

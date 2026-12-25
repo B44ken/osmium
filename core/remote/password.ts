@@ -20,12 +20,25 @@ export const readStore = (home = homedir()): Store => {
     try { return JSON.parse(readFileSync(storeFile(home), 'utf8')) ?? {} } catch { return {} }
 }
 
+// inside a change only a missing file counts as empty; a locked or half-written one is retried, then the change is refused
+async function readForChange(home: string): Promise<Store> {
+    const path = storeFile(home)
+    for (let tries = 0; ; tries++) {
+        try { return JSON.parse(readFileSync(path, 'utf8')) ?? {} }
+        catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}
+            if (tries >= 40) throw error
+            await Bun.sleep(25)
+        }
+    }
+}
+
 const queues = new Map<string, Promise<unknown>>()
 // every change reads the file inside this queue, right before writing, so two changes never overwrite each other
 export async function changeStore<T>(home: string, change: (store: Store) => T | Promise<T>): Promise<{ store: Store; result: T }> {
     const path = storeFile(home)
     const work = async () => {
-        const store = readStore(home)
+        const store = await readForChange(home)
         const result = await change(store)
         await mkdir(dirname(path), { recursive: true })
         await atomicWrite(path, JSON.stringify(store, null, 2))
@@ -72,11 +85,17 @@ export function deviceLabel(ua = '') {
     return browser || os || (ua.trim().slice(0, 32) || 'unknown device')
 }
 
-export async function createDevice(home: string, ua = '', now = Date.now()) {
+export async function createDevice(home: string, ua?: string, now?: number): Promise<{ token: string; device: Device }>
+export async function createDevice(home: string, ua: string | undefined, now: number | undefined, checkedHash: string): Promise<{ token: string; device: Device } | undefined>
+export async function createDevice(home: string, ua = '', now = Date.now(), checkedHash?: string) {
     const token = randomBytes(32).toString('base64url')
     const device: Device = { hash: tokenHash(token), created: now, lastUsed: now, label: deviceLabel(ua) }
-    await changeStore(home, store => { (store.devices ??= []).push(device) })
-    return { token, device }
+    const { result } = await changeStore(home, store => {
+        if (checkedHash !== undefined && store.password !== checkedHash) return false
+        ;(store.devices ??= []).push(device)
+        return true
+    })
+    return result ? { token, device } : undefined
 }
 
 export function listDevices(home: string) {
