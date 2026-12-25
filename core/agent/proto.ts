@@ -1,7 +1,8 @@
 import { writeSync } from "node:fs"
 import type { load } from "../config"
 
-export type Models = { current: string, list: { value: string, name: string }[] }
+export type Effort = { current: string, list: { value: string, name: string }[] }
+export type Models = { current: string, list: { value: string, name: string }[], effort?: Effort }
 export type msgOut =
     | { t: "models", models: Models }
     | { t: "ready" }
@@ -25,6 +26,7 @@ export type msgIn =
     | { t: "say", text: string, images?: Picture[], steer?: boolean, id?: string }
     | { t: "stop" }
     | { t: "model", value: string }
+    | { t: "effort", value: string }
     | { t: "perm", id: string, allow: boolean }
     | { t: "answer", id: string, answers: Answers }
 
@@ -36,5 +38,5 @@ export type Ask = {
 }
 
 export type Io = { chat: (o: msgOut) => void, log: typeof log, ask: Ask }
-export type Backend = { say: (text: string, images?: Picture[], steer?: boolean) => Promise<void>, stop: () => Promise<void>, model: (value: string) => Promise<void>, close: () => Promise<void>, died: Promise<never> }   // died rejects if the agent goes away by itself
+export type Backend = { say: (text: string, images?: Picture[], steer?: boolean) => Promise<void>, stop: () => Promise<void>, model: (value: string) => Promise<void>, effort: (value: string) => Promise<void>, close: () => Promise<void>, died: Promise<never> }   // died rejects if the agent goes away by itself
 export type Start = (opts: { cwd: string, spec: string, resume?: string, config: ReturnType<typeof load>["agent"], stderr: (text: string) => void, url?: string }, io: Io) => Promise<Backend>

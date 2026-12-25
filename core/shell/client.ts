@@ -11,6 +11,7 @@ type Tab = {
     path: string; at: number // tabs stand in the order they were first opened, so one that comes back finds its place
     id: string; type: Type; title: string; cwd: string; el: HTMLElement
     focus(): void; font(size: number): void; close(): void; name?: string; label?: string; model?: string; busy?: boolean; unseen?: boolean
+    spec?: string   // the model a brand new chat starts with; a saved chat keeps its own
     load?(): void   // an agent whose page, and so process, has not been started yet
     revive?(): void // a terminal whose server went away
 }
@@ -129,7 +130,7 @@ function makeFrame(tab: Tab, src: string, sandbox?: string) {
 function makeAgent(tab: Tab) {
     tab.load = () => {
         tab.load = undefined
-        makeFrame(tab, `/agent?${new URLSearchParams({ id: tab.id, cwd: tab.cwd, embedded: '1' })}`)
+        makeFrame(tab, `/agent?${new URLSearchParams({ id: tab.id, cwd: tab.cwd, embedded: '1', ...(tab.spec ? { spec: tab.spec } : {}) })}`)
     }
     tab.close = () => void fetch(`/session?${new URLSearchParams({ id: tab.id, cwd: tab.cwd })}`, { method: 'DELETE' })
 }
@@ -169,12 +170,12 @@ function makeWeb(tab: Tab, address: string) {
     void go(address)
 }
 
-function add({ type, path, id, parent: from, at, label, name }: Saved) {
+function add({ type, path, id, parent: from, at, label, name, spec }: Saved & { spec?: string }) {
     const el = document.createElement('section')
     el.className = 'view'
     el.inert = true
     views.append(el)
-    const tab: Tab = { id, type, path, at, label, name, parent: from, el, title: path || (type === 'web' ? 'new page' : settings.home), focus() {}, font() {}, close() {},
+    const tab: Tab = { id, type, path, at, label, name, spec, parent: from, el, title: path || (type === 'web' ? 'new page' : settings.home), focus() {}, font() {}, close() {},
         cwd: type === 'edit' ? parent(path) : type === 'web' ? current?.cwd ?? settings.home : path || settings.home }
     const after = tabs.findIndex(other => other.at > at)
     tabs.splice(after < 0 ? tabs.length : after, 0, tab)
@@ -185,12 +186,12 @@ function add({ type, path, id, parent: from, at, label, name }: Saved) {
     return tab
 }
 
-function open(type: Type, path: string, id: string = crypto.randomUUID(), background = false, from?: string, name?: string) {
+function open(type: Type, path: string, id: string = crypto.randomUUID(), background = false, from?: string, name?: string, spec?: string) {
     const existing = tabs.find(tab => tab.id === id)
     // in the background it is an agent that is running again, which must not take the user from their tab
     if (existing) { if (!background) return pick(existing); existing.load?.(); return draw() }
     const place = places[id]
-    const tab = add({ type, path, id, name, parent: from ?? place?.parent, at: place?.at ?? Math.max(Date.now(), (tabs.at(-1)?.at ?? 0) + 1) })
+    const tab = add({ type, path, id, name, parent: from ?? place?.parent, at: place?.at ?? Math.max(Date.now(), (tabs.at(-1)?.at ?? 0) + 1), spec })
     if (background && current) { tab.load?.(); draw() } else pick(tab)
     // the agents above and below it come from the server, which knows the closed ones
     if (type === 'agent') tell({ family: id })
@@ -249,6 +250,7 @@ window.addEventListener('message', event => {
     const tab = tabs.find(tab => tab.id === event.data?.agent)
     if (!tab) return
     if (event.data.ready) return activate(tab)
+    if (event.data.start?.cwd) { open('agent', event.data.start.cwd, crypto.randomUUID(), false, undefined, undefined, typeof event.data.start.spec === 'string' ? event.data.start.spec : undefined); return }
     if (event.data.link) { if (/^https?:/i.test(event.data.link)) open('web', event.data.link); return }
     tab.name = event.data.name; tab.label = event.data.title; tab.model = event.data.model; tab.busy = event.data.busy; tab.unseen = event.data.unseen && tab !== current
     if (tab === current) document.title = `${titled(tab)} · osmium`

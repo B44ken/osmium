@@ -21,13 +21,21 @@ const css = `.usage { display: flex; flex-direction: column; gap: 8px; flex-shri
 .usage .fill.warn { background: #d19a66; }
 .usage .fill.hot { background: #e06c75; }`
 
-export function usageBars(aside: HTMLElement) {
-    const style = document.createElement('style')
-    style.textContent = css
-    document.head.append(style)
+let styled = false
+function style() {
+    if (styled || typeof document === 'undefined') return
+    styled = true
+    const tag = document.createElement('style')
+    tag.textContent = css
+    document.head.append(tag)
+}
+
+export type UsageView = { el: HTMLElement, show(next: UsageValues): void, dispose(): void }
+// one set of bars, wherever they are shown: the sidebar and the model picker
+export function usageView(): UsageView {
+    style()
     const box = document.createElement('div')
     box.className = 'usage'
-    aside.append(box)
     let values: UsageValues = {}, timer: ReturnType<typeof setTimeout> | undefined
     const draw = () => {
         const now = Date.now()
@@ -56,5 +64,11 @@ export function usageBars(aside: HTMLElement) {
         if (next !== Infinity) timer = setTimeout(draw, Math.min(2_147_000_000, Math.max(0, next - now) + 50))
     }
     draw()
-    return { show(next: UsageValues) { values = next ?? {}; draw() } }
+    return { el: box, show(next: UsageValues) { values = next ?? {}; draw() }, dispose() { clearTimeout(timer); timer = undefined } }
+}
+
+export function usageBars(aside: HTMLElement) {
+    const view = usageView()
+    aside.append(view.el)
+    return { show: view.show }
 }

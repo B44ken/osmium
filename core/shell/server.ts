@@ -333,6 +333,7 @@ const testLaunch = process.env.OSM_TEST_LAUNCH ? (await import(pathToFileURL(pro
 const app = serveAgent({ port, extend,
     ...(testLaunch ? { launch: testLaunch } : {}),
     onSession: watch,
+    usage: () => usage.snapshot(),
     onUsage: event => usage.record('claude', event.percent, event.resets),
     onTurn: session => { if (/^opencode(\/|$)/.test(session.spec)) usage.turn() },
     // show agents that other agents start, without pulling the user away from their tab

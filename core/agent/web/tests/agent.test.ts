@@ -510,24 +510,23 @@ test('real startup failures reach the browser before ready', async () => {
     } finally { await real.stop() }
 })
 
-test('opt+m picks a model and the chat remembers it', async () => {
+test('opt+m opens the picker with the chat model on top, and another provider opens a new chat', async () => {
     const { page, id } = await pageFor()
     await say(page, 'hello')
     await ui(page.locator('.assistant').last()).toHaveText('finished')
-    await ui(page.getByRole('button', { name: 'send', exact: true })).toBeVisible()
     await page.keyboard.press('Alt+KeyM')
-    await ui(page.getByRole('option', { name: 'Small' })).toBeFocused()
-    await page.keyboard.press('ArrowDown')
-    await page.keyboard.press('Enter')
-    await ui(page.getByRole('listbox')).toHaveCount(0)
-    await ui(page.getByRole('textbox', { name: 'message' })).toBeFocused()
-    await ui.poll(async () => (await app.chats.file(id).json()).spec).toBe('fixture/large')
-    await ui(page.locator('.assistant').last()).toHaveText('model notice')
-    await ui(page.getByRole('button', { name: 'send', exact: true })).toBeVisible()
-    await page.keyboard.press('Alt+KeyM')
-    await ui(page.getByRole('option', { name: 'Large' })).toHaveAttribute('aria-selected', 'true')
+    await ui(page.locator('.picker-model.selected')).toContainText('Small')
+    await ui(page.locator('.picker-model.selected')).toBeFocused()
     await page.keyboard.press('Escape')
     await ui(page.getByRole('listbox')).toHaveCount(0)
+    await ui(page.getByRole('textbox', { name: 'message' })).toBeFocused()
+    await page.keyboard.press('Alt+KeyM')
+    await page.getByRole('option', { name: 'Opus' }).click()
+    await ui(page.getByRole('listbox')).toHaveCount(0)
+    await ui.poll(async () => new URL(page.url()).searchParams.get('id')).not.toBe(id)
+    const next = new URL(page.url()).searchParams.get('id')!
+    await ui.poll(async () => (await app.sessions.get(next))?.spec).toBe('claude/opus')
+    await ui(page.locator('.surface.active .row')).toHaveCount(0)
     await page.close()
 }, 20_000)
 

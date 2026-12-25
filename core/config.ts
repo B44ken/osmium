@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 
 type Cfg = {
     font: { mono: string; sans: string; size: number; sizes: Record<string, number> }
-    agent: { permissions: string; effort: string; model: string; loop: number }
+    agent: { permissions: string; effort: string; model: string; loop: number; models?: string[] }
     window: { open: 'app' | 'browser'; width: number; height: number; sidebar: { width: number; slidedelay: number; slideduration: number } }
 }
 

@@ -6,6 +6,7 @@ import { launch as launchAgent } from "../launch"
 import type { Usage } from "../proto"
 import { actions, nameFor, peers } from "./peers"
 import { tool } from "./tool"
+import { Models } from "./models"
 import index from "./index.html"
 
 // lets the all-in-one shell add its own pages and sockets behind the same origin checks
@@ -16,8 +17,9 @@ export type Extend = (request: Request, url: URL, server: Bun.Server<any>) => Pr
 export const busy = (session: Session) => session.status !== 'exited'
     && (session.status === 'working' || session.state.loop || session.state.queued.length > 0 || !!session.state.ask || !!session.state.askq)
 
-export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent, extend = undefined as Extend | undefined, onSpawn = undefined as ((session: Session, parent?: { id: string }, sender?: { id: string }) => void) | undefined, onUsage = undefined as ((usage: Usage) => void) | undefined, onTurn = undefined as ((session: Session) => void) | undefined, onSession = undefined as ((session: Session) => void) | undefined, loop = undefined as number | undefined } = {}) {
+export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent, extend = undefined as Extend | undefined, onSpawn = undefined as ((session: Session, parent?: { id: string }, sender?: { id: string }) => void) | undefined, onUsage = undefined as ((usage: Usage) => void) | undefined, onTurn = undefined as ((session: Session) => void) | undefined, onSession = undefined as ((session: Session) => void) | undefined, loop = undefined as number | undefined, usage = undefined as (() => unknown) | undefined, models = undefined as Models | undefined } = {}) {
     const chats = new Chats(home)
+    const modelList = models ?? new Models({ home, ids: () => load().agent.models ?? [] })
     const sessions = new Map<string, Promise<Session>>(), names = new Map<string, string>()
     const ended = new WeakSet<Session>(), owners = new WeakMap<Session, Promise<Session>>()
     let closing = false
@@ -45,7 +47,14 @@ export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent
             for (const chat of await chats.agents(Date.now() - 7 * 24 * 60 * 60 * 1000)) taken.add(chat.name!)
             const name = saved?.name ?? names.get(id) ?? nameFor(id, taken)
             names.set(id, name)
-            const session = new Session(id, cwd, chats, name, loop, parent ?? saved?.parent, onUsage, onTurn)
+            const session: Session = new Session(id, cwd, chats, name, loop, parent ?? saved?.parent, onUsage, onTurn, next => {
+                const clients = [...session.clients]
+                session.clients.clear()
+                void create(id, cwd, next, session.parent, session).then(fresh => {
+                    for (const client of clients) { client.data.session = fresh; fresh.clients.add(client) }
+                    fresh.publish()
+                }, () => {})
+            }, replace?.effort)
             session.spec = spec
             return session.start(launch, `http://127.0.0.1:${server.port}`)
         })
@@ -86,6 +95,8 @@ export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent
             // whatever began now would be cut off within seconds; pages keep trying until the next server is up
             if (closing) return new Response('stopping', { status: 503 })
             if (url.pathname === '/health') return new Response('osmium agent')
+            if (url.pathname === '/models') return Response.json(modelList.groups())
+            if (url.pathname === '/usage') return Response.json(usage ? usage() : {})
             if (url.pathname === '/settings') {
                 const { font, window } = load()
                 return Response.json({ home, cwd: process.cwd(), mono: font.mono, size: font.sizes.agent ?? font.size, sidebar: window.sidebar })
@@ -118,7 +129,7 @@ export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent
                     if (session) { sessions.delete(id); await stopSession(session) }
                     return new Response(null, { status: 204 })
                 }
-                if (!sessions.has(id)) void create(id, cwd)
+                if (!sessions.has(id)) void create(id, cwd, url.searchParams.get('spec') ?? '')
                 const session = await sessions.get(id)!
                 if (server.upgrade(request, { data: { session, viewing: false } as any })) return
                 return new Response('websocket required', { status: 400 })

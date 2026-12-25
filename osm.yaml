@@ -19,3 +19,15 @@ agent:
   effort: 'xhigh'
   model: 'claude/opus'
   loop: 10
+  # models covered by Vercel Token Pass: https://vercel.com/docs/ai-gateway/token-pass
+  # (update this list when the pass changes; names come from ai-gateway.vercel.sh/v1/models)
+  models:
+    - deepseek/deepseek-v4.1-flash
+    - deepseek/deepseek-v4.1-flash-1017
+    - deepseek/deepseek-v4.1-flash-1214
+    - zai/glm-5.3
+    - zai/glm-5.3-flash
+    - zai/glm-5.4
+    - moonshotai/kimi-k3
+    - moonshotai/kimi-k3.1-pro
+    - amazon/ergo-1.0
