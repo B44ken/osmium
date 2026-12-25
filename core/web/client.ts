@@ -45,7 +45,7 @@ const lang = await language?.load()
 // an extension with no server gets no socket at all — opening one only to be closed 1008 leaves a
 // half-wired client that then writes didOpen into a dead socket
 const ls = id ? languageServer({
-    serverUri: `ws://${location.host}/lsp?lang=${id}`, rootUri: uri(dir), documentUri: uri(path), languageId: id, workspaceFolders: [{ name: dir, uri: uri(dir) }]
+    serverUri: `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/lsp?lang=${id}`, rootUri: uri(dir), documentUri: uri(path), languageId: id, workspaceFolders: [{ name: dir, uri: uri(dir) }]
 }) : []
 
 const save = (view: EditorView) =>
@@ -62,7 +62,7 @@ const view = new EditorView({
         ].concat(lang ? [lang] : [], ls)
     })
 })
-view.focus()
+if (!matchMedia('(pointer: coarse)').matches) view.focus() // on a phone that would open the keyboard
 
 // called by the app on opt+/opt-
 window.osmFont = size => view.dispatch({ effects: fontComp.reconfigure(fontTheme(size)) })

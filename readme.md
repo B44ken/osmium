@@ -104,6 +104,23 @@ remote:
 
 only the phone's install files (`/manifest.webmanifest`, `/sw.js`, the icons) load without signing in; nothing private does. changing the password signs every device out. while remote is on, the PC stays awake (the screen may still turn off).
 
+**on a phone**
+
+open osmium in chrome on android and pick `install app` (or `add to home screen`) from its menu. it then starts like any other app, and says so when it can't reach your pc.
+
+| finger | does | or tap |
+|---|---|---|
+| drag right, from anywhere on the page | pulls the sidebar out. drag left puts it back | `≡` |
+| swipe across the top bar | next or previous tab | its name, then `next` or `previous` |
+| long press on a tab | rename or close it | its name in the top bar |
+| pinch | text size, kept on this phone | its name, then `a−` or `a+` |
+| long press on `send` | sends when the turn ends | `queue` |
+| drag in a terminal | scrolls back | |
+
+android's back closes whatever is open before it leaves. in the message box enter makes a new line, `+` attaches a picture from the camera or gallery, and the model's name opens the picker. terminals have a row of keys above the keyboard, where `ctrl` and `alt` hold for the next key.
+
+a wide table keeps its own sideways scroll, and pages of other sites keep all of their touches, so there the top bar is the way out. distances and timings are at the top of `core/shell/gestures.ts`.
+
 ## from another computer
 
 `osm connect user@host` runs `ssh -N -L` to the server there (port 7222; add `--port` for another), waits until it answers, opens a window on the local end of the tunnel, and ends ssh when that window closes. `osm connect https://address` opens a window on that address directly. the server accepts `localhost` and `127.0.0.1` on any port as long as the page's origin is its own, so a plain tunnel works too:

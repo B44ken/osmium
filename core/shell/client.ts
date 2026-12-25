@@ -4,9 +4,11 @@ import '@xterm/xterm/css/xterm.css'
 import './style.css'
 import type { Layout, Places, Saved } from './tabs'
 import { usageBars } from './usage-bars'
+import { coarse } from './gestures'
+import { touch } from './touch'
 
 type Type = Saved['type']
-type Tab = {
+export type Tab = {
     parent?: string // the agent that started this one
     path: string; at: number // tabs stand in the order they were first opened, so one that comes back finds its place
     id: string; type: Type; title: string; cwd: string; el: HTMLElement
@@ -48,7 +50,7 @@ function makeTerm(tab: Tab) {
     tab.el.append(box)
     const term = new Terminal({ theme, scrollback: 10_000, fontSize: size('term'), fontFamily: `${JSON.stringify(settings.mono)}, Consolas, monospace` })
     const fit = new FitAddon()
-    term.loadAddon(fit); term.open(box); fit.fit()
+    term.loadAddon(fit); term.open(box); phone?.term(tab, term); fit.fit()
     let socket: WebSocket | undefined, pending: ReturnType<typeof setTimeout> | undefined
     let replaying = false, closed = false
     const send = (message: object) => { if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)) }
@@ -85,7 +87,7 @@ function makeTerm(tab: Tab) {
         }
     }
     connect()
-    term.onData(input => { if (!replaying && !closed) send({ input }) })
+    term.onData(input => { if (!replaying && !closed) send({ input: phone?.typed(term, input) ?? input }) })
     term.onResize(({ cols, rows }) => send({ size: [cols, rows] }))
     term.parser.registerOscHandler(9, data => {
         if (!data.startsWith('9;')) return false
@@ -114,8 +116,8 @@ function makeFrame(tab: Tab, src: string, sandbox?: string) {
     frame.addEventListener('load', () => {
         loaded = true
         // our own pages share this origin, so shortcuts keep working while they have focus
-        try { listen(frame.contentWindow!) } catch {}
-        if (tab === current) tab.focus()
+        try { listen(frame.contentWindow!); phone?.loaded(tab, frame.contentWindow!) } catch {}
+        if (tab === current) focus()
     })
     if (sandbox) frame.setAttribute('sandbox', sandbox)
     frame.src = src
@@ -214,13 +216,14 @@ function reveal(tab: Tab) {
 function pick(tab: Tab | undefined, unfold = true) {
     current = tab
     tab?.load?.()
+    if (phone) sidebar(false)
     if (unfold && tab) reveal(tab)
     for (const other of tabs) {
         const active = other === tab
         other.el.classList.toggle('active', active); other.el.inert = !active
         if (other.type === 'agent') activate(other)
     }
-    if (tab) { tab.unseen = false; tab.focus() }
+    if (tab) { tab.unseen = false; focus() }
     document.title = tab ? `${titled(tab)} · osmium` : 'osmium'
     draw()
     if (shown) void loadList()
@@ -249,13 +252,16 @@ window.addEventListener('message', event => {
     if (event.origin !== location.origin) return
     const tab = tabs.find(tab => tab.id === event.data?.agent)
     if (!tab) return
-    if (event.data.ready) return activate(tab)
+    if (event.data.ready) { phone?.loaded(tab, event.source as Window); return activate(tab) }
     if (event.data.start?.cwd) { open('agent', event.data.start.cwd, crypto.randomUUID(), false, undefined, undefined, typeof event.data.start.spec === 'string' ? event.data.start.spec : undefined); return }
     if (event.data.link) { if (/^https?:/i.test(event.data.link)) open('web', event.data.link); return }
     tab.name = event.data.name; tab.label = event.data.title; tab.model = event.data.model; tab.busy = event.data.busy; tab.unseen = event.data.unseen && tab !== current
     if (tab === current) document.title = `${titled(tab)} · osmium`
     draw()
 })
+
+// a phone's keyboard covers half of it, so there it comes only for a tap on something to type in
+const focus = () => { if (!phone) current?.focus() }
 
 // sidebar
 type Entry = { name: string; path: string; isDir: boolean }
@@ -264,7 +270,7 @@ const closed = new Set<string>()
 const toggle = (key: string) => { if (!closed.delete(key)) closed.add(key); draw() }
 const titled = (tab: Tab) => tab.label || (tab.name ? `${tab.name} · ` : '') + tilde(tab.title)
 // a model id without its provider and version: vercel/deepseek/deepseek-v4.1-flash is deepseek
-const brand = ({ model = '' }: Tab) => {
+const brand = ({ model = '' }: Pick<Tab, 'model'>) => {
     const id = model.split('/').at(-1)!.replace(/^claude-/, '')
     return id === 'default' ? 'claude' : /^[a-z]+(-[a-z]{2,})*?(?=-?[a-z]?\d|\[|$)/i.exec(id)?.[0] ?? id
 }
@@ -310,6 +316,7 @@ function sidebar(on: boolean) {
     if (on === shown || renaming) return
     shown = on
     aside.classList.toggle('visible', on); aside.inert = !on
+    phone?.sidebar(on)
     if (!on) edge.classList.remove('wide')
     clearTimeout(timer)
     if (on) timer = setTimeout(() => void loadList(), settings.sidebar.slidedelay * 1000)
@@ -322,8 +329,19 @@ function save() {
     const message = JSON.stringify({ save: layout })
     if (message !== sent) events.send(sent = message)
 }
+// the models at work, or done and not looked at yet
+function mark(speaks: Pick<Tab, 'model' | 'busy' | 'unseen'>[]) {
+    const working = speaks.filter(t => t.busy), loud = working.length ? working : speaks.filter(t => t.unseen)
+    if (!loud.length) return
+    const names = [...new Set(loud.map(brand))].filter(Boolean).join(' '), mark = document.createElement(names ? 'b' : 'i')
+    mark.textContent = names; mark.className = working.length ? 'busy' : ''
+    // rows are redrawn with every piece of a reply, so the glow picks up where it was
+    mark.style.animationDelay = `-${performance.now() % 2200}ms`
+    return mark
+}
 function draw() {
     save()
+    phone?.draw()
     if (renaming) return
     const row = (text: string, click: (event: MouseEvent) => void, kind = '') => {
         const button = document.createElement('button'), label = document.createElement('span')
@@ -356,19 +374,17 @@ function draw() {
             item.append(fold)
         }
         // a folded agent also speaks for the ones it hides
-        const speaks = folded ? family(tab) : [tab], working = speaks.filter(t => t.busy), loud = working.length ? working : speaks.filter(t => t.unseen)
-        if (loud.length) {
-            const names = [...new Set(loud.map(brand))].filter(Boolean).join(' '), mark = document.createElement(names ? 'b' : 'i')
-            mark.textContent = names; mark.className = working.length ? 'busy' : ''
-            // rows are redrawn with every piece of a reply, so the glow picks up where it was
-            mark.style.animationDelay = `-${performance.now() % 2200}ms`
-            item.append(mark)
-        }
+        item.append(mark(folded ? family(tab) : [tab]) ?? '')
         return [item, ...(folded ? [] : below.flatMap(child => tabRow(child, depth + 1, seen)))]
     }
-    const items = tabs.filter(tab => tab.type !== 'agent').flatMap(tab => tabRow(tab)), agents = roots(), files = listing
+    const items = tabs.filter(tab => tab.type !== 'agent').flatMap(tab => tabRow(tab)), agents = roots(), files = listing, elsewhere = phone?.elsewhere() ?? [], chats = past.filter(chat => !elsewhere.some(agent => agent.id === chat.id))
     if (agents.length) items.push(...section('agents', () => agents.flatMap(tab => tabRow(tab))))
-    if (past.length) items.push(...section('past chats', () => past.map(chat => row(chat.name ? `${chat.name} · ${chat.title}` : chat.title, () => reopen(chat)))))
+    if (elsewhere.length) items.push(...section('running elsewhere', () => elsewhere.map(agent => {
+        const item = row([agent.name, agent.title || tilde(agent.cwd)].filter(Boolean).join(' · '), () => open('agent', agent.cwd, agent.id, false, agent.parent, agent.name))
+        item.append(mark([agent]) ?? '')
+        return item
+    })))
+    if (chats.length) items.push(...section('past chats', () => chats.map(chat => row(chat.name ? `${chat.name} · ${chat.title}` : chat.title, () => reopen(chat)))))
     if (files) items.push(...section('files', () => [
         ...(files.up ? [row('../', () => void loadList(files.up!), 'dim')] : []),
         ...files.entries.map(e => row(e.isDir ? `${e.name}/` : e.name, () => e.isDir ? void loadList(e.path) : open('edit', e.path), e.isDir ? 'dim' : '')),
@@ -395,12 +411,12 @@ function rename(tab: Tab) {
         }
         dismissed = false
         document.title = `${titled(current!)} · osmium`
-        draw(); sidebar(false); current?.focus()
+        draw(); sidebar(false); focus()
     }
     input.onkeydown = event => { if (event.key === 'Enter') finish(true); if (event.key === 'Escape') finish(false) }
     input.onblur = () => finish(true)
 }
-const sections = ['agents', 'past chats', 'files']
+const sections = ['agents', 'running elsewhere', 'past chats', 'files']
 const icon = (name: 'chevron' | 'branch') => {
     const span = document.createElement('span')
     span.className = `icon ${name}`
@@ -434,8 +450,8 @@ menu.onkeydown = event => {
     if (kind && !event.repeat && !event.ctrlKey) { event.preventDefault(); make(kind.type) }
 }
 menu.onclick = event => { if (event.target === menu) menu.close() } // the backdrop
-menu.oncancel = () => setTimeout(() => current?.focus())
-const showMenu = () => { sidebar(false); window.focus(); menu.showModal() }
+menu.oncancel = () => setTimeout(focus)
+const showMenu = () => { sidebar(false); phone?.rest(); window.focus(); menu.showModal() }
 aside.querySelector<HTMLElement>('.new')!.onclick = showMenu
 
 // pages from other sites swallow the keyboard, so the left edge opens the sidebar by mouse too
@@ -448,12 +464,15 @@ aside.onmouseleave = event => { if (event.clientX > 6) sidebar(false) }
 document.documentElement.onmouseleave = () => { if (edge.classList.contains('wide')) sidebar(false) }
 
 const step = (offset: number) => { const all = ordered(); if (current) pick(all[(all.indexOf(current) + offset + all.length) % all.length]) }
+const resize = (type: Type, to: number) => {
+    const next = settings.sizes[type] = Math.min(48, Math.max(6, to))
+    for (const tab of tabs) if (tab.type === type) tab.font(next)
+    return next
+}
 const bump = (delta: number) => {
     const type = current?.type
     if (!type || type === 'web') return
-    const next = settings.sizes[type] = Math.min(48, Math.max(6, size(type) + delta))
-    for (const tab of tabs) if (tab.type === type) tab.font(next)
-    void fetch('/font', { method: 'POST', body: JSON.stringify({ type, size: next }) })
+    void fetch('/font', { method: 'POST', body: JSON.stringify({ type, size: resize(type, size(type) + delta) }) })
 }
 const keys: Record<string, () => void> = {
     KeyT: showMenu, KeyW: () => { if (current) remove(current) },
@@ -461,7 +480,10 @@ const keys: Record<string, () => void> = {
     KeyQ: () => { void fetch('/quit', { method: 'POST' }) },
     BracketLeft: () => step(-1), BracketRight: () => step(1), Equal: () => bump(1), Minus: () => bump(-1),
 }
+const phone = coarse ? touch({ aside, sizes: settings.sizes, tabs: () => tabs, current: () => current, shown: () => shown, renaming: () => !!renaming,
+    titled, mark, sidebar, menu: showMenu, step, rename, remove, resize, draw }) : undefined
 function listen(target: Window) {
+    phone?.watch(target)
     target.addEventListener('keydown', event => {
         if (menu.open || renaming) { if (event.key === 'Alt') event.preventDefault(); return }
         if (!event.altKey || event.ctrlKey) return // ctrl+alt is altgr, which types characters

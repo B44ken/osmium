@@ -76,3 +76,38 @@ aside i.busy { animation: breathe 1.1s ease-in-out infinite alternate; }
 @keyframes breathe { from { opacity: .5; } to { opacity: .12; } }
 .embedded .viewer { box-shadow: none; border-radius: 0; padding: 0; background: transparent; }
 .embedded .surface { inset: 0; }
+/* on a phone the message has a line to itself, with its buttons below it */
+@media (pointer: coarse) {
+    :root { font-size: 15px; }
+    html, body, #app { height: 100dvh; overscroll-behavior: none; touch-action: pan-y; -webkit-tap-highlight-color: transparent; }
+    button { min-height: 44px; min-width: 44px; user-select: none; }
+    .viewer { padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); box-shadow: none; border-radius: 0; }
+    .surface { inset: 0; padding: 0 6px 6px; }
+    .transcript { overscroll-behavior: contain; touch-action: pan-y; }
+    .rows { padding: 16px 10px; }
+    .assistant .table { overscroll-behavior-x: contain; }
+    .bar { border-radius: 12px; margin-bottom: 6px; }
+    .questions { max-height: 70%; overflow: auto; touch-action: pan-y; }
+    .options { flex-direction: column; }
+    .option { flex: none; min-width: 100%; justify-content: center; }
+    .questions input { min-height: 44px; min-width: 0; padding: 0 12px; font-size: 16px; }
+    .actions button { flex-shrink: 0; }
+    .permission span { min-width: 0; overflow-wrap: anywhere; }
+    .composer { flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px; border-radius: 12px; }
+    .field { flex: 1 0 100%; }
+    .field::after, .field textarea { padding: 11px 6px; font-size: 16px; line-height: 22px; }
+    .field textarea { touch-action: pan-y; }
+    .composer .attach { padding: 0; font-size: 24px; font-weight: 300; background: none; }
+    .composer .attach[aria-expanded=true] { transform: rotate(45deg); }
+    .composer .model { flex: 0 1 auto; min-width: 44px; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; color: #ffffff99; background: none; }
+    .composer .loop { padding: 0 8px; font-size: 13px; }
+    .composer .send { flex-shrink: 0; margin-left: auto; touch-action: manipulation; }
+    .composer :is(.loop, .queue) { flex-shrink: 0; margin-left: auto; }
+    .composer :is(.loop, .queue) ~ :is(.queue, .send) { margin-left: 0; }
+    .attached { padding: 6px 6px 0; border-radius: 12px 12px 0 0; }
+    .attached + .composer { border-radius: 0 0 12px 12px; }
+    .attached img { height: 88px; }
+    /* the cross looks no bigger, but takes a finger */
+    .attached button { top: 0; right: 0; width: 44px; min-height: 44px; padding: 9px; line-height: 26px; background-clip: content-box; }
+    .queued .unqueue { min-height: 44px; margin: -12px -8px -12px 0; font-size: 18px; }
+}

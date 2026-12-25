@@ -243,8 +243,14 @@ const bundle = async () => {
 let built: ReturnType<typeof bundle> | undefined
 
 const page = `<!doctype html><html lang=en><meta charset=utf-8><title>osmium</title>
-<link rel=stylesheet href=/shell.css><body><div id=views></div><div id=edge></div><aside><div class=list></div><button class=new aria-label="new tab">+</button></aside><dialog aria-label="new tab"></dialog><script type=module src=/shell.js></script></body></html>`
+<meta name=viewport content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"><meta name=theme-color media="(pointer: coarse)" content=#303133>
+<link rel=manifest href=/manifest.webmanifest crossorigin=use-credentials><link rel=stylesheet href=/shell.css><body><div id=views></div><div id=edge></div><aside><div class=list></div><button class=new aria-label="new tab">+</button></aside><dialog aria-label="new tab"></dialog><script type=module src=/shell.js></script></body></html>`
 const ours = { 'content-security-policy': "frame-ancestors 'self'", 'cache-control': 'no-store' }
+// what a phone needs to install this as an app. the door gives these to anyone, so nothing private goes in them
+const install: Record<string, [file: string, type: string]> = {
+    '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'], '/sw.js': ['sw.js', 'text/javascript'],
+    '/icon-192.png': ['icons/icon-192.png', 'image/png'], '/icon-512.png': ['icons/icon-512.png', 'image/png'], '/icon-maskable.png': ['icons/icon-maskable.png', 'image/png'],
+}
 const num = (value: string | null, fallback: number) => Math.min(1000, Math.max(2, Number(value) || fallback))
 
 // a session still starting counts as busy; /health must answer at once even while an agent boots
@@ -272,7 +278,8 @@ const extend: Extend = async (request, url, server) => {
     }
     if (request.headers.get('sec-fetch-site') === 'cross-site') return new Response('forbidden', { status: 403 })
     if (path === '/remote') return remote.handle(request)
-    const post = request.method === 'POST'
+    const post = request.method === 'POST', asset = install[path]
+    if (asset) return new Response(Bun.file(join(import.meta.dir, asset[0])), { headers: { ...ours, 'content-type': asset[1] } })
     switch (path) {
         case '/': return new Response(page, { headers: { ...ours, 'content-type': 'text/html' } })
         case '/shell.js': return new Response((await (built ??= bundle())).js, { headers: { ...ours, 'content-type': 'text/javascript' } })

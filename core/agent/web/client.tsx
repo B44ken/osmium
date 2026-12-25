@@ -7,6 +7,7 @@ import DOMPurify from "dompurify"
 import { applyUpdate } from "./state"
 import type { Command, PastChat, Row, Settings, State } from "./state"
 import { ModelPicker } from "./picker"
+import { PHOTO, coarse, onBack, touches } from "../../shell/gestures"
 
 declare global {
     interface Window {
@@ -111,12 +112,13 @@ async function picture(file: File) {
     image.src = url
     await image.decode()   // throws for a file that is not really a picture
     const data = url.slice(url.indexOf(',') + 1), kind = kinds.find(([start]) => data.startsWith(start))?.[1]
-    if (kind) return `data:image/${kind};base64,${data}`
+    const scale = coarse ? Math.min(1, PHOTO / Math.max(image.naturalWidth, image.naturalHeight)) : 1
+    if (kind && scale === 1) return `data:image/${kind};base64,${data}`
     // anything else the browser can show, such as a bmp, goes as a png
     const canvas = document.createElement('canvas')
-    canvas.width = image.naturalWidth; canvas.height = image.naturalHeight
-    canvas.getContext('2d')!.drawImage(image, 0, 0)
-    return canvas.toDataURL('image/png')
+    canvas.width = Math.round(image.naturalWidth * scale); canvas.height = Math.round(image.naturalHeight * scale)
+    canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height)
+    return canvas.toDataURL(`image/${kind ?? 'png'}`)
 }
 
 function Questions({ ask, send }: { ask: NonNullable<State['askq']>; send: (command: Command) => void }) {
@@ -152,12 +154,15 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
     const writeState = (next: State) => { stateRef.current = next; setState(next) }
     const changeState = (change: (old: State) => State) => writeState(change(stateRef.current))
     const [optimisticRows, setOptimisticRows] = useState<Row[]>([])
-    const [picking, setPicking] = useState(false)
+    const [picking, setPicking] = useState(false), [attaching, setAttaching] = useState(false)
     const [input, setInput] = useState('')
     const [images, setImages] = useState<string[]>([])   // data urls, waiting to be sent
     const [problem, setProblem] = useState('')
     const reading = useRef(0), lost = useRef(false), drafted = useRef(false), optimistic = useRef(new Set<string>()), clickSent = useRef(0)
     const scroller = useRef<HTMLDivElement>(null), field = useRef<HTMLTextAreaElement>(null)
+    const composer = useRef<HTMLFormElement>(null), gallery = useRef<HTMLInputElement>(null), camera = useRef<HTMLInputElement>(null)
+    // on a phone focus brings the keyboard up over half the page, so there only a tap on the field does it
+    const refocus = () => { if (!coarse) field.current?.focus() }
     const atBottom = useRef(true), first = useRef(true), visible = useRef(active)
     const transport = useRef<(command: Command) => void>(() => {})
     visible.current = active
@@ -201,7 +206,7 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
 
     useLayoutEffect(() => {
         transport.current({ t: 'viewing', active })
-        if (active) field.current?.focus()
+        if (active) refocus()
     }, [active])
     // a message still being written holds the loop's next wake-up off
     const drafting = !!input || images.length > 0
@@ -210,7 +215,7 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
 
     useEffect(() => {
         if (!active) { setPicking(false); return }
-        const toggle = () => setPicking(old => { if (old) field.current?.focus(); return !old })
+        const toggle = () => setPicking(old => { if (old) refocus(); return !old })
         const down = (event: KeyboardEvent) => {
             if (!event.altKey || event.ctrlKey || event.code !== 'KeyM') return
             event.preventDefault()
@@ -220,7 +225,10 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
         window.addEventListener('keydown', down)
         return () => { window.osmModels = undefined; window.removeEventListener('keydown', down) }
     }, [active])
-    const closePicker = () => { setPicking(false); field.current?.focus() }
+    const closePicker = () => { setPicking(false); refocus() }
+    useLayoutEffect(() => {
+        if (coarse && (picking || attaching)) return onBack(() => { setPicking(false); setAttaching(false) }, [...new Set([window, window.parent])])
+    }, [picking, attaching])
 
     const rows = optimisticRows.length ? [...state.rows, ...optimisticRows] : state.rows
     const lastText = rows.at(-1)?.text
@@ -228,7 +236,7 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
         if (first.current || atBottom.current) scroller.current!.scrollTop = scroller.current!.scrollHeight
         if (rows.length) first.current = false
     }, [lastText, rows.length, state.queued.length])
-    useEffect(() => { if (active) field.current?.focus() }, [])
+    useEffect(() => { if (active) refocus() }, [])
     // a growing composer or a new bar shrinks the transcript, and images grow it as they load: neither may hide its end
     useEffect(() => {
         const resize = new ResizeObserver(() => { if (atBottom.current) scroller.current!.scrollTop = scroller.current!.scrollHeight })
@@ -254,13 +262,16 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
     }
     function unqueue(message: State['queued'][number]) {
         transport.current({ t: 'unqueue', id: message.id })
-        if (!input) { setInput(message.text); field.current?.focus() }
+        if (!input) { setInput(message.text); refocus() }
     }
     function paste(event: ClipboardEvent) {
         const files = [...event.clipboardData!.files].filter(file => file.type.startsWith('image/'))
         // copied cells and documents carry a picture of themselves beside their text, and it is the text that is meant
         if (!files.length || event.clipboardData!.getData('text/plain')) return
         event.preventDefault()
+        attach(files)
+    }
+    function attach(files: File[]) {
         setProblem('')
         reading.current++   // sending waits, so a quick enter cannot leave these behind
         void Promise.allSettled(files.map(picture)).then(read => {
@@ -272,10 +283,21 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
     function sendOrStop(event: Event) {
         event.preventDefault()
         const now = Date.now()
-        if (now - clickSent.current < 400) return void field.current?.focus()
+        if (now - clickSent.current < 400) return refocus()
         if (state.buttonState !== 'send' && !input.trim() && !images.length) transport.current({ t: 'stop' })
-        else if (say()) clickSent.current = now
-        field.current?.focus()   // left on the button, which turns into stop, a space would press it
+        else if (say()) { clickSent.current = now; if (coarse) field.current?.blur() }   // the reply gets the whole screen
+        refocus()   // left on the button, which turns into stop, a space would press it
+    }
+    // a long press on send queues, as ctrl+enter does
+    const hold = useRef(() => {})
+    hold.current = () => { if (drafting && say(true)) field.current?.blur() }
+    useEffect(() => {
+        if (coarse) touches(window, { hold: at => composer.current?.contains(at) && at.closest('.send') ? () => hold.current() : undefined })
+    }, [])
+    const chosen = (event: Event & { currentTarget: HTMLInputElement }) => {
+        const files = [...event.currentTarget.files!]
+        event.currentTarget.value = ''   // so the same picture can be chosen again
+        if (files.length) attach(files)
     }
     return <section class={`surface ${active ? 'active' : ''}`} aria-hidden={!active} inert={!active}>
         <div class="transcript" ref={scroller} onScroll={() => {
@@ -298,21 +320,34 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
         {(images.length > 0 || problem) && <div class="attached">
             {images.map((image, i) => <div key={i}>
                 <img src={image} alt="pasted image" />
-                <button type="button" aria-label="remove image" onClick={() => { setImages(old => old.filter((_, at) => at !== i)); field.current?.focus() }}>×</button>
+                <button type="button" aria-label="remove image" onClick={() => { setImages(old => old.filter((_, at) => at !== i)); refocus() }}>×</button>
             </div>)}
             {problem && <span class="error">{problem}</span>}
         </div>}
         {/* enter sends or steers; ctrl/cmd+enter queues; shift+enter is a new line. stopping takes a click on an empty box */}
-        <form class="composer" onSubmit={sendOrStop} onKeyDown={event => {
+        <form class="composer" ref={composer} onSubmit={sendOrStop} onMouseDown={event => {
+            if (coarse && event.target !== field.current) event.preventDefault()   // a button leaves the keyboard as it is
+        }} onKeyDown={event => {
             // safari reports the enter that ends an ime composition only as key code 229
             if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || (event.shiftKey && event.target === field.current)) return
+            if (coarse && !event.ctrlKey && !event.metaKey) return   // a phone has no shift+enter, and has a send button
             event.preventDefault()
             say(event.ctrlKey || event.metaKey)
         }}>
-            <div class="field" data-value={input}><textarea ref={field} rows={1} placeholder="message" aria-label="message" value={input} onInput={event => setInput(event.currentTarget.value)} onPaste={paste} autoComplete="off" spellcheck={false} /></div>
+            <div class="field" data-value={input}><textarea ref={field} rows={1} placeholder="message" aria-label="message" value={input} onInput={event => setInput(event.currentTarget.value)} onPaste={paste} autoComplete={coarse ? 'on' : 'off'} spellcheck={coarse} /></div>
+            {/* android offers no camera for a plain picture input, so each has its own */}
+            {coarse && <>
+                <input ref={gallery} type="file" accept="image/*" multiple hidden onChange={chosen} />
+                <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={chosen} />
+                <button type="button" class="attach" aria-label="attach a picture" aria-expanded={attaching} onClick={() => setAttaching(old => !old)}>+</button>
+                {attaching ? [['camera', camera], ['gallery', gallery]].map(([name, from]) =>
+                    <button key={name} type="button" onClick={() => { setAttaching(false); (from as typeof camera).current!.click() }}>{name as string}</button>)
+                    : <button type="button" class="model" aria-label="model" onClick={() => setPicking(old => !old)}>{state.models?.list.find(model => model.value === state.models!.current)?.name ?? 'model'}</button>}
+            </>}
             {state.loop && <button type="button" class="loop" aria-label="end loop" title="end loop"
-                onClick={() => { void fetch('/agents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'end_loop', name: id }) }); field.current?.focus() }}>loop ×</button>}
-            <button>{state.buttonState}</button>
+                onClick={() => { void fetch('/agents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'end_loop', name: id }) }); refocus() }}>loop ×</button>}
+            {coarse && drafting && state.buttonState !== 'send' && <button type="button" class="queue" title="send when this turn ends" onClick={() => hold.current()}>queue</button>}
+            <button class="send">{state.buttonState}</button>
         </form>
     </section>
 }
