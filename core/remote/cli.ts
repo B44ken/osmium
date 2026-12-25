@@ -113,7 +113,7 @@ const when = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace(
 const deviceLine = (device: Device, index: number) => `${index + 1}. ${device.label} - last used ${when(device.lastUsed)}, added ${when(device.created)}`
 
 async function passwordCommand(io: Resolved) {
-    const first = await io.secret('new password (at least 10 characters, empty generates one): ')
+    const first = await io.secret('new password (empty generates one): ')
     if (!first) {
         const generated = generatePassword()
         const hash = await hashPassword(generated)
@@ -123,7 +123,6 @@ async function passwordCommand(io: Resolved) {
         io.out('it will not be shown again; change it with `osm remote password`.')
         return 0
     }
-    if (Array.from(first).length < 10) { io.err('password must be at least 10 characters'); return 1 }
     const second = await io.secret('repeat password: ')
     if (first !== second) { io.err('passwords did not match'); return 1 }
     const hash = await hashPassword(first)

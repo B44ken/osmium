@@ -15,7 +15,6 @@ const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 test('password is saved as an argon2id hash with atomic write and every device is signed out', async () => {
     const dir = home()
     try {
-        await expect(setPassword(dir, 'short')).rejects.toThrow()
         await setPassword(dir, 'correct horse battery')
         const raw = readFileSync(storeFile(dir), 'utf8')
         expect(raw).not.toContain('correct horse battery')

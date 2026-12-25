@@ -58,7 +58,6 @@ export function generatePassword() {
 }
 
 export async function hashPassword(password: string) {
-    if (typeof password !== 'string' || Array.from(password).length < 10) throw new Error('password must be at least 10 characters')
     return Bun.password.hash(password, { algorithm: 'argon2id' })
 }
 

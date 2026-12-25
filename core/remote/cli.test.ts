@@ -64,7 +64,7 @@ test('osm remote password generates and shows a strong password once when empty,
     } finally { await service.stop(); cleanup(dir) }
 })
 
-test('osm remote password checks length and confirmation, and changing it signs every device out', async () => {
+test('osm remote password takes any length, checks confirmation, and changing it signs every device out', async () => {
     const dir = home()
     const port = await freePort()
     const service = await fakeService(port, async body => {
@@ -73,15 +73,14 @@ test('osm remote password checks length and confirmation, and changing it signs 
     })
     try {
         const short = capture({ home: dir, env: { OSM_PORT: String(port) }, secret: async () => 'short' })
-        expect(await runCli(['password'], short.io)).toBe(1)
-        expect(short.err()).toMatch(/at least 10/)
-        expect(existsSync(storeFile(dir))).toBe(false)
+        expect(await runCli(['password'], short.io)).toBe(0)
+        expect(await verifyPassword(readStore(dir).password!, 'short')).toBe(true)
 
         const answers = ['correct horse battery', 'not the same password']
         const mismatch = capture({ home: dir, env: { OSM_PORT: String(port) }, secret: async () => answers.shift()! })
         expect(await runCli(['password'], mismatch.io)).toBe(1)
         expect(mismatch.err()).toMatch(/did not match/)
-        expect(service.calls.length).toBe(0)
+        expect(service.calls.length).toBe(1)
 
         await setPassword(dir, 'old correct horse')
         await createDevice(dir, 'Chrome on Windows')
@@ -93,9 +92,9 @@ test('osm remote password checks length and confirmation, and changing it signs 
         expect(changed.out()).not.toContain('new correct horse')
         expect(listDevices(dir).length).toBe(0)
         expect(await verifyPassword(readStore(dir).password!, 'new correct horse')).toBe(true)
-        expect(service.calls.map(call => call.cmd)).toEqual(['password'])
-        expect(JSON.stringify(service.calls[0])).not.toContain('new correct horse')
-        expect(service.calls[0].hash).toBe(readStore(dir).password!)
+        expect(service.calls.map(call => call.cmd)).toEqual(['password', 'password'])
+        expect(JSON.stringify(service.calls[1])).not.toContain('new correct horse')
+        expect(service.calls[1].hash).toBe(readStore(dir).password!)
     } finally { await service.stop(); cleanup(dir) }
 })
 
