@@ -4,11 +4,11 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { elicit, fiveHour, start, toolEvents } from './acp'
+import { elicit, fiveHour, nearestEffort, start, toolEvents } from './acp'
 import { launch, type Launch } from './launch'
 import { Chats, toolLine } from './web/chats'
 import { Session } from './web/session'
-import type { Io, Question } from './proto'
+import type { Io, msgIn, Question } from './proto'
 import type { CreateElicitationRequest } from '@agentclientprotocol/sdk'
 
 const form: CreateElicitationRequest = {
@@ -733,3 +733,133 @@ test('acp passes the mcp server for session/new and session/resume only when the
         await rm(dir, { recursive: true, force: true })
     }
 }, 30_000)
+
+test('nearest effort keeps the picked level, else the closest one the new model has', () => {
+    expect(nearestEffort(['none', 'low', 'high', 'max', 'default'], 'xhigh', 'none')).toBe('high')
+    expect(nearestEffort(['low', 'high', 'max', 'default'], 'xhigh', 'low')).toBe('high')
+    expect(nearestEffort(['low', 'high', 'max'], 'ultra')).toBe('max')
+    expect(nearestEffort(['low', 'medium', 'high', 'xhigh', 'max', 'default'], 'xhigh')).toBe('xhigh')
+    expect(nearestEffort(['low', 'high'], 'none')).toBe('low')
+    expect(nearestEffort(['default', 'low'], 'default')).toBe('default')
+    expect(nearestEffort(['default'], 'xhigh', 'default')).toBe('default')
+    expect(nearestEffort([], 'low')).toBeUndefined()
+})
+
+const effortAdapter = `
+const reply = (id, body) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, ...body }) + '\\n')
+const levels = {
+    a: [['default', 'Default'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Xhigh'], ['max', 'Max']],
+    b: [['none', 'None'], ['low', 'Low'], ['high', 'High'], ['max', 'Max'], ['default', 'Default']],
+}
+const build = (model, effort) => {
+    const out = [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model,
+        options: [{ value: 'a', name: 'A' }, { value: 'b', name: 'B' }, { value: 'plain', name: 'Plain' }] }]
+    if (levels[model]) out.push({ id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: effort,
+        options: levels[model].map(([value, name]) => ({ value, name })) })
+    return out
+}
+let model = 'a', effort = 'default', options = build(model, effort)
+for await (const line of console) {
+    const { id, method, params } = JSON.parse(line)
+    if (method === 'initialize') { reply(id, { result: { protocolVersion: 1 } }); continue }
+    if (method === 'session/new') { reply(id, { result: { sessionId: 'fake', configOptions: options } }); continue }
+    if (method === 'session/set_config_option') {
+        if (params.configId === 'model') { model = params.value; effort = 'default' }
+        else if (params.configId === 'effort') effort = params.value
+        options = build(model, effort)
+        reply(id, { result: { configOptions: options } })
+        continue
+    }
+    if (method === 'session/prompt') { reply(id, { result: { stopReason: 'end_turn' } }); continue }
+    reply(id, { result: { configOptions: options } })
+}
+`
+
+test('thinking levels come from the thought_level option, lowest first, and a picked level follows the chat across models', async () => {
+    const real = { ...childProcess }
+    mock.module('node:child_process', () => ({ ...real, spawn: (_: string, __: string[], options: childProcess.SpawnOptions) => real.spawn(process.execPath, ['-e', effortAdapter], options) }))
+    try {
+        const events: any[] = []
+        const io = { chat: (event: any) => events.push(event), log: () => {}, ask: async () => undefined } as unknown as Io
+        const backend = await start({ cwd: tmpdir(), spec: 'claude/a', config: { permissions: 'auto', effort: 'xhigh', model: '', loop: 0 }, stderr: () => {} }, io)
+        const models = () => events.filter(event => event.t === 'models').at(-1)!.models
+        expect(models().effort).toEqual({ current: 'xhigh', list: [
+            { value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' },
+            { value: 'xhigh', name: 'Xhigh' }, { value: 'max', name: 'Max' }, { value: 'default', name: 'Default' },
+        ] })
+        await backend.model('b')
+        expect(models()).toMatchObject({ current: 'b', effort: { current: 'high', list: [
+            { value: 'none', name: 'None' }, { value: 'low', name: 'Low' }, { value: 'high', name: 'High' },
+            { value: 'max', name: 'Max' }, { value: 'default', name: 'Default' },
+        ] } })
+        await backend.effort('max')
+        expect(models().effort.current).toBe('max')
+        await backend.model('a')
+        expect(models().effort.current).toBe('max')
+        await backend.model('plain')
+        expect(models().effort).toBeUndefined()
+        await backend.effort('high')
+        await backend.model('b')
+        expect(models().effort.current).toBe('max')
+        await backend.close()
+    } finally {
+        mock.module('node:child_process', () => real)
+    }
+}, 20_000)
+
+test('a picked thinking level is saved with the chat and restored when it reopens', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'osmium-session-effort-'))
+    try {
+        const chats = new Chats(home), launched: any[] = [], sent: msgIn[] = []
+        let emit: (event: any) => void = () => {}
+        const fake: Launch = (options, send) => {
+            launched.push(options); emit = send
+            return { alive: true, exited: new Promise<never>(() => {}), send: message => sent.push(message), close: async () => {} }
+        }
+        const id = crypto.randomUUID(), viewer = { data: { viewing: false } } as any
+        const session = await new Session(id, home, chats, 'effort', 0).start(fake)
+        emit({ t: 'ready' }); emit({ t: 'session', id: 's1', spec: 'claude/opus' })
+        emit({ t: 'models', models: { current: 'opus', list: [{ value: 'opus', name: 'Opus' }], effort: { current: 'xhigh',
+            list: [{ value: 'low', name: 'Low' }, { value: 'xhigh', name: 'Xhigh' }] } } })
+        expect(session.state.spec).toBe('claude/opus')
+        session.command({ t: 'say', text: 'hi' }, viewer)
+        session.command({ t: 'effort', value: 'low' }, viewer)
+        expect(sent.at(-1)).toEqual({ t: 'effort', value: 'low' })
+        expect(session.state.models?.effort?.current).toBe('low')
+        emit({ t: 'end', error: false })
+        await session.close()
+        const stored = await chats.file(id).json()
+        expect(stored.spec).toBe('claude/opus')
+        expect(stored.effort).toBe('low')
+
+        const again = await new Session(id, home, chats, 'effort', 0).start(fake)
+        expect(launched[1].config.effort).toBe('low')
+        expect(again.spec).toBe('claude/opus')
+        await again.close()
+    } finally {
+        await rm(home, { recursive: true, force: true })
+    }
+})
+
+test('switching provider is asked for only while the chat is empty', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'osmium-session-switch-'))
+    try {
+        const switches: string[] = []
+        let emit: (event: any) => void = () => {}
+        const fake: Launch = (_options, send) => {
+            emit = send
+            return { alive: true, exited: new Promise<never>(() => {}), send: () => {}, close: async () => {} }
+        }
+        const session = await new Session(crypto.randomUUID(), home, new Chats(home), 'switch', 0, undefined, undefined, undefined, spec => { switches.push(spec) }).start(fake)
+        emit({ t: 'ready' }); emit({ t: 'session', id: 's1', spec: 'claude/opus' })
+        const viewer = { data: { viewing: false } } as any
+        session.command({ t: 'switch', spec: 'opencode/vercel/zai/glm-5.4' }, viewer)
+        expect(switches).toEqual(['opencode/vercel/zai/glm-5.4'])
+        session.command({ t: 'say', text: 'hi' }, viewer)
+        session.command({ t: 'switch', spec: 'opencode/vercel/zai/glm-5.4' }, viewer)
+        expect(switches).toEqual(['opencode/vercel/zai/glm-5.4'])
+        await session.close()
+    } finally {
+        await rm(home, { recursive: true, force: true })
+    }
+})

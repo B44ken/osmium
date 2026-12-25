@@ -66,6 +66,7 @@ export const launch: Launch = ({ cwd, resume, spec, config = load().agent, url }
                 else fail(error)
             })
             if (message.t === 'model') backend?.model(message.value).catch(fail)
+            if (message.t === 'effort') backend?.effort(message.value).catch(fail)
             if (message.t === 'perm') pending.get(message.id)?.(message.allow)
             if (message.t === 'answer') pending.get(message.id)?.(message.answers)
             if (message.t === 'stop') { cancel(); backend?.stop().catch(fail) }

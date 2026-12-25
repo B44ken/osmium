@@ -12,6 +12,7 @@ export class Session {
     state: State
     session = ''
     spec = ''
+    effort?: string
     parent?: string
     clients = new Set<Client>()
     agent!: Agent
@@ -29,9 +30,10 @@ export class Session {
 
     // wait is the minutes of quiet after which a looping agent is woken, 0 for never
     constructor(readonly id: string, readonly cwd: string, readonly chats: Chats, readonly name = 'agent', private wait = load().agent.loop, parent?: string,
-        private onUsage?: (usage: Usage) => void, private onTurn?: (session: Session) => void) {
-        this.state = { id, name, title: '', cwd, rows: [], buttonState: 'send', ask: null, askq: null, unseen: false, loop: false, models: null, queued: [] }
+        private onUsage?: (usage: Usage) => void, private onTurn?: (session: Session) => void, private onSwitch?: (spec: string) => void, effort?: string) {
+        this.state = { id, name, title: '', cwd, spec: '', rows: [], buttonState: 'send', ask: null, askq: null, unseen: false, loop: false, models: null, queued: [] }
         this.parent = parent
+        this.effort = effort
     }
 
     async start(launch: Launch, url = '') {
@@ -43,8 +45,11 @@ export class Session {
             this.state.rows = stored.rows.map(row => ({ ...row, id: crypto.randomUUID() }))
             this.state.queued = stored.queued ?? []
             this.state.loop = !!stored.loop && this.wait > 0
+            if (stored.effort) this.effort = stored.effort
         }
-        this.agent = launch({ cwd: this.cwd, resume: this.session, spec: this.spec, url: this.url ? `${this.url}/mcp/${this.id}` : undefined }, event => this.handle(event))
+        this.state.spec = this.spec
+        const config = load().agent
+        this.agent = launch({ cwd: this.cwd, resume: this.session, spec: this.spec, url: this.url ? `${this.url}/mcp/${this.id}` : undefined, config: { ...config, effort: this.effort ?? config.effort } }, event => this.handle(event))
         void this.agent.exited.then(reason => {
             const cut = this.ready && this.state.buttonState !== 'send'   // no end comes for a turn cut off like this
             this.state.buttonState = 'send'
@@ -69,6 +74,15 @@ export class Session {
             const at = this.state.queued.findIndex(message => message.id === command.id)
             if (at >= 0) { this.state.queued.splice(at, 1); this.save(); this.publish() }
             return
+        }
+        if (command.t === 'switch') {
+            if (!this.state.rows.length && !this.state.queued.length) this.onSwitch?.(command.spec)
+            return
+        }
+        if (command.t === 'effort') {
+            this.effort = command.value
+            if (this.state.models?.effort) this.state.models = { ...this.state.models, effort: { ...this.state.models.effort, current: command.value } }
+            this.save()
         }
         let images: string[] | undefined
         if (command.t === 'say' && command.images?.length) {
@@ -128,7 +142,7 @@ export class Session {
                 break
             case 'session': {
                 const switched = this.session === event.id && this.spec !== event.spec
-                this.session = event.id; this.spec = event.spec
+                this.session = event.id; this.spec = event.spec; this.state.spec = event.spec
                 if (switched) this.save()   // a resumed chat keeps the model it was switched to
                 break
             }
@@ -276,7 +290,7 @@ export class Session {
     rename(title: string) { this.state.title = title; this.save(); this.publish() }
 
     private save() {
-        const saved = { id: this.id, cwd: this.cwd, name: this.name, parent: this.parent, session: this.session, spec: this.spec, renamed: this.state.title, loop: this.state.loop, rows: structuredClone(this.state.rows), queued: structuredClone(this.state.queued) }
+        const saved = { id: this.id, cwd: this.cwd, name: this.name, parent: this.parent, session: this.session, spec: this.spec, effort: this.effort, renamed: this.state.title, loop: this.state.loop, rows: structuredClone(this.state.rows), queued: structuredClone(this.state.queued) }
         // one failed save must not stop the later ones
         this.saving = this.saving.then(() => this.chats.save(saved)).catch(error => console.error('could not save chat', this.id, error))
     }
