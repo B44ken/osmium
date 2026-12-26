@@ -7,10 +7,12 @@ import * as acp from '@agentclientprotocol/sdk'
 import { z } from 'zod'
 import type { Backend, Effort, Io, Picture, Question, Start } from './proto'
 
-const agents = {
+const agents: Record<string, { package: string, modes: Record<string, string> }> = {
     claude: { package: 'claude-agent-acp', modes: { auto: 'auto', bypass: 'bypassPermissions', ask: 'default' } },
     codex: { package: 'codex-acp', modes: { auto: 'agent', bypass: 'agent-full-access', ask: 'read-only' } },
     opencode: { package: '', modes: { auto: 'build', bypass: 'build', ask: 'build' } },
+    // the official cli, on your own account (`freebuff login`). its session modes are its models, so it has no permission modes
+    freebuff: { package: '', modes: { auto: '', bypass: '', ask: '' } },
 }
 // opencode has no permission modes; its rules come from config instead
 const opencodeRules: Record<string, object> = { auto: {}, bypass: { permission: 'allow' }, ask: { permission: { edit: 'ask', bash: 'ask' } } }
@@ -96,8 +98,7 @@ function toolInput(provider: string, name: string, { rawInput, locations, conten
     return input?.arguments !== undefined && !input.command ? input.arguments : input
 }
 // claude reports a call before it has written the arguments. later reports of it carry the same id here, to fill in its row
-export function toolEvents(provider: string) {
-    const calls = new Map<string, { id: string, name: string }>()
+export function toolEvents(provider: string, calls = new Map<string, { id: string, name: string }>()) {
     return (update: ToolUpdate) => {
         if (update.sessionUpdate === 'tool_call') calls.set(update.toolCallId, { id: crypto.randomUUID(), name: toolName(provider, update) })
         else if (update.rawInput === undefined) return
@@ -105,6 +106,14 @@ export function toolEvents(provider: string) {
         return call && { t: 'tool' as const, ...call, input: toolInput(provider, call.name, update) }
     }
 }
+
+// what a tool produced, as plain text: messages, edits as -/+ lines, minus the markdown fences adapters wrap output in.
+// ponytail: an edit shows every old line then every new one, not a real unified diff; fine for the snippets agents edit.
+export const toolOutput = (content: acp.ToolCallContent[]) => content.map(c => {
+    if (c.type === 'diff') return [`${c.path}`, ...(c.oldText?.split('\n') ?? []).map(l => `- ${l}`), ...c.newText.split('\n').map(l => `+ ${l}`)].join('\n')
+    if (c.type === 'content' && c.content.type === 'text') return c.content.text.replace(/^```[\w-]*\n([\s\S]*?)\n?```$/, '$1')
+    return ''
+}).filter(Boolean).join('\n\n')
 
 // the five-hour plan window of claude's quota snapshot, in the shape the sidebar shows
 export function fiveHour(status: any): { percent: number, resets: number } | undefined {
@@ -130,13 +139,15 @@ export function promptContent(text: string, images: Picture[]) {
 
 export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, io) => {
     const [provider, ...rest] = spec.split('/'), model = rest.join('/')   // opencode's own model ids contain slashes
-    const agent = agents[provider as keyof typeof agents]
-    if (!agent) throw new Error(`unsupported agent: ${provider}; use claude/model, codex/model or opencode/model`)
-    const mode = agent.modes[config.permissions as keyof typeof agent.modes]
-    if (!mode) throw new Error('agent.permissions must be auto, ask, or bypass')
+    const agent = agents[provider!]
+    if (!agent) throw new Error(`unsupported agent: ${provider}; use claude/model, codex/model, opencode/model or freebuff/model`)
+    const mode = agent.modes[config.permissions]
+    if (mode === undefined) throw new Error('agent.permissions must be auto, ask, or bypass')
     if (!existsSync(cwd)) throw new Error(`no such directory: ${cwd}`)
+    if (provider === 'freebuff' && !Bun.which('freebuff')) throw new Error('freebuff not found; install a build with --acp (see github.com/CodebuffAI/freebuff) and run `freebuff login`')
     const folder = (name: string) => dirname(fileURLToPath(import.meta.resolve(`${name}/package.json`)))
     const command = provider === 'opencode' ? [join(folder('opencode-ai'), 'bin/opencode.exe'), 'acp']   // named .exe on every platform
+        : provider === 'freebuff' ? ['freebuff', '--acp']
         : ['node', join(folder(`@agentclientprotocol/${agent.package}`), 'dist/index.js')]
     const env = provider === 'opencode' ? { OPENCODE_CONFIG_CONTENT: JSON.stringify(opencodeRules[config.permissions]) } : {}
     const proc = spawn(command[0]!, command.slice(1), { windowsHide: true, env: { ...process.env, ...env }, stdio: 'pipe', cwd })
@@ -162,7 +173,7 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
     let promptError: unknown
     let unprompted = false   // claude starts turns by itself, such as when a background command finishes; no prompt reports their end
     let compacting = ''   // the call for compacting a chat left idle, which claude also starts by itself. nothing but the call reports its end
-    const tool = toolEvents(provider!)
+    const calls = new Map<string, { id: string, name: string }>(), tool = toolEvents(provider!, calls)
     const connection = acp.client({ name: 'osmium' })
         .onNotification(acp.methods.client.session.update, ({ params: { update } }) => {
             const meta = update._meta?.codex as CodexMeta | undefined
@@ -179,6 +190,7 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
             if (!(prompts || detached) && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(update.sessionUpdate)) unprompted = true
             switch (update.sessionUpdate) {
                 case 'usage_update':   // only the one that closes a turn has a cost
+                    io.chat({ t: 'context', used: update.used, size: update.size })
                     if (!unprompted || prompts || detached || !update.cost) break
                     unprompted = false
                     io.chat({ t: 'end', error: false }); void quota()
@@ -193,6 +205,8 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
                 case 'tool_call_update': {
                     const event = tool(update), made = (update._meta?.claudeCode as { toolName?: string } | undefined)?.toolName
                     if (event) io.chat(event)
+                    const call = calls.get(update.toolCallId), output = update.content?.length ? toolOutput(update.content) : undefined
+                    if (call && (update.status || output !== undefined)) io.chat({ t: 'toolResult', id: call.id, status: update.status ?? undefined, output })
                     if (idle && made === 'compact') compacting = update.toolCallId
                     if (compacting !== update.toolCallId || !['completed', 'failed'].includes(update.status ?? '')) break
                     compacting = ''
@@ -201,6 +215,12 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
                     io.chat({ t: 'end', error: false })
                     break
                 }
+                case 'plan': io.chat({ t: 'plan', entries: update.entries.map(({ content, status }) => ({ content, status })) }); break
+                case 'notice': io.chat({ t: 'note', text: [update.title, update.description].filter(Boolean).join(': ') }); break
+                case 'compaction_update': io.chat({ t: 'note', id: update.compactionId, text: update.status === 'in_progress' ? 'compacting context…'
+                    : update.status === 'completed' ? 'context compacted' : `compaction ${update.status}${update.error ? `: ${update.error}` : ''}` }); break
+                case 'session_info_update': if (update.title) io.chat({ t: 'title', text: update.title }); break
+                case 'available_commands_update': io.chat({ t: 'commands', commands: update.availableCommands.map(({ name, description }) => ({ name, description })) }); break
             }
         })
         .onNotification('quota/status_update', (params: unknown) => params, ({ params }) => {
@@ -212,7 +232,8 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
             const name = params.toolCall.title ?? 'tool', bypass = config.permissions === 'bypass'
             // claude asks about some calls even in bypass mode, and an agent nobody is watching would wait for good
             if (bypass) io.log('allowed, permissions are bypass:', name.slice(0, 300))
-            const allow = bypass || await io.ask({ t: 'ask', name, input: params.toolCall.rawInput }, signal)
+            // freebuff has no mode of its own to set, and asks before every side effect
+            const allow = bypass || (provider === 'freebuff' && config.permissions === 'auto') || await io.ask({ t: 'ask', name, input: params.toolCall.rawInput }, signal)
             if (allow === undefined) return { outcome: { outcome: 'cancelled' } }
             // approving a plan also picks the mode after it, and a plain yes would leave ours
             const option = (allow ? params.options.find(o => o.optionId === `exit-plan-${config.permissions}`) : undefined)
@@ -295,7 +316,7 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
             ? { ...await remote.request(acp.methods.agent.session.resume, { ...params, sessionId: resume }), sessionId: resume }
             : await remote.request(acp.methods.agent.session.new, params)
         sessionId = session.sessionId
-        let options = session.configOptions!
+        let options = session.configOptions ?? []
         const set = async (configId: string, value: string) => {
             options = (await remote.request(acp.methods.agent.session.setConfigOption, { sessionId, configId, value })).configOptions
         }
@@ -304,8 +325,10 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
         // each model publishes its own effort ladder, so this is redone whenever the model changes
         const models = choices(options.find(o => o.id === 'model'))
         // no model means the provider's default, and opencode/big-pickle is short for opencode/opencode/big-pickle
-        if (model) await set('model', models.some(o => o.value === model) ? model : models.find(o => o.value.endsWith(`/${model}`))?.value ?? model)
-        await set('mode', mode)
+        const setMode = (modeId: string) => remote.request(acp.methods.agent.session.setMode, { sessionId, modeId })
+        if (model && provider === 'freebuff') await setMode(model)
+        else if (model) await set('model', models.some(o => o.value === model) ? model : models.find(o => o.value.endsWith(`/${model}`))?.value ?? model)
+        if (mode) await set('mode', mode)
         const setEffort = async () => {
             const effort = options.find(o => o.category === 'thought_level')
             if (effort?.type !== 'select') return
@@ -333,10 +356,11 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
             died,
             say,
             model: async (value: string) => {
-                await set('model', value)
+                if (provider === 'freebuff') await setMode(value)
+                else await set('model', value)
                 // some models lack a permission mode and drop it; restore ours once it is offered again
                 const current = options.find(o => o.id === 'mode')
-                if (current?.type === 'select' && current.currentValue !== mode && choices(current).some(o => o.value === mode)) await set('mode', mode)
+                if (mode && current?.type === 'select' && current.currentValue !== mode && choices(current).some(o => o.value === mode)) await set('mode', mode)
                 await setEffort()
                 io.chat({ t: 'session', id: sessionId, spec: `${provider}/${value}` })
                 sendModels()

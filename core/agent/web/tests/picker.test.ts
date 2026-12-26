@@ -150,16 +150,16 @@ test('the picker shows groups, nice names, check on the current model, thinking 
     await ui(page.locator('.picker .usage .usage-row')).toHaveCount(2)
     await ui(page.locator('.picker .usage .usage-row span:first-child')).toHaveText(['claude 5h', 'vercel monthly'])
     expect(await page.locator('.picker .usage .usage-row').first().evaluate(el => { const s = getComputedStyle(el); return { top: s.paddingTop, left: s.paddingLeft, bg: s.backgroundColor } })).toEqual({ top: '0px', left: '0px', bg: 'rgba(0, 0, 0, 0)' })
-    // panel above the composer, aligned left, at most 420px wide
-    const box = (await page.locator('.picker').boundingBox())!, composer = (await page.locator('.surface.active .composer').boundingBox())!
-    expect(box.width).toBeLessThanOrEqual(420)
-    expect(Math.abs(box.x - composer.x)).toBeLessThanOrEqual(1)
-    expect(box.y + box.height).toBeLessThanOrEqual(composer.y)
-    // as much room under the last bar as the panel has on its sides
-    const padding = await page.locator('.picker').evaluate(el => { const s = getComputedStyle(el); return [parseFloat(s.paddingLeft), parseFloat(s.paddingBottom)] })
-    expect(padding[1]).toBe(padding[0])
-    const lastBar = (await page.locator('.picker .usage .usage-row').last().boundingBox())!
-    expect(box.y + box.height - (lastBar.y + lastBar.height)).toBeLessThanOrEqual(padding[0]! + 2)
+    // floating in the middle of the chat, thinking then models then usage
+    const box = (await page.locator('.picker').boundingBox())!, surface = (await page.locator('.surface.active').boundingBox())!
+    expect(Math.abs(box.x + box.width / 2 - (surface.x + surface.width / 2))).toBeLessThanOrEqual(1)
+    expect(Math.abs(box.y + box.height / 2 - (surface.y + surface.height / 2))).toBeLessThanOrEqual(1)
+    const panels = await Promise.all(['thinking', 'models', 'usage'].map(async name => (await page.locator(`.picker-${name}`).boundingBox())!))
+    expect(panels[0]!.x + panels[0]!.width).toBeLessThan(panels[1]!.x)
+    expect(panels[1]!.x + panels[1]!.width).toBeLessThan(panels[2]!.x)
+    // a click beside it closes it
+    await page.mouse.click(10, 10)
+    await ui(page.locator('.picker')).toHaveCount(0)
     await page.close()
 })
 

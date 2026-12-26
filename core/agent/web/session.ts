@@ -15,6 +15,7 @@ export class Session {
     session = ''
     spec = ''
     effort?: string
+    title = ''   // the agent's own name for the chat, when it gives one
     parent?: string
     clients = new Set<Client>()
     agent!: Agent
@@ -34,7 +35,7 @@ export class Session {
     // wait is the minutes of quiet after which a looping agent is woken, 0 for never
     constructor(readonly id: string, readonly cwd: string, readonly chats: Chats, readonly name = 'agent', private wait = load().agent.loop, parent?: string,
         private onUsage?: (usage: Usage) => void, private onTurn?: (session: Session) => void, private onSwitch?: (spec: string) => void, effort?: string) {
-        this.state = { id, name, title: '', cwd, spec: '', rows: [], buttonState: 'send', ask: null, askq: null, unseen: false, loop: false, models: null, queued: [] }
+        this.state = { id, name, title: '', cwd, spec: '', rows: [], buttonState: 'send', ask: null, askq: null, unseen: false, loop: false, models: null, queued: [], plan: [], context: null, commands: [] }
         this.parent = parent
         this.effort = effort
     }
@@ -43,7 +44,7 @@ export class Session {
         this.url = url
         const stored = await this.chats.load(this.id, this.cwd)
         if (stored) {
-            this.session = stored.session; this.spec = stored.spec; this.state.title = stored.renamed ?? ''
+            this.session = stored.session; this.spec = stored.spec; this.state.title = stored.renamed ?? ''; this.title = stored.title
             this.parent = stored.parent ?? this.parent
             this.state.rows = stored.rows.map(row => ({ ...row, id: crypto.randomUUID() }))
             this.state.queued = stored.queued ?? []
@@ -189,7 +190,7 @@ export class Session {
 
     private handle(event: msgOut) {
         if (event.t === 'usage') return this.onUsage?.(event)
-        const streaming = event.t === 'delta' && !!(event.think || event.response)
+        const streaming = event.t === 'toolResult' || event.t === 'delta' && !!(event.think || event.response)
         switch (event.t) {
             case 'ready':
                 this.ready = true
@@ -208,11 +209,11 @@ export class Session {
             case 'delta': {
                 // a notice outside a turn has no end event, so it must not look like a running reply
                 if (this.state.buttonState !== 'send') this.state.buttonState = 'thinking'
-                const text = event.think || event.response || ''
+                const text = event.think || event.response || '', kind = event.think ? 'think' : 'assistant'
                 if (!text) break
                 const last = this.state.rows.at(-1)
-                if (last?.kind === 'assistant' && !this.ended && (!event.id || this.messageId === event.id)) last.text += text
-                else this.row('assistant', text)
+                if (last?.kind === kind && !this.ended && (!event.id || this.messageId === event.id)) last.text += text
+                else this.row(kind, text)
                 this.messageId = event.id
                 this.ended = false
                 break
@@ -224,6 +225,22 @@ export class Session {
                 else { this.state.buttonState = 'thinking'; this.row('tool', text, event.id) }
                 break
             }
+            case 'toolResult': {
+                const row = this.state.rows.findLast(r => r.id === event.id)
+                if (row && event.status) row.status = event.status
+                if (row && event.output !== undefined) row.output = event.output
+                break
+            }
+            case 'note': {
+                const row = event.id && this.state.rows.findLast(r => r.id === event.id)
+                if (row) row.text = event.text
+                else this.row('note', event.text, event.id)
+                break
+            }
+            case 'plan': this.state.plan = event.entries; break
+            case 'context': this.state.context = { used: event.used, size: event.size }; break
+            case 'title': this.title = event.text; break
+            case 'commands': this.state.commands = event.commands; break
             case 'ask': this.state.ask = { id: event.id, name: event.name }; break
             case 'askq':
                 // a question that arrives after the turn ended leaves the tab idle; only a running turn is busy
@@ -347,7 +364,7 @@ export class Session {
     rename(title: string) { this.state.title = title; this.save(); this.publish() }
 
     private save() {
-        const saved = { id: this.id, cwd: this.cwd, name: this.name, parent: this.parent, session: this.session, spec: this.spec, effort: this.effort, renamed: this.state.title, loop: this.state.loop, rows: structuredClone(this.state.rows), queued: structuredClone(this.state.queued) }
+        const saved = { id: this.id, cwd: this.cwd, name: this.name, parent: this.parent, session: this.session, spec: this.spec, effort: this.effort, title: this.title, renamed: this.state.title, loop: this.state.loop, rows: structuredClone(this.state.rows), queued: structuredClone(this.state.queued) }
         // one failed save must not stop the later ones
         this.saving = this.saving.then(() => this.chats.save(saved)).catch(error => console.error('could not save chat', this.id, error))
     }

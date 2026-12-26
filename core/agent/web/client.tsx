@@ -76,6 +76,7 @@ function splitBlocks(text: string) {
 
 function RowViewInner({ row }: { row: Row }) {
     window.osmRowRender?.(row.id)
+    const [open, setOpen] = useState(false)
     if (row.kind === 'assistant') {
         const parts = splitBlocks(row.text)
         // separate elements, so a table keeps its sideways scroll while the reply streams
@@ -90,6 +91,11 @@ function RowViewInner({ row }: { row: Row }) {
             })}
         </div>
     }
+    if (row.kind === 'tool') return <div class={`row tool-call ${row.status ?? ''}`}>
+        <div class={`tool ${row.output ? 'has-output' : ''}`} onClick={() => setOpen(!open)}>{row.text}</div>
+        {open && row.output && <pre class="tool-output">{row.output}</pre>}
+    </div>
+    if (row.kind === 'think') return <div class={`row think ${open ? 'open' : ''}`} onClick={() => setOpen(!open)}>{row.text.trim()}</div>
     return <div class={`row ${row.kind}`}>{row.text}<Pictures images={row.images} /></div>
 }
 const RowView = memo(RowViewInner)
@@ -149,7 +155,7 @@ function Questions({ ask, send }: { ask: NonNullable<State['askq']>; send: (comm
 }
 
 function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd: string; spec?: string; active: boolean; status: (state: State) => void; open?: (spec: string) => void }) {
-    const [state, setState] = useState<State>({ id, name: '', title: '', cwd, rows: [], queued: [], buttonState: 'send', ask: null, askq: null, unseen: false, loop: false, models: null })
+    const [state, setState] = useState<State>({ id, name: '', title: '', cwd, rows: [], queued: [], buttonState: 'send', ask: null, askq: null, unseen: false, loop: false, models: null, plan: [], context: null, commands: [] })
     const stateRef = useRef(state)
     const writeState = (next: State) => { stateRef.current = next; setState(next) }
     const changeState = (change: (old: State) => State) => writeState(change(stateRef.current))
@@ -288,6 +294,10 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
         else if (say()) { clickSent.current = now; if (coarse) field.current?.blur() }   // the reply gets the whole screen
         refocus()   // left on the button, which turns into stop, a space would press it
     }
+    const model = (state.models?.list.find(model => model.value === state.models!.current)?.name ?? state.spec ?? '').split('/').at(-1)
+    const about = [model, state.models?.effort?.current, state.context?.size && `${Math.round(state.context.used / state.context.size * 100)}%`, /Mac/.test(navigator.platform) ? '⌥M' : 'alt+M']
+    const slash = /^\/\S*$/.test(input) ? state.commands.filter(c => c.name.startsWith(input.slice(1))).slice(0, 8) : []
+    const complete = (name: string) => { setInput(`/${name} `); field.current?.focus() }
     // a long press on send queues, as ctrl+enter does
     const hold = useRef(() => {})
     hold.current = () => { if (drafting && say(true)) field.current?.blur() }
@@ -314,9 +324,11 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
             <button class="default-action" onClick={() => transport.current({ t: 'perm', id: state.ask!.id, allow: true })}>allow</button>
         </div></div>}
         {state.askq && <Questions key={state.askq.id} ask={state.askq} send={command => transport.current(command)} />}
-        {coarse && picking && <div class="shade" onClick={closePicker} />}
+        {picking && <div class="shade" onClick={closePicker} />}
         {picking && <ModelPicker models={state.models} spec={state.spec || spec} busy={state.buttonState !== 'send'} hasMessages={rows.length > 0}
             canNew={!embedded || !window.webkit} send={command => transport.current(command)} open={open} close={closePicker} />}
+        {state.plan.some(e => e.status !== 'completed') && <ol class="plan bar">{state.plan.map(e => <li class={e.status}>{e.content}</li>)}</ol>}
+        {!!slash.length && <div class="commands bar">{slash.map(c => <button type="button" onClick={() => complete(c.name)}><span>/{c.name}</span><small>{c.description}</small></button>)}</div>}
         {/* outside the form, so enter on a remove button presses it instead of sending */}
         {(images.length > 0 || problem) && <div class="attached">
             {images.map((image, i) => <div key={i}>
@@ -329,13 +341,14 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
         <form class="composer" ref={composer} onSubmit={sendOrStop} onMouseDown={event => {
             if (coarse && event.target !== field.current) event.preventDefault()   // a button leaves the keyboard as it is
         }} onKeyDown={event => {
+            if (event.key === 'Tab' && !event.shiftKey && slash[0] && event.target === field.current) { event.preventDefault(); complete(slash[0].name); return }
             // safari reports the enter that ends an ime composition only as key code 229
             if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || (event.shiftKey && event.target === field.current)) return
             if (coarse && !event.ctrlKey && !event.metaKey) return   // a phone has no shift+enter, and has a send button
             event.preventDefault()
             say(event.ctrlKey || event.metaKey)
         }}>
-            <div class="field" data-value={input}><textarea ref={field} rows={1} placeholder="message" aria-label="message" value={input} onInput={event => setInput(event.currentTarget.value)} onPaste={paste} autoComplete={coarse ? 'on' : 'off'} spellcheck={coarse} /></div>
+            <div class="field" data-value={input}><textarea ref={field} rows={1} placeholder={model && !coarse ? about.filter(Boolean).join(' · ') : 'message'} aria-label="message" value={input} onInput={event => setInput(event.currentTarget.value)} onPaste={paste} autoComplete={coarse ? 'on' : 'off'} spellcheck={coarse} /></div>
             {/* android offers no camera for a plain picture input, so each has its own */}
             {coarse && <>
                 <input ref={gallery} type="file" accept="image/*" multiple hidden onChange={chosen} />
@@ -343,7 +356,7 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
                 <button type="button" class="attach" aria-label="attach a picture" aria-expanded={attaching} onClick={() => setAttaching(old => !old)}>+</button>
                 {attaching ? [['camera', camera], ['gallery', gallery]].map(([name, from]) =>
                     <button key={name} type="button" onClick={() => { setAttaching(false); (from as typeof camera).current!.click() }}>{name as string}</button>)
-                    : <button type="button" class="model" aria-label="model" onClick={() => setPicking(old => !old)}>{(state.models?.list.find(model => model.value === state.models!.current)?.name ?? 'model').split('/').at(-1)}</button>}
+                    : <button type="button" class="model" aria-label="model" onClick={() => setPicking(old => !old)}>{model || 'model'}</button>}
             </>}
             {state.loop && <button type="button" class="loop" aria-label="end loop" title="end loop"
                 onClick={() => { void fetch('/agents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'end_loop', name: id }) }); refocus() }}>loop ×</button>}

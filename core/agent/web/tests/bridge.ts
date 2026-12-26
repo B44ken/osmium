@@ -87,6 +87,15 @@ process.on('message', async (message: msgIn) => {
         case 'long':
             for (let i = 0; i < 70; i++) { delta(`line ${i}\n`); emit({ t: 'tool', name: 'Read', input: { path: `/tmp/${i}.txt` } }) }
             return
+        case 'extras':
+            emit({ t: 'commands', commands: [{ name: 'review', description: 'review the diff' }, { name: 'compact', description: 'compact' }] })
+            emit({ t: 'context', used: 25, size: 100 })
+            emit({ t: 'title', text: 'a better title' })
+            emit({ t: 'plan', entries: [{ content: 'look', status: 'completed' }, { content: 'fix', status: 'in_progress' }] })
+            emit({ t: 'note', id: 'compaction', text: 'compacting context…' }); emit({ t: 'note', id: 'compaction', text: 'context compacted' })
+            emit({ t: 'tool', id: 'call', name: 'Bash', input: { command: 'ls' } })
+            emit({ t: 'toolResult', id: 'call', status: 'failed', output: 'no such file' })
+            end(); return
         case 'finish later':
             delta('waiting')
             await Bun.sleep(400)

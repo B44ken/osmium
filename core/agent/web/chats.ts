@@ -79,11 +79,11 @@ export class Chats {
         return { id, cwd: this.cwd(cwd), session: id, spec: 'claude/opus', title: rows.find(r => r.kind === 'user')?.text ?? '', updated: new Date(file.lastModified).toISOString(), rows }
     }
 
-    async save(chat: Omit<Stored, 'title' | 'updated'>) {
+    async save(chat: Omit<Stored, 'title' | 'updated'> & { title?: string }) {
         const sent = chat.rows.find(r => r.kind === 'user' || r.kind === 'peer'), first = sent ?? chat.queued?.[0]
         if (!first) return
         // claude cannot resume a session that nothing was ever said to
-        const stored: Stored = { ...chat, session: sent ? chat.session : '', title: Array.from(first.text || '[image]').slice(0, 80).join(''), updated: new Date().toISOString(), rows: chat.rows.map(({ kind, text, images }) => ({ kind, text, images })) }
+        const stored: Stored = { ...chat, session: sent ? chat.session : '', title: Array.from(chat.title || first.text || '[image]').slice(0, 80).join(''), updated: new Date().toISOString(), rows: chat.rows.map(({ kind, text, images, output, status }) => ({ kind, text, images, output, status })) }
         await atomicWrite(this.file(chat.id).name!, JSON.stringify(stored))
     }
 

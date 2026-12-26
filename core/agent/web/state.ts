@@ -1,10 +1,10 @@
 import type { Models, Question, msgIn } from "../proto"
 
 // images are names under /images/: rows carry no data, so a page can receive one row at a time
-export type Row = { id: string; kind: "user" | "peer" | "assistant" | "tool" | "error"; text: string; images?: string[] }
+export type Row = { id: string; kind: "user" | "peer" | "assistant" | "think" | "tool" | "note" | "error"; text: string; images?: string[]; output?: string; status?: string }
 // the first message on a socket is the full State; after that the same state without rows plus the changed rows from `from` on
 export type Update = Omit<State, "rows"> & { from: number; tail: Row[] }
-export const sameRow = (a?: Row, b?: Row) => !!a && !!b && a.id === b.id && a.kind === b.kind && a.text === b.text
+export const sameRow = (a?: Row, b?: Row) => !!a && !!b && a.id === b.id && a.kind === b.kind && a.text === b.text && a.output === b.output && a.status === b.status
     && (a.images === b.images || (!!a.images && !!b.images && a.images.length === b.images.length && a.images.every((image, i) => image === b.images![i])))
 // put the tail in, reusing old row objects whose content did not change (even when an earlier row was removed and rows shifted)
 export function mergeRows(old: Row[], from: number, tail: Row[]) {
@@ -35,6 +35,9 @@ export type State = {
     unseen: boolean
     loop: boolean   // osmium wakes it to continue once it has been quiet a while
     models: Models | null
+    plan: { content: string; status: string }[]
+    context: { used: number; size: number } | null   // how full the agent's context is
+    commands: { name: string; description: string }[]
     queued: { id: string; from: string; text: string; images?: string[] }[]   // waiting for the turn to end; from is '' for the person at the page
 }
 // the page sends images as data urls

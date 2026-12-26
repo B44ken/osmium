@@ -10,6 +10,12 @@ export type msgOut =
     | { t: "reply", text: string }
     | { t: "delta", id?: string, think?: string, response?: string }
     | { t: "tool", id?: string, name: string, input: any }   // the same id again replaces that call's row
+    | { t: "toolResult", id: string, status?: string, output?: string }   // fills in the row of the tool call with this id
+    | { t: "plan", entries: { content: string, status: string }[] }
+    | { t: "context", used: number, size: number }
+    | { t: "note", id?: string, text: string }   // notices and compaction; a repeated id replaces the earlier text
+    | { t: "title", text: string }
+    | { t: "commands", commands: { name: string, description: string }[] }
     | { t: "end", error: boolean, message?: string }
     | { t: "ask", id: string, name: string, title?: string, input: any }
     | { t: "askq", id: string, title?: string, questions: Question[] }
