@@ -2,11 +2,13 @@
 import { $, file, sleep, spawn, FileSink } from "bun"
 import { resolve } from "path"
 import { closeSync, openSync } from "node:fs"
+import { modelURL } from '../web/model'
+import config from '../config'
 
 const base = `${import.meta.dir}/../../`
-const help = `osmium\n  osm term\n  osm edit PATH\n  osm web URL\n  osm agent\n  osm server stop\n  osm server always [on|off]\n  osm remote [on|off|token]\n  osm remote password\n  osm remote devices [rm N]\n  osm remote connect TARGET [--port PORT]`
+const help = `osmium\n  osm term\n  osm edit PATH...\n  osm web URL|PATH (including step, stp, glb)\n  osm agent\n  osm server stop\n  osm server always [on|off]\n  osm remote [on|off|token]\n  osm remote password\n  osm remote devices [rm N]\n  osm remote connect TARGET [--port PORT]`
 
-const types = ["term", "edit", "web", "agent"]
+const types = ["term", "edit", "web", "agent", ...(process.platform === 'win32' ? [] : ["serve"])]
 const [sub, ...rest] = process.argv.slice(2)
 const [action, ...options] = rest
 const arg = rest[0]
@@ -53,11 +55,13 @@ const establish = async (): Promise<boolean> => {
 
   try { await $`pgrep -a Osmium`.quiet(); return false }
   catch {
-    await $`swift build --package-path ${base}platform/mac`.quiet().catch(p => {
-      console.log(p.stdout.toString())
-      process.exit(1)
+    const app = `${process.env.HOME}/Applications/Osmium.app`
+    // a failed rebuild (e.g. no metal compiler without Xcode) shouldn't block launching the installed app.
+    await $`sh ${base}platform/mac/mkapp`.quiet().catch(async p => {
+      if (!await file(`${app}/Contents/MacOS/Osmium`).exists()) { console.log(p.stdout.toString()); process.exit(1) }
+      console.error('osm: rebuild failed, opening the installed app')
     })
-    spawn([`${base}platform/mac/.build/debug/Osmium`], { stdout: 'inherit' })
+    await $`open -a ${app}`
     await sleep(500)
     return true
   }
@@ -73,6 +77,8 @@ const ensureServer = async (port: number, script: string, hot = false) => {
   spawn([process.execPath, ...(hot ? ['--hot'] : []), `${base}${script}`], { detached: true, stdin: 'ignore', stdout: log, stderr: log }).unref()
   closeSync(log)
   for (let i = 0; i < 50; i++) { if (await up()) return; await sleep(100) }
+  console.error(`osm: ${script} did not come up on :${port}; see log.txt`)
+  process.exit(1)
 }
 
 const send = (fs: FileSink, type: string, path: string) =>
@@ -84,18 +90,27 @@ const inject = async (type: string, path: string) => {
   await fs.end()
 }
 
+// not in the help: the app runs this itself before its first web terminal; it must not try to launch the app
+if (type === 'serve') await ensureServer(7223, 'core/web/server.ts', true), process.exit(0)
+
 const fresh = await establish()
-if (type === 'edit')
-  await ensureServer(7223, 'core/web/server.ts', true).then(() => inject('edit', resolve(arg ?? '.')))
+if (type === 'edit') {
+  await ensureServer(7223, 'core/web/server.ts', true)
+  for (const path of rest.length ? rest : ['.']) await inject('edit', resolve(path))
+}
 else if (type === 'agent')
   await ensureServer(7224, 'core/agent/web/server.ts').then(() => inject('agent', process.cwd()))
 else if (type === 'web') {
   const url = arg === undefined ? 'about:blank'
     : await file(arg).exists() ? Bun.pathToFileURL(resolve(arg)).href
     : (URL.parse(arg) ?? new URL(`https://${arg}`)).href
-  await inject('web', url)
+  const model = modelURL(url)
+  if (model) await ensureServer(7223, 'core/web/server.ts', true)
+  await inject('web', model ?? url)
 }
-else if (!(fresh && type == 'term'))
+else if (!(fresh && type == 'term')) {
+  if (type === 'term' && config.term.engine === 'web') await ensureServer(7223, 'core/web/server.ts', true)
   await inject(type, process.cwd())
+}
 
 process.exit(0)

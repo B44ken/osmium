@@ -1,5 +1,6 @@
 {
   "scripts": {
+    "test:model": "bun test --timeout 60000 core/web/model.test.ts",
     "agent:web": "bun core/agent/web/server.ts",
     "test:agent": "bun test --timeout 20000 core/agent/acp.test.ts core/agent/web/tests/agent.test.ts",
     "test:agent:live": "OSMIUM_LIVE_TESTS=1 bun test core/agent/acp.live.test.ts core/agent/acp.browser.live.test.ts"
@@ -23,6 +24,7 @@
     "codemirror-languageserver": "^1.22.0",
     "dompurify": "^3.4.16",
     "marked": "^18.0.14",
+    "online-3d-viewer": "^0.18.0",
     "opencode-ai": "^1.19.6",
     "preact": "^10.29.8",
     "yaml-language-server": "^1.24.0",
@@ -34,5 +36,8 @@
     "pyright": "^1.1.410",
     "typescript": "^6.0.3",
     "typescript-language-server": "^5.3.0"
+  },
+  "overrides": {
+    "@codemirror/language": "^6.12.4"
   }
 }

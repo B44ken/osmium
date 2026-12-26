@@ -11,13 +11,17 @@ struct Sidebar: View {
     @State private var past: [PastChat] = []
     @State private var historyError: String?
     @State private var browser = Files.Browser()
+    @State private var dragging = false
+
+    private var visible: Bool { keyboard.doSidebar || dragging }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 8) {
+        List {
+            Group {
                 ForEach($tabs.list, id: \.id) { $tab in
                     row(tilde(tab.title), selected: tabs.curId == tab.id, trailing: { statusDot(tab) }) { tabs.curId = tab.id }
                 }
+                .onMove { tabs.list.move(fromOffsets: $0, toOffset: $1) }
                 if tabs.cur?.type == .agent {
                     if let historyError { Text(historyError).font(.caption).foregroundStyle(.red) }
                     if !past.isEmpty {
@@ -33,13 +37,25 @@ struct Sidebar: View {
                         }
                     }
                 }
-            }.padding(12)
+            }
+            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+        }
+        .listStyle(.plain)
+        .environment(\.defaultMinListRowHeight, 0)
+        .contentMargins(.horizontal, 12, for: .scrollContent)
+        .scrollContentBackground(.hidden)
+        .tint(.gray)
+        .padding(.vertical, 8)
+        .onDragSessionUpdated { session in
+            dragging = session.phase == .initial || session.phase == .active
         }
         .frame(width: cfg.window.sidebar.width).frame(maxHeight: .infinity, alignment: .top)
         .background(GlassBg())
         .padding(6)
-        .offset(x: keyboard.doSidebar ? 0 : -(cfg.window.sidebar.width + 12))
-        .animation(.easeOut(duration: cfg.window.sidebar.slideduration), value: keyboard.doSidebar)
+        .offset(x: visible ? 0 : -(cfg.window.sidebar.width + 12))
+        .animation(.easeOut(duration: cfg.window.sidebar.slideduration), value: visible)
         .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: keyboard.doSidebar) {
             guard keyboard.doSidebar,
@@ -120,6 +136,7 @@ struct Viewer: View {
                 Group {
                     switch tab.content {
                     case .terminal(let term): TermView(term: term, active: active)
+                    case .webterm(let w):     WebView(web: w.web, active: active)
                     case .web(let web):       WebView(web: web, active: active)
                     case .agent(let agent): AgentSurface(agent: agent, active: active)
                     }
@@ -134,6 +151,7 @@ struct Viewer: View {
             switch tabs.cur?.content {
             case .terminal(let t): focus(t)
             case .web(let w):      focus(w)
+            case .webterm(let w):  focus(w.web)
             default: break
             }
         }
@@ -152,7 +170,7 @@ struct TermView: View {
     let active: Bool
     var body: some View {
         TerminalRepresentable(term: term, active: active)
-            .padding(6).background(SwiftUI.Color(nsColor: OneDark.bg))
+            .padding(6)
             .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 }
@@ -169,4 +187,8 @@ struct WebView: NSViewRepresentable {
     let active: Bool
     func makeNSView(context: Context) -> WKWebView { web }
     func updateNSView(_ nsView: WKWebView, context: Context) { if active { focus(nsView) } }
+    // swiftui may retain the detached view; unload its page so sockets and workers end on deletion.
+    static func dismantleNSView(_ nsView: WKWebView, coordinator: ()) {
+        nsView.loadHTMLString("", baseURL: nil)
+    }
 }

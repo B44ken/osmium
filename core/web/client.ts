@@ -18,6 +18,10 @@ declare global {
 const fontComp = new Compartment()
 const fontTheme = (size: number) =>
     EditorView.theme({ '&': { fontSize: `${size}px` }, '.cm-scroller': { fontFamily: `${JSON.stringify(window.FONT.mono)}, Consolas, monospace` } })
+const backgroundTheme = EditorView.theme({
+    '&': { backgroundColor: 'transparent' },
+    '.cm-gutters': { backgroundColor: 'transparent' },
+})
 
 const path = new URLSearchParams(location.search).get("path")?.replaceAll('\\', '/') ?? "/tmp/untitled.ts"
 const ext = path.slice(path.lastIndexOf(".") + 1)
@@ -56,7 +60,7 @@ const text = await (await fetch(`/file?path=${encodeURIComponent(path)}`)).text(
 const view = new EditorView({
     parent: document.body, state: EditorState.create({
         doc: text, extensions: [
-            basicSetup, oneDark, EditorView.lineWrapping, crosshairCursor(),
+            basicSetup, backgroundTheme, oneDark, EditorView.lineWrapping, crosshairCursor(),
             fontComp.of(fontTheme(window.FONT.size)),
             keymap.of([{ key: "Mod-s", run: save }, {}, indentWithTab]),
         ].concat(lang ? [lang] : [], ls)

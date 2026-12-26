@@ -32,6 +32,9 @@ agent:
     - moonshotai/kimi-k3.1-pro
     - amazon/ergo-1.0
 
+term:
+  engine: 'web' # or 'native' (swiftterm), in the mac app
+
 remote:
   tunnel: 'quick'
   host: ''

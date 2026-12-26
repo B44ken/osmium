@@ -7,6 +7,8 @@ import SwiftTerm
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var onQuit: (() -> Void)?
     var onReopen: (() -> Void)?
+    var onOpen: (([URL]) -> Void)?
+    func application(_ application: NSApplication, open urls: [URL]) { onOpen?(urls) }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { onQuit?(); return .terminateNow }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { if !flag { onReopen?() }; return true }
@@ -17,6 +19,22 @@ final class Osmium {
     var tabs = Tabs(), keyb = Keyboard(), pipe = Pipe()
     let appDelegate = AppDelegate()
     var window: GlassWindow!
+
+    func openFiles(_ urls: [URL]) {
+        window.makeKeyAndOrderFront(nil)   // cmd+w may have hidden it
+        do { try osm(["edit"] + urls.map(\.path)) }
+        catch { NSApp.presentError(error) }
+    }
+
+    @discardableResult func osm(_ args: [String], done: (@Sendable (Process) -> Void)? = nil) throws -> Process {
+        let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let process = Process()
+        process.executableURL = URL(filePath: Bundle.main.object(forInfoDictionaryKey: "OsmiumBunExecutable") as! String)
+        process.arguments = [root.appending(path: "core/cmd/osm.ts").path] + args
+        process.terminationHandler = done
+        try process.run()
+        return process
+    }
 
     func readPipe() {
         guard let c = self.pipe.getOne(), c.cmd == "new" else { return }
@@ -37,10 +55,21 @@ final class Osmium {
         case .agent:    content = .makeAgent(path, id: id)
         case .editor:   content = .makeEdit(path)
         }
-        if case .terminal(let term) = content { term.processDelegate = self }
+        let opened = Date()
+        let ready = {
+            let ms = { (d: Date) in Int(Date().timeIntervalSince(d) * 1000) }
+            print("term ready engine=\(cfg.term.engine) tab_ms=\(ms(opened)) launch_ms=\(ms(launchedAt))")
+        }
+        if case .terminal(let term) = content { term.processDelegate = self; term.onPainted = ready }
+        if case .webterm(let term) = content {
+            term.onPainted = ready
+            term.onExit = { [weak self] in self?.removeTab(id) }
+        }
         tabs.list.append(Tab(id: id, type: type, title: path, cwd: cwd, content: content))
         tabs.curId = id
     }
+
+    func openFirstTerm() { newTab(type: .terminal, path: "~", id: UUID().uuidString) }
 
     func resumeChat(_ chat: PastChat) {
         if tabs.list.contains(where: { $0.id == chat.id }) { tabs.curId = chat.id; return }
@@ -56,6 +85,7 @@ final class Osmium {
             switch tab.content {
             case .terminal(let t): t.font = NSFont(name: cfg.font.mono, size: size)!
             case .web(let w):      w.evaluateJavaScript("window.osmFont(\(size))")
+            case .webterm(let w):  w.web.evaluateJavaScript("window.osmFont(\(size))")
             case .agent(let a):    a.web.evaluateJavaScript("window.osmFont(\(size))")
             }
         }
@@ -69,8 +99,12 @@ final class Osmium {
                 catch { NSApp.presentError(error) }
             }
         }
+        removeTab(id)
+    }
+
+    func removeTab(_ id: String) {
         tabs.list.removeAll { $0.id == id }
-        tabs.curId = tabs.list.last?.id
+        if !tabs.list.contains(where: { $0.id == tabs.curId }) { tabs.curId = tabs.list.last?.id }
     }
 
     // cmd+q: stop every agent and terminal and end the server, then the app exits
@@ -90,6 +124,7 @@ final class Osmium {
         window = GlassWindow(radius: 12)
         appDelegate.onQuit = { [weak self] in self?.quitEverything() }
         appDelegate.onReopen = { [weak self] in self?.window.makeKeyAndOrderFront(nil) }
+        appDelegate.onOpen = { [weak self] in self?.openFiles($0) }
         NSApp.delegate = appDelegate
         window.host(ZStack {
             Viewer(tabs: tabs)
@@ -100,17 +135,23 @@ final class Osmium {
 
         Thread { while true { self.readPipe() } }.start()
 
-        keyb.on("opt t", { self.newTab(type: .terminal, path: "~", id: UUID().uuidString) })
+        keyb.on("opt t", { self.newTab(type: .terminal, path: self.tabs.cur.map { Files.cwd($0) } ?? "~", id: UUID().uuidString) })
         keyb.on("opt ]", { self.tabs.swap(off: 1) })
         keyb.on("opt [", { self.tabs.swap(off: -1) })
         keyb.on("opt w", { self.closeTab() })
         keyb.on("opt =", { self.bumpFont(1) })
         keyb.on("opt -", { self.bumpFont(-1) })
 
-        newTab(type: .terminal, path: "~", id: UUID().uuidString)   // open with one terminal; CLI skips its inject on fresh spawn
+        // open with one terminal; CLI skips its inject on fresh spawn. a web terminal's pty lives in the
+        // editor server, so that has to be up before the page loads
+        if cfg.term.engine == "web" {
+            try! osm(["serve"]) { p in
+                precondition(p.terminationStatus == 0, "osm serve failed; see log.txt")
+                Task { @MainActor in self.openFirstTerm() }
+            }
+        } else { openFirstTerm() }
 
         NSApp.activate(ignoringOtherApps: true)
-        NSApp.run()
     }
 }
 

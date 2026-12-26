@@ -30,6 +30,7 @@ final class AgentWeb: NSObject, WKNavigationDelegate {
         super.init()
         web.configuration.userContentController.add(AgentMessages(self), name: "agent")
         web.navigationDelegate = self
+        web.setValue(false, forKey: "drawsBackground")
         web.underPageBackgroundColor = .clear
         web.load(URLRequest(url: url))
     }

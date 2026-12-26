@@ -3,7 +3,8 @@ import WebKit
 import SwiftTerm
 
 enum TabContent {
-    case terminal(LocalProcessTerminalView)
+    case terminal(NativeTerm)
+    case webterm(WebTerm)
     case web(WKWebView)
     case agent(AgentWeb)
 
@@ -12,16 +13,24 @@ enum TabContent {
     }
 
     @MainActor static func makeTerm(_ cwd: String) -> TabContent {
-        let term = LocalProcessTerminalView(frame: .zero)
+        switch cfg.term.engine {
+        case "web":    return .webterm(WebTerm(cwd: cwd))
+        case "native": return makeNativeTerm(cwd)
+        default: fatalError("term.engine must be web or native, got \(cfg.term.engine)")
+        }
+    }
+
+    @MainActor static func makeNativeTerm(_ cwd: String) -> TabContent {
+        let term = NativeTerm(frame: .zero)
         term.changeScrollback(10_000)
         term.font = NSFont(name: cfg.font.mono, size: Fonts.shared.size(.terminal))!
         term.getTerminal().setCursorStyle(.steadyBlock)
         term.installColors(OneDark.ansi)
         term.nativeForegroundColor = OneDark.fg
         term.nativeBackgroundColor = OneDark.bg
+        term.backgroundOpacity = 0
         term.caretColor = OneDark.cursor
         term.selectedTextBackgroundColor = OneDark.selection
-        term.layer!.backgroundColor = OneDark.bg.cgColor   // swiftterm only syncs this at init, and it shows through on resize
         // hide the native scrollbar; scrollWheel handles scrolling independently
         term.subviews.compactMap { $0 as? NSScroller }.first!.isHidden = true
         term.startProcess(executable: "/bin/zsh", args: ["-l"], environment: Terminal.getEnvironmentVariables() + ["OSM=1"],
@@ -31,6 +40,8 @@ enum TabContent {
 
     @MainActor static func makeWeb(_ url: String) -> TabContent {
         let web = WKWebView(frame: .zero)
+        web.setValue(false, forKey: "drawsBackground")
+        web.underPageBackgroundColor = .clear
         if let u = URL(string: url.isEmpty ? "about:blank" : url) {
             if u.isFileURL { web.loadFileURL(u, allowingReadAccessTo: u.deletingLastPathComponent()) }
             else { web.load(URLRequest(url: u)) }
@@ -39,7 +50,7 @@ enum TabContent {
     }
 
     @MainActor static func makeEdit(_ path: String) -> TabContent {
-        let enc = path.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? path
+        let enc = path.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
         return makeWeb("http://127.0.0.1:7223/?path=\(enc)")
     }
 }
@@ -51,8 +62,12 @@ struct Tab { var id: String, type: TabType, title: String, cwd: String; let cont
     struct Entry: Identifiable { let id = UUID(); let name: String, path: String; let isDir: Bool }
 
     static func cwd(_ tab: Tab) -> String {
-        if case .terminal(let t) = tab.content, let pid = t.process?.shellPid, pid > 0,
-           let dir = shellCwd(pid) { return dir }
+        let pid: pid_t? = switch tab.content {
+        case .terminal(let t): t.process?.shellPid
+        case .webterm(let w):  w.pid
+        default: nil
+        }
+        if let pid, pid > 0, let dir = shellCwd(pid) { return dir }
         return tab.cwd
     }
 

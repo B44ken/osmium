@@ -6,7 +6,7 @@ swift build
 APP="$HOME/Applications/Osmium.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-ln -sf "$PWD/.build/debug/Osmium" "$APP/Contents/MacOS/Osmium"
+cp "$PWD/.build/debug/Osmium" "$APP/Contents/MacOS/Osmium"
 ln -sf "$PWD/.build/debug/SwiftTerm_SwiftTerm.bundle" "$APP/Contents/Resources/SwiftTerm_SwiftTerm.bundle"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
@@ -24,9 +24,22 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>NSHighResolutionCapable</key> <true/>
   <key>NSPrincipalClass</key>        <string>NSApplication</string>
   <key>NSAppTransportSecurity</key>  <dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <key>CFBundleDocumentTypes</key>
+  <array><dict>
+    <key>CFBundleTypeName</key>     <string>Text</string>
+    <key>CFBundleTypeRole</key>     <string>Editor</string>
+    <key>LSHandlerRank</key>        <string>Alternate</string>
+    <key>LSItemContentTypes</key>   <array><string>public.text</string><string>public.data</string></array>
+  </dict><dict>
+    <key>CFBundleTypeName</key>     <string>Source and configuration</string>
+    <key>CFBundleTypeRole</key>     <string>Editor</string>
+    <key>LSHandlerRank</key>        <string>Alternate</string>
+    <key>CFBundleTypeExtensions</key><array><string>ts</string><string>tsx</string><string>toml</string></array>
+  </dict></array>
 </dict>
 </plist>
 PLIST
 
-mdimport "$APP"
+/usr/libexec/PlistBuddy -c "Add :OsmiumBunExecutable string $(command -v bun)" "$APP/Contents/Info.plist"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"
 echo "installed $APP"

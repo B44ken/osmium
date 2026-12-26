@@ -1,6 +1,6 @@
 # osmium
 
-osmium is a nice minimalist shell & editor & stuff. agents use your subscription (claude or codex) through acp. currently, it supports mac and windows.
+osmium is a nice minimalist shell & editor & stuff. agents use your subscription (claude, codex, opencode or freebuff) through acp. currently, it supports mac and windows.
 
 https://github.com/user-attachments/assets/45b2af43-8a52-429a-8e30-2b74f2397556
 
@@ -27,6 +27,8 @@ curl $something | install.sh
 
 `opt -` `opt +` font size for the current pane
 
+finder's **open with → osmium** opens files in editor tabs.
+
 **closing and quitting**
 
 quitting stops everything and keeps the tabs for next time, and the next open runs the newest code. on windows `alt+f4` and the window's x quit too. a reload, a lost connection or closing osmium on your phone stops nothing. closing a tab stops what is in it.
@@ -43,10 +45,13 @@ osm edit ~/.osm/osm.yaml
 # new browser
 osm web github.com
 osm web ./index.html
+osm web ./part.step # also .stp and .glb (mac); drag to orbit, scroll to zoom
 
 # new agent
 osm agent
 ```
+
+step import downloads the viewer's decoder from jsdelivr; models are parsed locally.
 
 **swarms**
 
@@ -157,5 +162,10 @@ agent:
   permissions: 'auto' # or `ask` or `bypass`
   effort: 'xhigh'
   model: 'codex/gpt-6-sol' # format is `provider/model`
+  # opencode: 'opencode/deepseek-v4.1-flash-free'
+  # opencode other providers: 'opencode/cloudflare-ai-gateway/anthropic/claude-opus-4.5'
+  # freebuff (your account via `freebuff login`): 'freebuff/deepseek/deepseek-v4.1-flash'
   loop: 10 # minutes of quiet before an agent is woken to continue, or 0 for never
+term:
+  engine: 'web' # or `native` (swiftterm), on mac
 ```

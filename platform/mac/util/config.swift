@@ -5,12 +5,14 @@ import Yams
 struct Config: Decodable {
     struct Font: Decodable { let mono: String; let sans: String; let size: Double; let sizes: [String: Double] }
     struct Agent: Decodable { let permissions: String; let effort: String }
+    struct Term: Decodable { let engine: String }
     struct Window: Decodable {
         struct Sidebar: Decodable { let width: Double; let slidedelay: Double; let slideduration: Double }
         let width: Double; let height: Double; let sidebar: Sidebar
     }
     let font: Font
     let agent: Agent
+    let term: Term
     let window: Window
 }
 

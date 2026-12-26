@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 type Cfg = {
     font: { mono: string; sans: string; size: number; sizes: Record<string, number> }
     agent: { permissions: string; effort: string; model: string; loop: number; models?: string[] }
+    term: { engine: 'web' | 'native' }   // the mac app's terminals
     window: { open: 'app' | 'browser'; width: number; height: number; sidebar: { width: number; slidedelay: number; slideduration: number } }
     remote: { tunnel: 'quick' | 'cloudflare' | 'tailscale' | 'none'; host: string }
 }
