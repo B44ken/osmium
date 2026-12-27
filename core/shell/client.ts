@@ -366,12 +366,13 @@ function save() {
     const message = JSON.stringify({ save: layout })
     if (message !== sent) events.send(sent = message)
 }
-// the models at work, or done and not looked at yet
+// the models at work, else those done and not looked at yet, else all of them
 function mark(speaks: Pick<Tab, 'model' | 'busy' | 'unseen'>[]) {
-    const working = speaks.filter(t => t.busy), loud = working.length ? working : speaks.filter(t => t.unseen)
-    if (!loud.length) return
-    const names = [...new Set(loud.map(brand))].filter(Boolean).join(' '), mark = document.createElement(names ? 'b' : 'i')
-    mark.textContent = names; mark.className = working.length ? 'busy' : ''
+    const working = speaks.filter(t => t.busy), unseen = speaks.filter(t => t.unseen)
+    const loud = working.length ? working : unseen, names = [...new Set((loud.length ? loud : speaks).map(brand))].filter(Boolean).join(' ')
+    if (!loud.length && !names) return
+    const mark = document.createElement(names ? 'b' : 'i')
+    mark.textContent = names; mark.className = working.length ? 'busy' : unseen.length ? 'unseen' : ''
     // rows are redrawn with every piece of a reply, so the breathing picks up where it was
     mark.style.animationDelay = `-${performance.now() % 2200}ms`
     return mark
