@@ -1,8 +1,6 @@
 .DS_Store
 .freebuff
-osm.fifo
 log.txt
 node_modules
 .tools
 platform/win/build
-platform/mac/.build

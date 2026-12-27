@@ -1,4 +1,4 @@
-// keeps windows from sleeping while remote is on. the screen may still turn off.
+// keeps the computer from sleeping while remote is on. the screen may still turn off.
 import { dlopen, FFIType } from 'bun:ffi'
 
 export const ES_SYSTEM_REQUIRED = 0x00000001
@@ -23,7 +23,13 @@ export function setThreadExecutionState(flags: number): number {
 }
 
 export function preventSleep(options: { platform?: string; set?: (flags: number) => number } = {}) {
-    if ((options.platform ?? process.platform) !== 'win32') return () => {}
+    const platform = options.platform ?? process.platform
+    if (platform === 'darwin') {
+        const proc = Bun.spawn(['caffeinate', '-i', '-w', String(process.pid)], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
+        proc.unref()
+        return () => proc.kill()
+    }
+    if (platform !== 'win32') return () => {}
     const set = options.set ?? setThreadExecutionState
     let active = true
     try { set(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) } catch { active = false }

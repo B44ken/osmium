@@ -8,6 +8,7 @@ import { actions, nameFor, peers } from "./peers"
 import { tool } from "./tool"
 import { Models } from "./models"
 import index from "./index.html"
+import model from "../../web/model.html"
 
 // lets the all-in-one shell add its own pages and sockets behind the same origin checks
 export type Handler = { open?(ws: any): void; message?(ws: any, message: string | Buffer): void; close?(ws: any): void }
@@ -17,9 +18,9 @@ export type Extend = (request: Request, url: URL, server: Bun.Server<any>) => Pr
 export const busy = (session: Session) => session.status !== 'exited'
     && (session.status === 'working' || session.state.loop || session.state.queued.length > 0 || !!session.state.ask || !!session.state.askq)
 
-export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent, extend = undefined as Extend | undefined, onSpawn = undefined as ((session: Session, parent?: { id: string }, sender?: { id: string }) => void) | undefined, onUsage = undefined as ((usage: Usage) => void) | undefined, onTurn = undefined as ((session: Session) => void) | undefined, onSession = undefined as ((session: Session) => void) | undefined, loop = undefined as number | undefined, usage = undefined as (() => unknown) | undefined, models = undefined as Models | undefined } = {}) {
+export function serveAgent({ port, extend, home = homedir(), launch = launchAgent, onSpawn, onUsage, onTurn, onSession, loop, usage }: { port: number; extend: Extend; home?: string; launch?: typeof launchAgent; onSpawn?: (session: Session, parent?: { id: string }, sender?: { id: string }) => void; onUsage?: (usage: Usage) => void; onTurn?: (session: Session) => void; onSession?: (session: Session) => void; loop?: number; usage?: () => unknown }) {
     const chats = new Chats(home)
-    const modelList = models ?? new Models({ home, ids: () => load().agent.models ?? [] })
+    const modelList = new Models({ home, ids: () => load().agent.models ?? [] })
     const sessions = new Map<string, Promise<Session>>(), names = new Map<string, string>()
     const ended = new WeakSet<Session>(), owners = new WeakMap<Session, Promise<Session>>()
     let closing = false
@@ -73,33 +74,23 @@ export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent
     }
     const server = Bun.serve({
         hostname: '127.0.0.1', port,
-        routes: (extend ? { '/agent': index } : { '/': index }) as Record<string, typeof index>,
+        routes: { '/agent': index, '/model': model },
         async fetch(request, server) {
             const url = new URL(request.url)
             // local means this machine, whichever port a tunnel or proxy put in front of it; other names stop dns rebinding.
             const origin = request.headers.get('origin')
             const local = url.hostname === '127.0.0.1' || url.hostname === 'localhost'
             if (!local || (origin && origin !== url.origin)) return new Response('forbidden', { status: 403 })
-            if (extend) {
-                const response = await extend(request, url, server)
-                if (response === 'upgraded') return
-                if (response) return response
-            }
-            // the standalone server (mac) quits through the same path as osm server stop
-            if (!extend && url.pathname === '/quit' && request.method === 'POST') {
-                if (closing) return new Response('bye')
-                closing = true
-                setTimeout(() => void stop().finally(() => process.exit(0)), 50)
-                return new Response('bye')
-            }
+            const response = await extend(request, url, server)
+            if (response === 'upgraded') return
+            if (response) return response
             // whatever began now would be cut off within seconds; pages keep trying until the next server is up
             if (closing) return new Response('stopping', { status: 503 })
-            if (url.pathname === '/health') return new Response('osmium agent')
             if (url.pathname === '/models') return Response.json(modelList.groups())
             if (url.pathname === '/usage') return Response.json(usage ? usage() : {})
             if (url.pathname === '/settings') {
-                const { font, window } = load()
-                return Response.json({ home, cwd: process.cwd(), mono: font.mono, size: font.sizes.agent ?? font.size, sidebar: window.sidebar })
+                const { font } = load()
+                return Response.json({ mono: font.mono, size: font.sizes.agent ?? font.size })
             }
             if (url.pathname === '/font' && request.method === 'POST') {
                 const { size, type = 'agent' } = await request.json()
@@ -160,12 +151,4 @@ export function serveAgent({ port = 7224, home = homedir(), launch = launchAgent
 // agents share this process, so one agent's stray error must not take the others down
 export const surviveErrors = () => {
     for (const event of ['uncaughtException', 'unhandledRejection']) process.on(event, error => console.error(event, error))
-}
-
-if (import.meta.main) {
-    surviveErrors()
-    const app = serveAgent()
-    console.log(`agent: ${app.server.url}`)
-    process.on('SIGTERM', () => { void app.stop().then(() => process.exit(0)) })
-    process.on('SIGINT', () => { void app.stop().then(() => process.exit(0)) })
 }

@@ -13,7 +13,6 @@
 .picker-model.selected.disabled:hover, .picker-model.selected.disabled:focus, .picker-model.selected.disabled:focus-visible { background: #ffffff2e; }
 .picker-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .picker-check { color: #ffffffb3; }
-.picker-new { color: #ffffff59; font-size: 12px; }
 .picker-thinking { flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: 0 6px; }
 .picker-thinking-label { font-size: 11px; color: #ffffff80; }
 .picker-levels { display: flex; gap: 1px; }

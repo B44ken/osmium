@@ -1,8 +1,8 @@
 // the whole app as one page on one local port: terminals, editors, web pages and agents.
+import { existsSync, realpathSync, statSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
-import { pathToFileURL } from 'node:url'
 import { load } from '../config'
 import { serveAgent, busy, surviveErrors, type Extend, type Handler } from '../agent/web/server'
 import type { Session } from '../agent/web/session'
@@ -65,7 +65,10 @@ const startTerm = (id: string, cwd: string, cols: number, rows: number) => {
     const pathKey = Object.keys(process.env).find(k => k.toUpperCase() === 'PATH') ?? 'PATH'
     try {
         term.proc = Bun.spawn(shell, {
-            cwd, env: { ...process.env, OSM: '1', TERM: 'xterm-256color', [pathKey]: process.env[pathKey] + delimiter + root },
+            // a folder can be deleted while its tab is kept
+            cwd: statSync(cwd, { throwIfNoEntry: false })?.isDirectory() ? cwd : homedir(),
+            // an app started from finder has no LANG
+            env: { ...(windows ? {} : { LANG: 'en_US.UTF-8' }), ...process.env, OSM: '1', TERM: 'xterm-256color', COLORTERM: 'truecolor', [pathKey]: process.env[pathKey] + delimiter + root },
             terminal: { cols, rows, data(_: unknown, bytes: Uint8Array) {
                 if (term.ended) return
                 append(term, bytes)
@@ -278,6 +281,10 @@ const extend: Extend = async (request, url, server) => {
     }
     if (request.headers.get('sec-fetch-site') === 'cross-site') return new Response('forbidden', { status: 403 })
     if (path === '/remote') return remote.handle(request)
+    if (path.startsWith('/model-file/')) {
+        const file = Bun.file(at('path') ?? '')
+        return await file.exists() ? new Response(file) : new Response('not found', { status: 404 })
+    }
     const post = request.method === 'POST', asset = install[path]
     if (asset) return new Response(Bun.file(join(import.meta.dir, asset[0])), { headers: { ...ours, 'content-type': asset[1] } })
     switch (path) {
@@ -294,6 +301,14 @@ const extend: Extend = async (request, url, server) => {
             return Response.json({ dir, up: up === dir ? null : up, entries: entries
                 .filter(e => !e.name.startsWith('.')).map(e => ({ name: e.name, path: join(dir, e.name), isDir: e.isDirectory() }))
                 .sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name)) })
+        }
+        case '/cwd': {
+            const pid = terminals.get(at('id') ?? '')?.proc?.pid
+            if (windows || !pid) return Response.json(null)
+            const found = await new Response(Bun.spawn(['lsof', '-a', '-d', 'cwd', '-p', String(pid), '-Fn'], { stdout: 'pipe', stderr: 'ignore' }).stdout).text()
+            const dir = /^n(.+)/m.exec(found)?.[1], known = at('dir') ?? ''
+            // the system resolves links; a tab still in the folder it knows keeps its own name for it, as its chats do
+            return Response.json(!dir || (existsSync(known) && realpathSync(known) === dir) ? null : dir)
         }
         // a terminal is arbitrary code execution, so a browser page must positively prove it is ours
         case '/term': {
@@ -314,10 +329,10 @@ const extend: Extend = async (request, url, server) => {
         case '/windows': return Response.json(pages.size)
         case '/open': {
             if (!post) break
-            const { type, path } = await request.json() as { type: string; path: string }
-            const target = [...pages].at(-1)
-            if (target) target.send(JSON.stringify({ type, path }))
-            else queued = [{ type, path }]
+            const { type, paths } = await request.json() as { type: string; paths: string[] }
+            const target = [...pages].at(-1), asked = paths.map(path => ({ type, path }))
+            if (target) for (const tab of asked) target.send(JSON.stringify(tab))
+            else queued = asked
             return Response.json({ windows: pages.size })
         }
         // sites can refuse to be framed; ask first so the tab can say so instead of showing a blank page
@@ -340,10 +355,7 @@ const extend: Extend = async (request, url, server) => {
 }
 
 surviveErrors()
-// tests point this at the bridge fixture instead of a real provider
-const testLaunch = process.env.OSM_TEST_LAUNCH ? (await import(pathToFileURL(process.env.OSM_TEST_LAUNCH).href)).fixture : undefined
 const app = serveAgent({ port, extend,
-    ...(testLaunch ? { launch: testLaunch } : {}),
     onSession: watch,
     usage: () => usage.snapshot(),
     onUsage: event => usage.record('claude', event.percent, event.resets),

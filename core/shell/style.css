@@ -1,14 +1,18 @@
-:root { color-scheme: dark; font: 13px "Segoe UI", system-ui, sans-serif; color: white; background: #303133; }
+/* the look comes from the first mac app: sizes are its points, and #303133 stands in for its glass where there is none */
+:root { color-scheme: dark; font: 13px/16px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; color: white; background: #303133; }
+:root.glass { background: none; }
 * { box-sizing: border-box; }
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+body { border-radius: 12px; box-shadow: inset 0 0 0 1px #ffffff29; }
 #views { position: absolute; inset: 6px; }
 /* inactive tabs keep their size: a hidden 0x0 terminal would reflow its scrollback away */
-.view { position: absolute; inset: 0; display: flex; flex-direction: column; opacity: 0; pointer-events: none; border-radius: 4px; overflow: hidden; }
+.view { position: absolute; inset: 0; display: flex; flex-direction: column; opacity: 0; pointer-events: none; overflow: hidden; }
 .view.active { opacity: 1; pointer-events: auto; }
 .view iframe { flex: 1; width: 100%; min-height: 0; border: 0; }
-.term { flex: 1; min-height: 0; margin: 0; border: 6px solid #282c34; background: #282c34; }
-.term .xterm-viewport { scrollbar-width: none; }
-.address { display: flex; gap: 8px; padding: 0 0 6px 6px; }
+/* xterm keeps 14px free on the right for a scrollbar, which is hidden here, so that hangs off the edge */
+.term { flex: 1; min-height: 0; margin: 6px -8px 6px 6px; }
+.term .xterm-viewport { background: transparent; scrollbar-width: none; }
+.address { display: flex; gap: 6px; padding: 6px; }
 .address input { flex: 1; min-width: 0; font: inherit; color: inherit; border: 0; border-radius: 6px; padding: 5px 8px; background: #ffffff1a; }
 .view p { margin: 24px; color: #ffffff99; }
 .view p:empty { display: none; }
@@ -16,16 +20,16 @@ button { font: inherit; color: inherit; border: 0; border-radius: 6px; padding: 
 :is(button, input):focus-visible { outline: 2px solid #528bff; }
 #edge { position: absolute; z-index: 1; inset: 0 auto 0 0; width: 6px; }
 #edge.wide { width: 100%; }
-aside { position: absolute; z-index: 2; inset: 6px auto 6px 6px; width: var(--sidebar-width); border: 1px solid #ffffff29; border-radius: 12px; background: #292a2de8; backdrop-filter: blur(24px); transform: translateX(calc(-100% - 12px)); transition: transform var(--slide-duration) ease-out; display: flex; flex-direction: column; }
-.list { flex: 1; min-height: 0; padding: 12px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
-.new { flex-shrink: 0; margin: 0 12px 12px; padding: 4px; font-size: 22px; line-height: 1.2; }
+aside { position: absolute; z-index: 2; inset: 6px auto 6px 6px; width: var(--sidebar-width); border: 1px solid #ffffff29; border-radius: 12px; background: #2a2a2ae8; backdrop-filter: blur(24px); transform: translateX(calc(-100% - 12px)); transition: transform var(--slide-duration) ease-out; display: flex; flex-direction: column; }
+.list { flex: 1; min-height: 0; padding: 11px 8px 11px 7px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+.new { flex-shrink: 0; margin: 0 8px 11px 7px; padding: 4px; font-size: 22px; line-height: 1.2; }
 .new:hover, .row:hover { background: #ffffff26; }
 aside.visible { transform: none; }
 .row { display: flex; align-items: center; gap: 6px; flex-shrink: 0; min-width: 0; padding: 6px; text-align: left; background: #ffffff0f; }
 .row.selected { background: #ffffff2e; }
 .row.dim { color: #ffffff66; }
 .row > span:first-child { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row.heading { margin-top: 6px; padding: 2px 6px; font-size: 11px; color: #ffffff80; background: none; }
+.row.heading { padding: 10px 0 0; border-radius: 0; font-size: 10px; font-weight: 500; line-height: 13px; text-transform: uppercase; color: #ffffff59; background: none; }
 .icon { display: flex; }
 .icon svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 [aria-expanded=false] > .chevron { transform: rotate(-90deg); }

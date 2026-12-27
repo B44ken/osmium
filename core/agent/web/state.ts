@@ -43,6 +43,5 @@ export type State = {
 // the page sends images as data urls
 export type Command = Exclude<msgIn, { t: "say" }> | { t: "say"; text: string; images?: string[]; queue?: boolean } | { t: "viewing"; active: boolean } | { t: "cancel" } | { t: "draft"; on: boolean } | { t: "unqueue"; id: string } | { t: "switch"; spec: string }
 export type Settings = {
-    home: string; cwd: string; mono: string; size: number
-    sidebar: { width: number; slidedelay: number; slideduration: number }
+    mono: string; size: number
 }

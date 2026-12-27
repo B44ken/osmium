@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks"
 import { marked } from "marked"
 import DOMPurify from "dompurify"
 import { applyUpdate } from "./state"
-import type { Command, PastChat, Row, Settings, State } from "./state"
+import type { Command, Row, Settings, State } from "./state"
 import { ModelPicker } from "./picker"
 import { PHOTO, coarse, onBack, touches } from "../../shell/gestures"
 
@@ -14,25 +14,16 @@ declare global {
         osmActive: (active: boolean) => void
         osmFont: (size: number) => void
         osmModels?: () => void
-        osmRowRender?: (id: string) => void
-        webkit?: { messageHandlers: { agent?: { postMessage: (state: { busy: boolean; unseen: boolean } | { ready: true }) => void } } }
     }
 }
 
 void window.parent.location.href // throws, and so stops here, when another site frames this page
 const settings: Settings = await fetch('/settings').then(r => r.json())
 const params = new URLSearchParams(location.search)
-const embedded = params.get('embedded') === '1'
-// the mac app injects a webkit handler; the all-in-one page is simply our same-origin parent
-const post = (message: object) => {
-    if (window.webkit?.messageHandlers.agent) window.webkit.messageHandlers.agent.postMessage(message as any)
-    else if (window.parent !== window) window.parent.postMessage({ agent: params.get('id'), ...message }, location.origin)
-}
-const initial = { id: params.get('id') ?? crypto.randomUUID(), cwd: params.get('cwd') ?? settings.cwd, spec: params.get('spec') ?? '' }
-document.documentElement.classList.toggle('embedded', embedded)
+const chat = { id: params.get('id')!, cwd: params.get('cwd')!, spec: params.get('spec') ?? '' }
+// the shell around this page is its same-origin parent
+const post = (message: object) => window.parent.postMessage({ agent: chat.id, ...message }, location.origin)
 document.documentElement.style.setProperty('--mono', JSON.stringify(settings.mono))
-document.documentElement.style.setProperty('--sidebar-width', `${settings.sidebar.width}px`)
-document.documentElement.style.setProperty('--slide-duration', `${settings.sidebar.slideduration}s`)
 const setFont = (size: number) => document.documentElement.style.setProperty('--agent-size', `${size}px`)
 setFont(settings.size)
 window.osmFont = setFont
@@ -40,7 +31,8 @@ window.osmFont = setFont
 const escapeHTML = (text: string) => { const span = document.createElement('span'); span.textContent = text; return span.innerHTML }
 marked.use({ renderer: {
     html: ({ text }) => escapeHTML(text),
-    image: ({ text }) => escapeHTML(text),
+    // only pictures the server keeps: one from another site would tell that site it was read
+    image: ({ text, href }) => /^\/images\/[\w-]+\.(png|jpe?g|gif|webp)$/.test(href) ? `<img src="${href}" alt="${escapeHTML(text).replaceAll('"', '&quot;')}">` : escapeHTML(text),
 } })
 
 const inline = (text: string) => DOMPurify.sanitize(marked.parseInline(text, { async: false }))
@@ -75,15 +67,13 @@ function splitBlocks(text: string) {
 }
 
 function RowViewInner({ row }: { row: Row }) {
-    window.osmRowRender?.(row.id)
     const [open, setOpen] = useState(false)
     if (row.kind === 'assistant') {
         const parts = splitBlocks(row.text)
         // separate elements, so a table keeps its sideways scroll while the reply streams
         return <div class="row assistant" onClick={event => {
             const link = (event.target as Element).closest('a')
-            if (link && embedded && !window.webkit) { event.preventDefault(); post({ link: link.href }) }
-            else if (link && !embedded) { event.preventDefault(); window.open(link.href, '_blank', 'noopener,noreferrer') }
+            if (link) { event.preventDefault(); post({ link: link.href }) }
         }} dangerouslySetInnerHTML={parts ? undefined : { __html: inline(row.text) }}>
             {parts?.map(part => {
                 const Tag = (part.level ? `h${part.level}` : 'div') as 'div'
@@ -154,7 +144,7 @@ function Questions({ ask, send }: { ask: NonNullable<State['askq']>; send: (comm
     </form>
 }
 
-function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd: string; spec?: string; active: boolean; status: (state: State) => void; open?: (spec: string) => void }) {
+function Surface({ id, cwd, spec = '', active, status }: { id: string; cwd: string; spec?: string; active: boolean; status: (state: State) => void }) {
     const [state, setState] = useState<State>({ id, name: '', title: '', cwd, rows: [], queued: [], buttonState: 'send', ask: null, askq: null, unseen: false, loop: false, models: null, plan: [], context: null, commands: [] })
     const stateRef = useRef(state)
     const writeState = (next: State) => { stateRef.current = next; setState(next) }
@@ -219,7 +209,8 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
     drafted.current = drafting
     useEffect(() => { transport.current({ t: 'draft', on: drafting }) }, [drafting])
 
-    useEffect(() => {
+    // before paint, like the focus above: a key pressed right after the page appears must not be lost
+    useLayoutEffect(() => {
         if (!active) { setPicking(false); setAttaching(false); return }
         const toggle = () => setPicking(old => { if (old) refocus(); return !old })
         const down = (event: KeyboardEvent) => {
@@ -326,7 +317,7 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
         {state.askq && <Questions key={state.askq.id} ask={state.askq} send={command => transport.current(command)} />}
         {picking && <div class="shade" onClick={closePicker} />}
         {picking && <ModelPicker models={state.models} spec={state.spec || spec} busy={state.buttonState !== 'send'} hasMessages={rows.length > 0}
-            canNew={!embedded || !window.webkit} send={command => transport.current(command)} open={open} close={closePicker} />}
+            send={command => transport.current(command)} close={closePicker} />}
         {state.plan.some(e => e.status !== 'completed') && <ol class="plan bar">{state.plan.map(e => <li class={e.status}>{e.content}</li>)}</ol>}
         {!!slash.length && <div class="commands bar">{slash.map(c => <button type="button" onClick={() => complete(c.name)}><span>/{c.name}</span><small>{c.description}</small></button>)}</div>}
         {/* outside the form, so enter on a remove button presses it instead of sending */}
@@ -367,80 +358,9 @@ function Surface({ id, cwd, spec = '', active, status, open }: { id: string; cwd
 }
 
 function App() {
-    const [tabs, setTabs] = useState([initial]), [current, setCurrent] = useState(initial.id)
-    const [active, setActive] = useState(!embedded && !document.hidden), [sidebar, setSidebar] = useState(false)
-    const [past, setPast] = useState<PastChat[]>([]), [statuses, setStatuses] = useState<Record<string, State>>({})
-    const size = useRef(settings.size), dismissed = useRef(false)
-    const cwd = tabs.find(tab => tab.id === current)?.cwd ?? initial.cwd
-    const spec = tabs.find(tab => tab.id === current)?.spec ?? ''
-    const pick = (chat: { id: string; cwd: string; spec?: string }) => {
-        setTabs(old => old.some(tab => tab.id === chat.id) ? old : [...old, { ...chat, spec: chat.spec ?? '' }]); setCurrent(chat.id)
-    }
-    const openChat = (model: string) => {
-        if (embedded) { if (!window.webkit) post({ start: { cwd, spec: model } }) }
-        else pick({ id: crypto.randomUUID(), cwd, spec: model })
-    }
-    const status = (state: State) => {
-        setStatuses(old => ({ ...old, [state.id]: state }))
-        if (embedded) post({ busy: state.buttonState !== 'send', unseen: state.unseen, ...(window.webkit ? {} : { name: state.name, title: state.title, model: state.models?.current }) }) // the mac handler only takes booleans
-    }
-
-    useEffect(() => {
-        window.osmActive = setActive
-        if (embedded) post({ ready: true })
-        const visibility = () => { if (!embedded) setActive(!document.hidden) }
-        document.addEventListener('visibilitychange', visibility)
-        return () => document.removeEventListener('visibilitychange', visibility)
-    }, [])
-    useEffect(() => {
-        const url = new URL(location.href)
-        url.searchParams.set('id', current); url.searchParams.set('cwd', cwd)
-        if (spec) url.searchParams.set('spec', spec); else url.searchParams.delete('spec')
-        history.replaceState(null, '', url)
-    }, [current])
-    useEffect(() => {
-        if (!sidebar) return
-        const timer = setTimeout(() => { void fetch(`/chats?${new URLSearchParams({ cwd })}`).then(r => r.json()).then(setPast) }, settings.sidebar.slidedelay * 1000)
-        return () => clearTimeout(timer)
-    }, [sidebar, current])
-    useEffect(() => {
-        if (embedded) return
-        const down = (event: KeyboardEvent) => {
-            if (!event.altKey || event.repeat) return
-            if (event.key === 'Alt') { if (!dismissed.current) setSidebar(true); return }
-            if (!['BracketLeft', 'BracketRight'].includes(event.code)) { dismissed.current = true; setSidebar(false) }
-            if (['KeyT', 'KeyW', 'BracketLeft', 'BracketRight', 'Equal', 'Minus'].includes(event.code)) event.preventDefault()
-            if (event.code === 'KeyT') pick({ id: crypto.randomUUID(), cwd })
-            if (event.code === 'KeyW') {
-                void fetch(`/session?${new URLSearchParams({ id: current, cwd })}`, { method: 'DELETE' })
-                const remaining = tabs.filter(tab => tab.id !== current)
-                setTabs(remaining); setCurrent(remaining.at(-1)?.id ?? '')
-            }
-            if (tabs.length && ['BracketLeft', 'BracketRight'].includes(event.code)) {
-                const offset = event.code === 'BracketLeft' ? -1 : 1
-                setCurrent(tabs[(tabs.findIndex(tab => tab.id === current) + offset + tabs.length) % tabs.length].id)
-            }
-            if (['Equal', 'Minus'].includes(event.code)) {
-                size.current = Math.min(48, Math.max(6, size.current + (event.code === 'Equal' ? 1 : -1)))
-                setFont(size.current)
-                void fetch('/font', { method: 'POST', body: JSON.stringify({ size: size.current }) })
-            }
-        }
-        const up = (event: KeyboardEvent) => { if (!event.altKey) { dismissed.current = false; setSidebar(false) } }
-        const blur = () => { dismissed.current = false; setSidebar(false) }
-        window.addEventListener('keydown', down); window.addEventListener('keyup', up); window.addEventListener('blur', blur)
-        return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur) }
-    }, [tabs, current])
-
-    const tilde = (path: string) => path.startsWith(settings.home) ? `~${path.slice(settings.home.length)}` : path
-    return <main class="viewer">
-        {tabs.map(tab => <Surface key={tab.id} {...tab} active={active && current === tab.id} status={status} open={openChat} />)}
-        {!embedded && <aside class={sidebar ? 'visible' : ''}>
-            {tabs.map(tab => <button class={`sidebar-row ${tab.id === current ? 'selected' : ''}`} onClick={() => setCurrent(tab.id)}>
-                <span>{tilde(tab.cwd)}</span>{statuses[tab.id]?.buttonState !== 'send' && statuses[tab.id] ? <i class="busy" /> : statuses[tab.id]?.unseen && <i />}
-            </button>)}
-            {!!past.length && <><h2>PAST CHATS</h2>{past.map(chat => <button class="sidebar-row" onClick={() => pick(chat)}>{chat.name ? `${chat.name} · ${chat.title}` : chat.title}</button>)}</>}
-        </aside>}
-    </main>
+    const [active, setActive] = useState(false)
+    const status = (state: State) => post({ busy: state.buttonState !== 'send', unseen: state.unseen, name: state.name, title: state.title, model: state.models?.current })
+    useEffect(() => { window.osmActive = setActive; post({ ready: true }) }, [])
+    return <main class="viewer"><Surface {...chat} active={active} status={status} /></main>
 }
 render(<App />, document.getElementById('app')!)

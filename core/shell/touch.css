@@ -2,11 +2,10 @@
 @media (pointer: coarse) {
     :root { --bar: 44px; --slide: .2s cubic-bezier(.2, .8, .2, 1); font-size: 15px; }
     html, body { height: 100dvh; overscroll-behavior: none; touch-action: pan-y; }
-    body { user-select: none; -webkit-tap-highlight-color: transparent; }
+    body { user-select: none; border-radius: 0; box-shadow: none; -webkit-tap-highlight-color: transparent; }
     #edge { display: none; }
     /* a layer of its own, or a terminal's scrollbar would stick out through the shade and take its taps */
     #views { isolation: isolate; inset: calc(var(--bar) + env(safe-area-inset-top)) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
-    .view { border-radius: 0; }
     button:active { background: #ffffff38; }
 
     #bar { position: absolute; inset: 0 0 auto; display: flex; height: calc(var(--bar) + env(safe-area-inset-top)); padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); overflow: hidden; touch-action: none; }
@@ -53,7 +52,7 @@
     dialog.tab div button { flex: 1; justify-content: center; background: #ffffff14; }
     dialog.tab output { min-width: 44px; text-align: center; color: #ffffff99; }
 
-    .term { border-width: 4px; touch-action: none; }
+    .term { margin: 4px -10px 4px 4px; touch-action: none; }
     .keys { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); flex-shrink: 0; height: 48px; touch-action: manipulation; }
     .keys button { display: flex; align-items: center; justify-content: center; padding: 0; border-radius: 0; font-size: 14px; background: none; }
     .keys button:last-child { font-size: 13px; }

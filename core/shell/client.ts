@@ -39,21 +39,31 @@ const tilde = (path: string) => path.startsWith(settings.home) ? `~${path.slice(
 
 // one dark, same palette as the mac app
 const theme = {
-    background: '#282c34', foreground: '#abb2bf', cursor: '#528bff', selectionBackground: '#3e4451',
+    background: '#00000000', scrollbarSliderBackground: '#00000000', scrollbarSliderHoverBackground: '#00000000', scrollbarSliderActiveBackground: '#00000000',
+    foreground: '#abb2bf', cursor: '#528bff', selectionBackground: '#3e4451',
     black: '#1e2127', red: '#e06c75', green: '#98c379', yellow: '#d19a66', blue: '#61afef', magenta: '#c678dd', cyan: '#56b6c2', white: '#abb2bf',
     brightBlack: '#5c6370', brightRed: '#e06c75', brightGreen: '#98c379', brightYellow: '#d19a66', brightBlue: '#61afef', brightMagenta: '#c678dd', brightCyan: '#56b6c2', brightWhite: '#ffffff',
 }
+
+// webkit's canvas cannot see fonts the user installed, so xterm would size its cells for times and space the letters out.
+// without this it measures in the page instead, where the real font is
+delete (window as any).OffscreenCanvas
 
 function makeTerm(tab: Tab) {
     const box = document.createElement('div')
     box.className = 'term'
     tab.el.append(box)
-    const term = new Terminal({ theme, scrollback: 10_000, fontSize: size('term'), fontFamily: `${JSON.stringify(settings.mono)}, Consolas, monospace` })
+    const term = new Terminal({ theme, allowTransparency: true, macOptionIsMeta: true, scrollback: 10_000, fontSize: size('term'), fontFamily: `${JSON.stringify(settings.mono)}, Menlo, Consolas, monospace` })
     const fit = new FitAddon()
     term.loadAddon(fit); term.open(box); phone?.term(tab, term); fit.fit()
     let socket: WebSocket | undefined, pending: ReturnType<typeof setTimeout> | undefined
     let replaying = false, closed = false
-    const send = (message: object) => { if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)) }
+    // typing starts before the socket is open, and waits for it
+    const send = (message: object) => {
+        const ws = socket, text = JSON.stringify(message)
+        if (ws?.readyState === WebSocket.OPEN) ws.send(text)
+        else if (ws?.readyState === WebSocket.CONNECTING) ws.addEventListener('open', () => ws.send(text))
+    }
     const connect = () => {
         clearTimeout(pending); pending = undefined
         if (closed || quitting) return
@@ -132,7 +142,7 @@ function makeFrame(tab: Tab, src: string, sandbox?: string) {
 function makeAgent(tab: Tab) {
     tab.load = () => {
         tab.load = undefined
-        makeFrame(tab, `/agent?${new URLSearchParams({ id: tab.id, cwd: tab.cwd, embedded: '1', ...(tab.spec ? { spec: tab.spec } : {}) })}`)
+        makeFrame(tab, `/agent?${new URLSearchParams({ id: tab.id, cwd: tab.cwd, ...(tab.spec ? { spec: tab.spec } : {}) })}`)
     }
     tab.close = () => void fetch(`/session?${new URLSearchParams({ id: tab.id, cwd: tab.cwd })}`, { method: 'DELETE' })
 }
@@ -160,6 +170,8 @@ function makeWeb(tab: Tab, address: string) {
         }
         if (shown !== url) return
         // sites keep their own origin but cannot navigate the shell away
+        const { pathname } = new URL(url), file = decodeURIComponent(pathname).replace(/^\/(?=[a-z]:)/i, '')
+        if (/\.(step|stp|glb)$/i.test(pathname)) { makeFrame(tab, `/model?${new URLSearchParams(local ? { path: file } : { url })}`); return }
         frame = makeFrame(tab, local ? `/local/${new URL(url).pathname.slice(1)}` : url,
             local ? 'allow-scripts allow-forms allow-popups' : 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads')
         tab.focus = focus
@@ -256,7 +268,6 @@ window.addEventListener('message', event => {
     const tab = tabs.find(tab => tab.id === event.data?.agent)
     if (!tab) return
     if (event.data.ready) { phone?.loaded(tab, event.source as Window); return activate(tab) }
-    if (event.data.start?.cwd) { open('agent', event.data.start.cwd, crypto.randomUUID(), false, undefined, undefined, typeof event.data.start.spec === 'string' ? event.data.start.spec : undefined); return }
     if (event.data.link) { if (/^https?:/i.test(event.data.link)) open('web', event.data.link); return }
     tab.name = event.data.name; tab.label = event.data.title; tab.model = event.data.model; tab.busy = event.data.busy; tab.unseen = event.data.unseen && tab !== current
     if (tab === current) document.title = `${titled(tab)} · osmium`
@@ -304,8 +315,15 @@ const ordered = () => [...tabs.filter(tab => tab.type !== 'agent'), ...roots().f
 let shown = false, dismissed = false, listing: { up: string | null; entries: Entry[] } | undefined, past: { id: string; title: string; cwd: string; name?: string }[] = []
 let renaming: Tab | undefined // the sidebar stays open, and is not redrawn, while a name is being typed
 let timer: ReturnType<typeof setTimeout> | undefined
+// zsh does not say where it is, so the server looks. powershell's prompt does
+async function locate(tab?: Tab) {
+    if (tab?.type !== 'term') return
+    const dir = await fetch(`/cwd?${new URLSearchParams({ id: tab.id, dir: tab.cwd })}`).then(r => r.json())
+    if (dir && dir !== tab.cwd) { tab.cwd = tab.title = tab.path = dir; draw() }
+}
 async function loadList(dir?: string) {
     const tab = current
+    if (!dir) await locate(tab)
     if (tab?.type === 'agent') {
         const found = await fetch(`/chats?${new URLSearchParams({ cwd: tab.cwd })}`).then(r => r.json())
         if (tab === current) { past = found; listing = undefined }
@@ -316,7 +334,7 @@ async function loadList(dir?: string) {
     draw()
 }
 function sidebar(on: boolean) {
-    if (on === shown || renaming) return
+    if (on === shown || renaming || (dragged && !on)) return
     shown = on
     aside.classList.toggle('visible', on); aside.inert = !on
     phone?.sidebar(on)
@@ -324,6 +342,22 @@ function sidebar(on: boolean) {
     clearTimeout(timer)
     if (on) timer = setTimeout(() => void loadList(), settings.sidebar.slidedelay * 1000)
 }
+// a tab dragged onto another of its kind takes that one's place
+let dragged: Tab | undefined
+const above = (tab: Tab) => tab.type === 'agent' ? tabs.find(other => other.id === tab.parent)?.id ?? 'agents' : ''
+function reorder(tab: Tab, to: Tab) {
+    if (tab === to || above(tab) !== above(to)) return
+    const times = tabs.map(other => other.at), at = tabs.indexOf(to)
+    tabs = tabs.filter(other => other !== tab)
+    tabs.splice(at, 0, tab)
+    tabs.forEach((other, i) => { other.at = times[i]! })
+    draw()
+}
+window.addEventListener('mouseup', event => {
+    if (!dragged) return
+    dragged = undefined
+    if (!event.altKey && !edge.classList.contains('wide')) sidebar(false)
+}, true)
 // the server keeps what this window shows, for when it reloads or is opened again
 function save() {
     if (!restored || events.readyState !== WebSocket.OPEN) return
@@ -366,6 +400,10 @@ function draw() {
         const item = row(titled(tab), event => event.detail === 2 ? rename(tab) : show(tab), tab === current ? 'selected' : '')
         item.title = [tab.name, tab.title].filter(Boolean).join(' · ')
         item.dataset.tab = tab.id
+        if (!phone) {
+            item.onmousedown = event => { event.preventDefault(); if (event.button === 0) dragged = tab }
+            item.onmouseenter = () => { if (dragged) reorder(dragged, tab) }
+        }
         const below = children(tab), folded = closed.has(tab.id)
         item.style.marginLeft = `${depth * 16}px`
         if (below.length) {
@@ -454,7 +492,7 @@ menu.onkeydown = event => {
 }
 menu.onclick = event => { if (event.target === menu) menu.close() } // the backdrop
 menu.oncancel = () => setTimeout(focus)
-const showMenu = () => { sidebar(false); phone?.rest(); window.focus(); menu.showModal() }
+const showMenu = () => { void locate(current); sidebar(false); phone?.rest(); window.focus(); menu.showModal() }
 aside.querySelector<HTMLElement>('.new')!.onclick = showMenu
 
 // pages from other sites swallow the keyboard, so the left edge opens the sidebar by mouse too

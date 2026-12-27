@@ -85,7 +85,7 @@ function resolve(io: CliIO = {}): Resolved {
         sleep: io.sleep ?? (ms => Bun.sleep(ms)),
         load: io.load ?? (() => load()),
         ensureCloudflared: io.ensureCloudflared ?? ensureCloudflared,
-        ensureServer: io.ensureServer ?? (process.platform === 'win32' ? async () => { const { ensureServer } = await import('../shell/open'); await ensureServer() } : undefined),
+        ensureServer: io.ensureServer ?? (async () => { const { ensureServer } = await import('../shell/open'); await ensureServer() }),
         which: io.which,
         remoteWait: io.remoteWait,
     }

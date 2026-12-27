@@ -1,15 +1,17 @@
+#!/bin/sh
+# builds the window and installs it: mkapp [APP]. `osm` runs this too, when the window's source has changed
 set -e
 cd "$(dirname "$0")"
+APP="${1:-$HOME/Applications/Osmium.app}"
+# built beside the installed one, which stays as it is if this fails
+NEW="$APP.new"
+rm -rf "$NEW"
+trap 'rm -rf "$NEW"' EXIT
+mkdir -p "$NEW/Contents/MacOS"
+# whole paths: the window finds this repo through its own source file
+swiftc -O -swift-version 6 -target "$(uname -m)-apple-macosx26.0" "$PWD/main.swift" "$PWD/window.swift" -o "$NEW/Contents/MacOS/Osmium"
 
-swift build
-
-APP="$HOME/Applications/Osmium.app"
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$PWD/.build/debug/Osmium" "$APP/Contents/MacOS/Osmium"
-ln -sf "$PWD/.build/debug/SwiftTerm_SwiftTerm.bundle" "$APP/Contents/Resources/SwiftTerm_SwiftTerm.bundle"
-
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+cat > "$NEW/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -39,7 +41,12 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+plutil -insert OsmiumBunExecutable -string "$(command -v bun)" "$NEW/Contents/Info.plist"
+# finder starts apps with a bare PATH, which would leave the server without node
+plutil -insert OsmiumPath -string "$PATH" "$NEW/Contents/Info.plist"
+codesign -f -s - "$NEW" 2>/dev/null
 
-/usr/libexec/PlistBuddy -c "Add :OsmiumBunExecutable string $(command -v bun)" "$APP/Contents/Info.plist"
+rm -rf "$APP"
+mv "$NEW" "$APP"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"
 echo "installed $APP"

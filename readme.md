@@ -13,15 +13,15 @@ curl $something | install.sh
 ## use it
 **non-obivous shortcuts**
 
-`opt t` new tab menu: then `t` terminal, `a` agent, `w` web, `e` editor (windows)
+`opt t` new tab menu: then `t` terminal, `a` agent, `w` web, `e` editor
 
-`opt r` (or double click in the sidebar) rename a tab (windows)
+`opt r` (or double click in the sidebar) rename a tab
 
 `opt [` `opt ]` switch tabs
 
 `opt w` close a tab
 
-`opt q` quit (`cmd+q` on mac)
+`opt q` quit
 
 `opt m` pick the model for the current agent
 
@@ -31,13 +31,13 @@ finder's **open with → osmium** opens files in editor tabs.
 
 **closing and quitting**
 
-quitting stops everything and keeps the tabs for next time, and the next open runs the newest code. on windows `alt+f4` and the window's x quit too. a reload, a lost connection or closing osmium on your phone stops nothing. closing a tab stops what is in it.
+quitting stops everything and keeps the tabs for next time, and the next open runs the newest code. `cmd+q` on mac, and `alt+f4` or the window's x on windows, quit too; `cmd+w` only hides the window. a reload, a lost connection or closing osmium on your phone stops nothing. closing a tab stops what is in it.
 
 **from the terminal**
 
 ```bash
 # new terminal
-osm 
+osm term
 
 # new text editor
 osm edit ~/.osm/osm.yaml
@@ -45,7 +45,7 @@ osm edit ~/.osm/osm.yaml
 # new browser
 osm web github.com
 osm web ./index.html
-osm web ./part.step # also .stp and .glb (mac); drag to orbit, scroll to zoom
+osm web ./part.step # also .stp and .glb; drag to orbit, scroll to zoom
 
 # new agent
 osm agent
@@ -65,7 +65,7 @@ agents keep going until they say they are done. once a turn has ended and nothin
 
 an agent ends its own loop with the agent tool (`action: "end_loop"`) when nothing is left to do. you can end it too, with `loop ×` beside the message box, or by stopping a turn. the next message turns it back on. an agent that is working, waiting on your answer, or has a draft of yours in its box is left alone.
 
-scripts can join in too (port 7224 in the mac app): one JSON endpoint, `POST /agents`. `from` is optional on `message` and `start`.
+scripts can join in too: one JSON endpoint, `POST /agents`. `from` is optional on `message` and `start`.
 
 ```bash
 curl localhost:7222/agents -d '{"action":"list"}'                                               # list
@@ -79,7 +79,7 @@ curl localhost:7222/agents -d '{"action":"end_loop","name":"luna"}'             
 
 ## always on
 
-on windows the server needs no window, and starts again if it crashes. `osm server always on` also starts it at login, `osm server always off` undoes that, and `osm server always` says which it is. `osm server stop` quits, as `opt q` does.
+the server needs no window, and starts again if it crashes. `osm server always on` also starts it at login, `osm server always off` undoes that, and `osm server always` says which it is. `osm server stop` quits, as `opt q` does.
 
 an agent at work gets a tab by itself in the window you have open, and in the one on your phone. after an update osmium restarts the next time you open it, but not while there is a window, a terminal or a busy agent.
 
@@ -130,7 +130,7 @@ pages of other sites keep their touches to themselves, so there the top bar is t
 
 ## from another computer
 
-on windows `osm remote connect user@host` opens a window on the osmium there, through ssh. add `--port` if it isn't on 7222. `osm remote connect https://address` needs no ssh.
+`osm remote connect user@host` opens a window on the osmium there, through ssh. add `--port` if it isn't on 7222. `osm remote connect https://address` needs no ssh.
 
 your own tunnel works too:
 
@@ -151,7 +151,7 @@ font:
     edit: 14
     agent: 14
 window:
-  open: 'app' # or `browser` for your default browser (windows)
+  open: 'app' # or `browser` for your default browser
   width: 900
   height: 600
   sidebar:
@@ -166,6 +166,4 @@ agent:
   # opencode other providers: 'opencode/cloudflare-ai-gateway/anthropic/claude-opus-4.5'
   # freebuff (your account via `freebuff login`): 'freebuff/deepseek/deepseek-v4.1-flash'
   loop: 10 # minutes of quiet before an agent is woken to continue, or 0 for never
-term:
-  engine: 'web' # or `native` (swiftterm), on mac
 ```

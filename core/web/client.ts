@@ -66,7 +66,9 @@ const view = new EditorView({
         ].concat(lang ? [lang] : [], ls)
     })
 })
-if (!matchMedia('(pointer: coarse)').matches) view.focus() // on a phone that would open the keyboard
+// a tab restored behind another must not take its keys, so it waits until it is shown
+const focus = () => { if (!window.frameElement?.closest('[inert]') && document.activeElement === document.body) view.focus() }
+if (!matchMedia('(pointer: coarse)').matches) { focus(); window.addEventListener('focus', focus) } // on a phone that would open the keyboard
 
 // called by the app on opt+/opt-
 window.osmFont = size => view.dispatch({ effects: fontComp.reconfigure(fontTheme(size)) })

@@ -1,12 +1,6 @@
 {
-  "scripts": {
-    "test:model": "bun test --timeout 60000 core/web/model.test.ts",
-    "agent:web": "bun core/agent/web/server.ts",
-    "test:agent": "bun test --timeout 20000 core/agent/acp.test.ts core/agent/web/tests/agent.test.ts",
-    "test:agent:live": "OSMIUM_LIVE_TESTS=1 bun test core/agent/acp.live.test.ts core/agent/acp.browser.live.test.ts"
-  },
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "latest",
+    "@agentclientprotocol/claude-agent-acp": "^0.120.1",
     "@agentclientprotocol/codex-acp": "latest",
     "@agentclientprotocol/sdk": "^1.5.0",
     "@codemirror/autocomplete": "^6.20.3",
@@ -31,7 +25,6 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "@playwright/test": "^1.63.0",
     "@types/bun": "^1.4.2",
     "pyright": "^1.1.410",
     "typescript": "^6.0.3",

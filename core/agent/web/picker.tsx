@@ -50,13 +50,11 @@ export type ModelPickerProps = {
     spec: string
     busy: boolean
     hasMessages: boolean
-    canNew: boolean
     send: (command: Command) => void
-    open?: (spec: string) => void
     close: () => void
 }
 
-export function ModelPicker({ models, spec, busy, hasMessages, canNew, send, open, close }: ModelPickerProps) {
+export function ModelPicker({ models, spec, busy, hasMessages, send, close }: ModelPickerProps) {
     const [groups, setGroups] = useState<Group[]>(cachedGroups)
     const [usage, setUsage] = useState<UsageValues | undefined>(cachedUsage)
     const [localEffort, setLocalEffort] = useState<string | undefined>()
@@ -98,10 +96,9 @@ export function ModelPicker({ models, spec, busy, hasMessages, canNew, send, ope
     const sections = shownGroups.flatMap((group, gi) => {
         const rows = group.models.flatMap(model => {
             const rowProvider = model.spec.split("/")[0]
-            const other = provider !== "" && rowProvider !== provider
-            const newChat = other && hasMessages
-            if (newChat && !canNew) return []
-            return [{ ...model, provider: rowProvider, current: model.spec === currentSpec, newChat, disabled: busy && !newChat, index: 0, group: gi }]
+            // a conversation stays with the provider that has it
+            if (hasMessages && provider !== "" && rowProvider !== provider) return []
+            return [{ ...model, provider: rowProvider, current: model.spec === currentSpec, disabled: busy, index: 0, group: gi }]
         })
         return rows.length ? [{ name: group.name, rows }] : []
     })
@@ -137,7 +134,6 @@ export function ModelPicker({ models, spec, busy, hasMessages, canNew, send, ope
         if (row.disabled) return
         touched.current = true
         if (row.current) { close(); return }
-        if (row.newChat) { open?.(row.spec); close(); return }
         if (row.provider !== provider) { send({ t: "switch", spec: row.spec }); close(); return }
         send({ t: "model", value: row.spec.slice(provider.length + 1) })
         close()
@@ -201,7 +197,6 @@ export function ModelPicker({ models, spec, busy, hasMessages, canNew, send, ope
                     onFocus={() => setActive(row.index)} onClick={() => pick(row)}>
                     <span class="picker-name">{row.name}</span>
                     {row.current && <span class="picker-check" aria-hidden="true">✓</span>}
-                    {row.newChat && <span class="picker-new">new chat</span>}
                 </button>)}
             </div>)}
         </div>
