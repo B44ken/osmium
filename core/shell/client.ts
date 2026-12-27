@@ -372,7 +372,7 @@ function mark(speaks: Pick<Tab, 'model' | 'busy' | 'unseen'>[]) {
     if (!loud.length) return
     const names = [...new Set(loud.map(brand))].filter(Boolean).join(' '), mark = document.createElement(names ? 'b' : 'i')
     mark.textContent = names; mark.className = working.length ? 'busy' : ''
-    // rows are redrawn with every piece of a reply, so the dot picks up where it was
+    // rows are redrawn with every piece of a reply, so the breathing picks up where it was
     mark.style.animationDelay = `-${performance.now() % 2200}ms`
     return mark
 }
