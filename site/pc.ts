@@ -13,6 +13,16 @@ const keep = (change: Partial<Held>) => { localStorage[stored] = JSON.stringify(
 // the app's bundles find this and reach the pc through it
 const pc: Held = (window as any).osmPC = { name, address: '', pages: '/app', ...JSON.parse(localStorage[stored] ?? '{}'), ready }
 
+// in a window of the homepage. what the shell calls to close its window reaches the page around it
+const framed = parent !== window
+if (framed) {
+    document.documentElement.classList.add('glass')
+    window.close = () => parent.postMessage('closed', location.origin)
+}
+// the homepage's windows share one sessionStorage, so each pc's shell gets its own place in it for the window's id
+const session = sessionStorage
+Object.defineProperty(window, 'sessionStorage', { value: { get window() { return session[stored] }, set window(id) { session[stored] = id } } })
+
 const base64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
 const bytes = (text: string) => Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0))
 
@@ -90,7 +100,7 @@ function away(text = lookup >= 400 ? 'names cannot be looked up right now. “os
 }
 const different = () => screen.replaceChildren(make('h1', { textContent: 'versions differ' }),
     make('p', { textContent: 'this page and the osmium on your pc are different versions. your pc serves a page that matches it:' }),
-    make('a', { href: pc.address, textContent: pc.address }))
+    make('a', { href: pc.address, textContent: pc.address, target: framed ? '_blank' : '' }))
 
 // resolves once there is a token, or the pc is no longer there to ask
 const password = () => new Promise<void>(resolve => {
@@ -129,6 +139,9 @@ async function start() {
         return away('it may be off, asleep or offline.')
     }
     screen.remove()
+    // closing the last tab closes the window. a moment later, since closing an agent may bring back the one that started it
+    const views = document.querySelector('#views')!, empty = () => !views.childElementCount
+    if (framed) new MutationObserver(() => { if (empty()) setTimeout(() => { if (empty()) window.close() }, 500) }).observe(views, { childList: true })
 }
 
 if (isSecureContext) void start()

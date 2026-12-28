@@ -21,9 +21,31 @@ main { position: sticky; top: 0; display: grid; grid-template-columns: minmax(0,
 .window { position: relative; height: min(740px, 100vh - 80px); min-height: 440px; padding: 6px; overflow: hidden; }
 .window::after { content: ""; position: absolute; inset: 0; border-radius: 12px; box-shadow: inset 0 0 0 1px #ffffff29; pointer-events: none; }
 .window .about { height: 100%; min-height: 0; }
+/* the windows lie on each other, one on show. the hidden ones keep their size, and run on */
+.window + .window { position: absolute; inset: 0; height: auto; min-height: 0; }
+.window.behind { visibility: hidden; }
+.desk { position: relative; }
+.rim { display: none; position: absolute; inset: -9px; }
+.dock { display: none; position: fixed; z-index: 1; bottom: 8px; left: 50%; gap: 10px; padding: 7px 9px 11px; border-radius: 19px; transform: translateX(-50%); }
+.dock::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px #ffffff29; pointer-events: none; }
+.dock button { position: relative; z-index: 1; padding: 0; border: 0; border-radius: 11px; background: none; font: 13px/16px system-ui, sans-serif; color: white; }
+.dock button:focus-visible { outline: 2px solid #8ab4ff; outline-offset: 2px; }
+.dock img { display: block; width: 46px; height: 46px; border-radius: 11px; outline: 1px solid #ffffff1f; outline-offset: -1px; }
+.dock button::after { content: ""; position: absolute; bottom: -7px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: white; opacity: .4; }
+.dock [aria-current=true]::after { opacity: 1; }
+.dock b { position: absolute; right: -4px; bottom: -3px; width: 18px; border-radius: 9px; font-size: 11px; line-height: 18px; }
+.dock span { position: absolute; bottom: calc(100% + 16px); left: 50%; padding: 4px 10px; border-radius: 7px; background: #2a2a2af2; white-space: nowrap; transform: translateX(-50%); visibility: hidden; }
+.dock button:is(:hover, :focus-visible) span { visibility: visible; }
 .window iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; opacity: 0; }
 .window.live iframe { opacity: 1; }
 .window.live :is(.about, .about *), .window.live::after { visibility: hidden; }
+/* room for a desktop: the window is centred over the dock, as large as it was dragged if that fits */
+@media (min-width: 481px) and (pointer: fine) and (min-height: 521px) {
+    main { grid-template: minmax(0, var(--h, 740px)) / minmax(0, var(--w, 1200px)); height: 100vh; padding: 24px 24px 90px; }
+    .window { height: 100%; min-height: 0; }
+    .rim { display: block; }
+    .dock { display: flex; }
+}
 /* phones and tablets get a picture of a chat instead of the live window */
 .picture { overflow: hidden; }
 .picture :is(picture, img) { display: block; width: 100%; height: auto; }
@@ -36,6 +58,8 @@ main { position: sticky; top: 0; display: grid; grid-template-columns: minmax(0,
 }
 @media (max-width: 480px), (pointer: coarse) { .window { height: auto; min-height: 0; } }
 @media (max-width: 480px) { main { gap: 12px; padding: 12px 12px 30vh; } }
+/* a second window is never left without a way back */
+.dock:has(button + button) { display: flex; }
 @media (prefers-reduced-transparency: reduce) { .glass { background: #232325; } }
 </style>
 <body>
@@ -44,8 +68,9 @@ main { position: sticky; top: 0; display: grid; grid-template-columns: minmax(0,
     srcset="https://images.unsplash.com/photo-1620015092538-e33c665fc181?auto=format&amp;q=60&amp;w=1000 1000w, https://images.unsplash.com/photo-1620015092538-e33c665fc181?auto=format&amp;q=60&amp;w=1600 1600w, https://images.unsplash.com/photo-1620015092538-e33c665fc181?auto=format&amp;q=60&amp;w=2400 2400w, https://images.unsplash.com/photo-1620015092538-e33c665fc181?auto=format&amp;q=60&amp;w=3200 3200w" src="https://images.unsplash.com/photo-1620015092538-e33c665fc181?auto=format&amp;q=60&amp;w=1600" referrerpolicy=no-referrer alt="" onerror=this.remove()>
 <div class=shade></div>
 <main>
-<div class="window glass"><!-- about.html --></div>
+<div class=desk><div class=rim></div><div class="window glass"><!-- about.html --></div></div>
 <div class="picture glass"><picture><source media="(max-width: 480px)" srcset=/osmium-phone.webp width=732 height=1120><img src=/osmium.webp width=1800 height=1125 alt="a chat in osmium. asked to fix a bug, an agent starts two more, one for the fix and one for a test. they message it when they are done, and it says what changed."></picture></div>
+<nav class="dock glass" aria-label=windows><button aria-current=true><img src=/icon.png alt=""><span>osmium demo</span></button></nav>
 </main>
 <script>
 // the text becomes osmium itself, with that text in a web tab, on a pretend computer (site/demo.ts)
@@ -59,13 +84,88 @@ if (matchMedia('(min-width: 481px) and (pointer: fine)').matches) addEventListen
     const hold = () => { live.blur(); focus(); held.focus({ preventScroll: true }) }
     document.addEventListener('focusin', event => { if (event.target !== live) held = event.target })
     addEventListener('blur', hold)
-    addEventListener('message', event => {
+    addEventListener('message', function painted(event) {
         if (event.source !== live.contentWindow || event.data !== 'painted') return
+        removeEventListener('message', painted)
         hold()
         pane.classList.add('live')
         setTimeout(() => { hold(); removeEventListener('blur', hold); live.inert = false }, 300)
     })
     pane.append(live)
+
+    // the windows, each with its icon in the dock
+    const dock = document.querySelector('.dock'), demo = dock.firstElementChild, icons = dock.children
+    const inside = icon => icon.pane.querySelector('iframe').contentDocument
+    const show = icon => {
+        for (const other of icons) {
+            // hiding a window takes the focus out of it, so what had it is kept, however deep in frames
+            if (other !== icon && !other.pane.inert) for (let at = inside(other); at; at = other.last.contentDocument) other.last = at.activeElement
+            other.setAttribute('aria-current', other === icon)
+            other.pane.inert = other !== icon
+            other.pane.classList.toggle('behind', other !== icon)
+        }
+        const { last } = icon, kept = last?.isConnected && last.ownerDocument.defaultView && last !== last.ownerDocument.body
+        const at = kept ? last : inside(icon).querySelector('.view.active[tabindex], .view.active:not([tabindex]) :is(textarea, iframe), #pc input:not([hidden])')
+        icon.pane.querySelector('iframe').focus() // first, so that what is in it counts as shown again
+        at?.focus()
+    }
+    const dockIcon = (icon, pane) => {
+        icon.pane = pane
+        icon.onmousedown = event => event.preventDefault() // the focus goes from window to window
+        icon.onclick = () => show(icon)
+        return icon
+    }
+    dockIcon(demo, pane)
+    const connect = name => {
+        const known = [...icons].find(icon => icon.name === name)
+        if (known) return show(known)
+        const pane = document.createElement('div'), frame = document.createElement('iframe'), icon = dockIcon(demo.cloneNode(true), pane), mark = document.createElement('b')
+        pane.className = 'window glass live'
+        frame.src = `/remote/${name}/`
+        frame.title = icon.name = icon.querySelector('span').textContent = name
+        mark.textContent = name[0]
+        mark.style.background = `hsl(${connect.hue = (connect.hue ?? 80) + 137} 60% 42%)`
+        icon.append(mark)
+        pane.append(frame)
+        document.querySelector('.desk').append(pane)
+        dock.append(icon)
+        show(icon)
+    }
+    addEventListener('message', ({ origin, source, data }) => {
+        if (origin !== location.origin) return
+        // only the demo opens windows, and only by name: they ask for a real password
+        if (source === live.contentWindow && typeof data?.connect === 'string' && /^[a-z0-9]{1,30}$/.test(data.connect)) connect(data.connect)
+        const icon = data === 'closed' && [...icons].find(icon => icon !== demo && icon.pane.firstChild.contentWindow === source)
+        if (!icon) return
+        const shown = icon.ariaCurrent === 'true'
+        icon.pane.remove()
+        icon.remove()
+        if (shown) show(demo)
+    })
+
+    // resizing, from just outside the glass. the window stays centred, so its other side moves as well
+    const main = document.querySelector('main'), rim = document.querySelector('.rim'), OUT = 9, CORNER = 24
+    let drag
+    rim.onmousedown = event => event.preventDefault()
+    rim.onpointermove = event => {
+        const box = rim.getBoundingClientRect(), x = event.clientX - box.x - box.width / 2, y = event.clientY - box.y - box.height / 2
+        if (drag) {
+            const size = (at, min, max) => `${Math.max(Math.min(min, max), Math.min(max, 2 * at))}px`
+            if (drag.x) main.style.setProperty('--w', size(x * drag.x + drag.dx, 480, main.clientWidth - 48))
+            if (drag.y) main.style.setProperty('--h', size(y * drag.y + drag.dy, 320, main.clientHeight - 114))
+            return
+        }
+        const at = { x: Math.abs(x) > box.width / 2 - CORNER && Math.sign(x), y: Math.abs(y) > box.height / 2 - CORNER && Math.sign(y) }
+        rim.style.cursor = !at.y ? 'ew-resize' : !at.x ? 'ns-resize' : at.x === at.y ? 'nwse-resize' : 'nesw-resize'
+        // how far the pointer is from the glass, which it keeps
+        return { ...at, dx: box.width / 2 - OUT - Math.abs(x), dy: box.height / 2 - OUT - Math.abs(y) }
+    }
+    rim.onpointerdown = event => {
+        if (event.button) return
+        drag = rim.onpointermove(event)
+        rim.setPointerCapture(event.pointerId) // or the frames would swallow the pointer
+    }
+    rim.onlostpointercapture = () => { drag = undefined }
 }, 200))
 </script>
 </html>

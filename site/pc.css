@@ -14,3 +14,4 @@
 #pc input[type=password]:focus { border-color: #528bff; }
 #pc form button { width: 100%; margin-top: 12px; padding: 12px; color: #fff; font-weight: 600; cursor: pointer; background: #528bff; border-radius: 10px; }
 #pc form button:hover { background: #61afef; }
+.glass #pc, .glass #pc:has(form) { background: none; }

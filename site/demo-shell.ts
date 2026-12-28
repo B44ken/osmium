@@ -8,44 +8,40 @@ export const INSTALL = 'curl -fsSL osm.boratto.ca/install | bash'
 // what `osm` opens, which demo.ts shows as tabs
 export const tabs = { open(_type: 'agent' | 'term' | 'edit', _path: string) {} }
 
-// `osm remote connect NAME` opens that computer's real osmium, in a browser tab of its own since it asks for a password
-async function remote([action, name = '']: string[], typed: boolean, signal?: AbortSignal) {
+// `osm remote connect NAME` has the homepage open a window on that computer's real osmium. `typed` is the line the visitor
+// typed, which must say so itself: a script may be an agent's, and agents type nothing
+async function remote([action, name = '']: string[], typed: string, signal?: AbortSignal) {
     if (action !== 'connect' || name && !/^[a-z0-9]{1,30}$/.test(name)) throw new Error(`this needs osmium on your own computer: ${INSTALL}`)
     if (!name) throw new Error('which one? osm remote connect NAME')
-    if (!typed) throw new Error('only a person can open this, by typing it in the terminal')
+    if (!new RegExp(`osm\\s+remote\\s+connect\\s+${name}(?![\\w-])`).test(typed)) throw new Error(`only a person can open this, by typing it in the terminal: osm remote connect ${name}`)
     const { status, ok } = await fetch(`/names/${name}`, { signal })
     if (status === 404) throw new Error(`nobody has the name ${name}`)
     if (!ok) throw new Error(`could not look up ${name}, try again later`)
-    if (signal?.aborted) return ''
-    const url = `${location.origin}/remote/${name}`, page = window.open()
-    if (!page) return `your browser blocked the new tab. click to open it: \x1b]8;;${url}\x1b\\${url}\x1b]8;;\x1b\\\n`
-    page.opener = null
-    page.location.href = url
-    return `opened ${url}\n`
+    if (parent === window) throw new Error(`this page has no windows. it is at ${location.origin}/remote/${name}`)
+    if (!signal?.aborted) parent.postMessage({ connect: name }, location.origin)
 }
 
 type Result = { stdout: string; stderr: string; code: number }
 
 // built apart (build.ts) and fetched at the first use, so the page doesn't wait for it
-let loading: Promise<{ bash: Bash; typed: Bash; fs: IFileSystem }> | undefined
+let loading: Promise<{ shell(typed?: () => string): Bash; fs: IFileSystem }> | undefined
 const load = () => loading ??= Promise.all([import(['/app', 'bash.js'].join('/')) as Promise<typeof import('just-bash/browser')>,
     fetch('/app/source.json').then(r => r.json() as Promise<typeof files>).catch(() => ({})), // the shell works without it too
 ]).then(([{ Bash, InMemoryFs, defineCommand, getCommandNames }, source]) => {
     const at = (dir: string, files: Record<string, string>) => Object.entries(files).map(([name, text]) => [`${dir}/${name}`, text])
     const fs = new InMemoryFs(Object.fromEntries([...at(PROJECT, files), ...at(SOURCE, source)]))
     fs.mkdirSync('/tmp')
-    const osm = (typed: boolean) => defineCommand('osm', async ([type, ...paths], { cwd, signal }) => {
+    const osm = (typed: () => string) => defineCommand('osm', async ([type, ...paths], { cwd, signal }) => {
         if (type === 'agent' || type === 'term') tabs.open(type, cwd)
         else if (type === 'edit') for (const path of paths.length ? paths : ['untitled.txt']) tabs.open(type, fs.resolvePath(cwd, path))
-        else if (type === 'remote') return remote(paths, typed, signal).then(stdout => ({ stdout, stderr: '', exitCode: 0 }), error => ({ stdout: '', stderr: `${error.message}\n`, exitCode: 1 }))
+        else if (type === 'remote') return remote(paths, typed(), signal).then(() => ({ stdout: '', stderr: '', exitCode: 0 }), error => ({ stdout: '', stderr: `${error.message}\n`, exitCode: 1 }))
         else return { stdout: 'osmium\n  osm term\n  osm edit PATH...\n  osm agent\n  osm remote [on|off|register|connect]\n', stderr: '', exitCode: 0 }
         return { stdout: '', stderr: '', exitCode: 0 }
     })
     // the left out ones need node, or html this page's policy would rewrite
     const commands = getCommandNames().filter(name => !['gzip', 'gunzip', 'zcat', 'html-to-markdown'].includes(name)) as any
     // defenseInDepth patches the page's own globals while a command runs
-    const shell = (typed: boolean) => new Bash({ fs, cwd: PROJECT, env: { HOME }, commands, customCommands: [osm(typed)], defenseInDepth: false })
-    return { fs, bash: shell(false), typed: shell(true) } // the agents' and the visitor's
+    return { fs, shell: (typed = () => '') => new Bash({ fs, cwd: PROJECT, env: { HOME }, commands, customCommands: [osm(typed)], defenseInDepth: false }) }
 }, error => { loading = undefined; throw error })
 
 const put = async (path: string, text: string) => {
@@ -67,8 +63,7 @@ export const disk = {
 }
 
 // an abort answers at once. the shell itself stops at its next statement
-async function exec(who: 'bash' | 'typed', command: string, cwd: string, signal?: AbortSignal, env?: Record<string, string>) {
-    const bash = (await load())[who]
+async function exec(bash: Bash, command: string, cwd: string, signal?: AbortSignal, env?: Record<string, string>) {
     const stopped = { stdout: '', stderr: '', exitCode: 130, env: undefined }
     if (signal?.aborted) return stopped
     let abort = () => {}
@@ -79,7 +74,7 @@ async function exec(who: 'bash' | 'typed', command: string, cwd: string, signal?
 }
 
 export async function run(command: string, cwd: string, signal?: AbortSignal): Promise<Result> {
-    const { stdout, stderr, exitCode } = await exec('bash', command, cwd, signal)
+    const { stdout, stderr, exitCode } = await exec((await load()).shell(), command, cwd, signal)
     return { stdout, stderr, code: exitCode }
 }
 
@@ -87,6 +82,7 @@ export function terminal(cwd: string, write: (text: string) => void, exit: () =>
     let line: string[] = [], at = 0, row = 0, cols = 80, recall = 0, draft = '', closed = false
     let env: Record<string, string> | undefined
     let running: AbortController | undefined
+    let bash: Bash | undefined, typed = ''
     const history: string[] = [], queue: string[] = []
     const crlf = (text: string) => text.replace(/\r?\n/g, '\r\n')
 
@@ -104,7 +100,8 @@ export function terminal(cwd: string, write: (text: string) => void, exit: () =>
     // keys wait while a command runs
     const start = (command: string) => {
         const stop = running = new AbortController()
-        void exec('typed', command, cwd, stop.signal, env).then(result => {
+        typed = command
+        void load().then(({ shell }) => exec(bash ??= shell(() => typed), command, cwd, stop.signal, env)).then(result => {
             if (stop.signal.aborted) return
             if (result.env) env = result.env
             // the tab follows: its client reads this and moves the folder it is in
