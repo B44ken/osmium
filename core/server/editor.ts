@@ -1,4 +1,4 @@
-// the editor's page, its files and its language servers. part of core/shell/server.ts.
+// the editor's page, its files and its language servers. part of core/server/server.ts.
 import { spawn, ChildProcess } from "node:child_process"
 import { StreamMessageReader, StreamMessageWriter } from "vscode-jsonrpc/node"
 import { load } from '../config'
@@ -16,7 +16,7 @@ const servers: Record<string, string[]> = {
 
 // rebuilt per request (~20ms) so a tab never opens a stale bundle
 const clientJS = async () =>
-  (await Bun.build({ entrypoints: [`${import.meta.dir}/client.ts`], target: "browser" })).outputs[0].text()
+  (await Bun.build({ entrypoints: [`${import.meta.dir}/../client/editor/client.ts`], target: "browser" })).outputs[0].text()
 
 // read per request so a newly opened editor tab picks up the current opt+/opt- size, and send
 // only the font — a static yaml import would inline the api keys into the served bundle

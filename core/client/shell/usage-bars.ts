@@ -1,5 +1,5 @@
 // the sidebar's usage bars: claude's five-hour window and vercel's monthly pass
-import type { UsageValues } from './usage'
+import type { UsageValues } from '../../server/usage'
 
 const order = ['claude', 'vercel'] as const
 const labels: Record<keyof UsageValues, string> = { claude: 'claude 5h', vercel: 'vercel monthly' }

@@ -1,8 +1,8 @@
 /** @jsxImportSource preact */
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks"
 import type { Command, State } from "./state"
-import type { UsageValues } from "../../shell/usage"
-import { usageView, type UsageView } from "../../shell/usage-bars"
+import type { UsageValues } from "../../server/usage"
+import { usageView, type UsageView } from "../shell/usage-bars"
 import "./picker.css"
 
 export type Group = { name: string, models: { spec: string, name: string }[] }

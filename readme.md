@@ -126,7 +126,7 @@ then open the address in chrome on android, and pick `install app` (or `add to h
 
 android's back closes whatever is open. in the message box enter is a new line, `+` adds a picture, and the model's name opens the picker. terminals get a row of the keys a phone lacks, where `ctrl` and `alt` hold for the next key.
 
-pages of other sites keep their touches to themselves, so there the top bar is the way out. distances and timings are at the top of `core/shell/gestures.ts`.
+pages of other sites keep their touches to themselves, so there the top bar is the way out. distances and timings are at the top of `core/client/gestures.ts`.
 
 ## from another computer
 

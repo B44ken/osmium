@@ -1,4 +1,4 @@
-import type { Models, Question, msgIn } from "../proto"
+import type { Models, Question, msgIn } from "../../server/agent/proto"
 
 // images are names under /images/: rows carry no data, so a page can receive one row at a time
 export type Row = { id: string; kind: "user" | "peer" | "assistant" | "think" | "tool" | "note" | "error"; text: string; images?: string[]; output?: string; status?: string }

@@ -2,9 +2,9 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import './style.css'
-import type { Layout, Places, Saved } from './tabs'
+import type { Layout, Places, Saved } from '../../server/tabs'
 import { usageBars } from './usage-bars'
-import { coarse } from './gestures'
+import { coarse } from '../gestures'
 import { touch } from './touch'
 
 type Type = Saved['type']

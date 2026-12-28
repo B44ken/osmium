@@ -1,9 +1,9 @@
 import type { ServerWebSocket } from "bun"
-import type { msgIn, msgOut, Picture, Usage } from "../proto"
-import type { Agent, Launch } from "../launch"
+import type { msgIn, msgOut, Picture, Usage } from "./proto"
+import type { Agent, Launch } from "./launch"
 import { load } from "../../config"
 import { Chats, toolLine } from "./chats"
-import { sameRow, type Command, type Row, type State } from "./state"
+import { sameRow, type Command, type Row, type State } from "../../client/agent/state"
 import { primer } from "./peers"
 
 export type Client = ServerWebSocket<{ session: Session; viewing: boolean; drafting?: boolean }>

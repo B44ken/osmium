@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { rename, rm, stat, utimes } from "node:fs/promises"
 import { basename, join, resolve } from "node:path"
-import type { PastChat, Row, State } from "./state"
+import type { PastChat, Row, State } from "../../client/agent/state"
 
 export type Stored = PastChat & { session: string; spec: string; effort?: string; renamed?: string; rows: Omit<Row, "id">[]; queued?: State["queued"]; loop?: boolean; name?: string; parent?: string }
 // the arguments that say what a call does, so one reads best on its own; a description says more than its command, a search's pattern more than its path

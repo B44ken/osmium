@@ -1,6 +1,6 @@
 // the `osm remote` commands, except connect
 import { homedir } from 'node:os'
-import { load } from '../config'
+import { load } from '../../config'
 import {
     generatePassword, hashPassword, listDevices, readStore, revokeDeviceHash, setPasswordHash, updateStore, type Device,
 } from './password'
@@ -85,7 +85,7 @@ function resolve(io: CliIO = {}): Resolved {
         sleep: io.sleep ?? (ms => Bun.sleep(ms)),
         load: io.load ?? (() => load()),
         ensureCloudflared: io.ensureCloudflared ?? ensureCloudflared,
-        ensureServer: io.ensureServer ?? (async () => { const { ensureServer } = await import('../shell/open'); await ensureServer() }),
+        ensureServer: io.ensureServer ?? (async () => { const { ensureServer } = await import('../open'); await ensureServer() }),
         which: io.which,
         remoteWait: io.remoteWait,
     }

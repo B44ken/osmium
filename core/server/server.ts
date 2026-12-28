@@ -4,12 +4,12 @@ import { readdir } from 'node:fs/promises'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { load } from '../config'
-import { serveAgent, busy, surviveErrors, type Extend, type Handler } from '../agent/web/server'
-import type { Session } from '../agent/web/session'
-import { editor } from '../web/server'
+import { serveAgent, busy, surviveErrors, type Extend, type Handler } from './agent/server'
+import type { Session } from './agent/session'
+import { editor } from './editor'
 import { Tabs, type Saved } from './tabs'
 import { Usage } from './usage'
-import { createRemote } from '../remote/remote'
+import { createRemote } from './remote/remote'
 
 const root = resolve(import.meta.dir, '../..')
 const windows = process.platform === 'win32'
@@ -240,7 +240,7 @@ const events: Handler = {
 }
 
 const bundle = async () => {
-    const built = await Bun.build({ entrypoints: [`${import.meta.dir}/client.ts`], target: 'browser' })
+    const built = await Bun.build({ entrypoints: [`${import.meta.dir}/../client/shell/client.ts`], target: 'browser' })
     return { js: await built.outputs.find(o => o.path.endsWith('.js'))!.text(), css: await built.outputs.find(o => o.path.endsWith('.css'))!.text() }
 }
 let built: ReturnType<typeof bundle> | undefined
@@ -286,7 +286,7 @@ const extend: Extend = async (request, url, server) => {
         return await file.exists() ? new Response(file) : new Response('not found', { status: 404 })
     }
     const post = request.method === 'POST', asset = install[path]
-    if (asset) return new Response(Bun.file(join(import.meta.dir, asset[0])), { headers: { ...ours, 'content-type': asset[1] } })
+    if (asset) return new Response(Bun.file(join(import.meta.dir, '../client/shell', asset[0])), { headers: { ...ours, 'content-type': asset[1] } })
     switch (path) {
         case '/': return new Response(page, { headers: { ...ours, 'content-type': 'text/html' } })
         case '/shell.js': return new Response((await (built ??= bundle())).js, { headers: { ...ours, 'content-type': 'text/javascript' } })

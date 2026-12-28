@@ -1,6 +1,6 @@
 // turns remote access on and off: the door on a second port, a tunnel in front of it, and no sleep.
 import { homedir } from 'node:os'
-import { load } from '../config'
+import { load } from '../../config'
 import { defaultTarget, openDoor, type Door } from './door'
 import { readStore, revokeDeviceHash, setPasswordHash, updateStore } from './password'
 import { ensureCloudflared, makeTunnel, type Tunnel, type TunnelKind, type TunnelOptions } from './tunnel'

@@ -1,7 +1,7 @@
 // the shell on a phone: a bar across the top, and fingers in place of the alt key. client.ts starts this only where the pointer is coarse
 import type { Terminal } from '@xterm/xterm'
 import type { Tab } from './client'
-import { COAST, FLICK, GONE, HOLD, NOTCH, REPEAT, SIZES, SWIPE, onBack, scrolls, touches, type Drag } from './gestures'
+import { COAST, FLICK, GONE, HOLD, NOTCH, REPEAT, SIZES, SWIPE, onBack, scrolls, touches, type Drag } from '../gestures'
 import './touch.css'
 
 // what GET /running lists: every agent alive on the pc, whichever window it belongs to

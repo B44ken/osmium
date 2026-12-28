@@ -1,5 +1,5 @@
 import { writeSync } from "node:fs"
-import type { load } from "../config"
+import type { load } from "../../config"
 
 export type Effort = { current: string, list: { value: string, name: string }[] }
 export type Models = { current: string, list: { value: string, name: string }[], effort?: Effort }

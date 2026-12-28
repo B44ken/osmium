@@ -1,5 +1,5 @@
 // runs one agent for the server: pairs its questions with answers and reports when it is gone
-import { load } from '../config'
+import { load } from '../../config'
 import { log, type Backend, type Io, type msgIn, type msgOut } from './proto'
 import { start } from './acp'
 

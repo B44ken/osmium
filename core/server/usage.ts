@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { atomicWrite } from '../agent/web/chats'
+import { atomicWrite } from './agent/chats'
 
 export type UsageValue = { percent: number, resets: number, at: number }
 export type UsageValues = { claude?: UsageValue, vercel?: UsageValue }

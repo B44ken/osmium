@@ -4,7 +4,7 @@ import { mkdir } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { atomicWrite } from "./chats"
-import { readKey } from "../../shell/usage"
+import { readKey } from "../usage"
 
 const CATALOG = "https://ai-gateway.vercel.sh/v1/models"
 const DAY = 24 * 60 * 60_000

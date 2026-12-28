@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { atomicWrite } from '../agent/web/chats'
+import { atomicWrite } from '../agent/chats'
 
 export type Device = { hash: string; created: number; lastUsed: number; label: string }
 export type Store = { password?: string; token?: string; enabled?: boolean; devices?: Device[]; tunnelPid?: number; tunnelPath?: string }

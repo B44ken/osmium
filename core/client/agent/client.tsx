@@ -7,7 +7,7 @@ import DOMPurify from "dompurify"
 import { applyUpdate } from "./state"
 import type { Command, Row, Settings, State } from "./state"
 import { ModelPicker } from "./picker"
-import { PHOTO, coarse, onBack, touches } from "../../shell/gestures"
+import { PHOTO, coarse, onBack, touches } from "../gestures"
 
 declare global {
     interface Window {

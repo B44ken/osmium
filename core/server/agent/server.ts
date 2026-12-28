@@ -2,13 +2,13 @@ import { homedir } from "node:os"
 import { load } from "../../config"
 import { Chats, atomicWrite } from "./chats"
 import { Session } from "./session"
-import { launch as launchAgent } from "../launch"
-import type { Usage } from "../proto"
+import { launch as launchAgent } from "./launch"
+import type { Usage } from "./proto"
 import { actions, nameFor, peers } from "./peers"
 import { tool } from "./tool"
 import { Models } from "./models"
-import index from "./index.html"
-import model from "../../web/model.html"
+import index from "../../client/agent/index.html"
+import model from "../../client/editor/model.html"
 
 // lets the all-in-one shell add its own pages and sockets behind the same origin checks
 export type Handler = { open?(ws: any): void; message?(ws: any, message: string | Buffer): void; close?(ws: any): void }

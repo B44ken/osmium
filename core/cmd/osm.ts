@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { always, connect, open, start, stop } from '../shell/open'
+import { always, connect, open, start, stop } from '../server/open'
 
 const help = `osmium\n  osm term\n  osm edit PATH...\n  osm web URL|PATH (including step, stp, glb)\n  osm agent\n  osm server stop\n  osm server always [on|off]\n  osm remote [on|off|token]\n  osm remote password\n  osm remote devices [rm N]\n  osm remote connect TARGET [--port PORT]`
 
@@ -7,7 +7,7 @@ const [sub, ...rest] = process.argv.slice(2)
 const [action, ...options] = rest
 
 if (sub === 'remote' && action !== 'connect') {
-  const { runCli } = await import('../remote/cli')
+  const { runCli } = await import('../server/remote/cli')
   process.exit(await runCli(rest))
 }
 // not in the help: the app runs it to bring the server up
