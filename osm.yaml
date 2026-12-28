@@ -30,6 +30,6 @@ agent:
 remote:
   tunnel: 'quick'
   host: ''
-# a bar for each limit: its label, and a command that prints `PERCENT` or `PERCENT RESETS`. see the readme
+# a bar for each limit: its label, and a command that prints `PERCENT` or `PERCENT RESETS`. see docs/about.md
 # usage:
 #   my limit: echo 42 2027-01-01T00:00:00Z
