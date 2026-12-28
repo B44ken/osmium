@@ -49,8 +49,7 @@ export const systemd: Registry = {
         const log = percent(join(root, 'log.txt'))
         mkdirSync(dirname(unit()), { recursive: true })
         writeFileSync(unit(), `[Unit]
-Description=osmium server
-After=${target}
+Description=osmium server${target === 'default.target' ? '' : `\nAfter=${target}`}
 
 [Service]
 ExecStart=${[process.execPath, join(root, 'core/server/daemon.ts')].map(arg => quote(arg).replaceAll('$', '$$$$')).join(' ')}
