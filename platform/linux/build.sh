@@ -18,6 +18,13 @@ mkdir -p build
 cc -O2 -Wall -Wno-unused-parameter osmium.c -o build/osmium.new \
     "-DBUN=\"$bun\"" "-DOSM=\"$root/core/cmd/osm.ts\"" "-DBUN_PATH=\"$PATH\"" $(pkg-config --cflags --libs $libs)
 mv build/osmium.new build/osmium
+# without its sandbox webkit dies on start, so no window is better than that one
+if ! build/osmium --sandbox 2>/dev/null; then
+    rm build/osmium
+    echo "osmium: this system does not let its window use a sandbox (ubuntu 23.10 and newer). allow it once, then run this again:
+  printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile osmium \"$PWD/build/osmium\" flags=(unconfined) {\n  userns,\n}\n' | sudo tee /etc/apparmor.d/osmium && sudo apparmor_parser -r /etc/apparmor.d/osmium" >&2
+    exit 1
+fi
 
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 mkdir -p "$data/applications" "$data/icons/hicolor/512x512/apps"

@@ -187,6 +187,13 @@ static void files(GtkApplication *app, GFile **list, int count, const char *hint
 }
 
 int main(int argc, char **argv) {
+    // for build.sh: webkit's sandbox is bubblewrap, and ubuntu lets only programs with an apparmor profile use it
+    if (argc > 1 && !strcmp(argv[1], "--sandbox")) {
+        if (g_getenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS")) return 0;   // turned off by the user, as in a container
+        int status = 1;
+        g_spawn_command_line_sync("bwrap --ro-bind / / --unshare-user true", NULL, NULL, &status, NULL);
+        return status ? 1 : 0;
+    }
     if (argc > 2 && !strcmp(argv[1], "--url")) {
         address = argv[2];
         if (argc > 4) { width = atoi(argv[3]); height = atoi(argv[4]); }
