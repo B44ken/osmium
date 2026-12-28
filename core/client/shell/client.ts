@@ -526,7 +526,8 @@ function listen(target: Window) {
     phone?.watch(target)
     target.addEventListener('keydown', event => {
         if (menu.open || renaming) { if (event.key === 'Alt') event.preventDefault(); return }
-        if (!event.altKey || event.ctrlKey) return // ctrl+alt is altgr, which types characters
+        // ctrl+alt is altgr, which types characters. webkitgtk does not count alt as held on its own keydown
+        if (!event.altKey && event.key !== 'Alt' || event.ctrlKey) return
         if (event.key === 'Alt') { event.preventDefault(); if (!event.repeat && !dismissed) sidebar(true); return }
         const action = keys[event.code]
         if (!event.code.startsWith('Bracket')) { dismissed = true; sidebar(false) }
