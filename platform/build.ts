@@ -1,7 +1,6 @@
 // makes a release in dist/: bun platform/build.ts [darwin-arm64]
 // the names of the other targets are darwin-x64, linux-x64, linux-arm64 and windows-x64. nobody has tried those yet
 // to release: bun install --frozen-lockfile, run this, then gh release create vN dist/osmium-*
-// the first time, after that: git mv -f platform/mac/install site/install, update the readme's install part, deploy the site
 import { cpSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { $ } from 'bun'

@@ -1,86 +1,71 @@
 #!/bin/bash
-# installs or updates osmium on a mac, and on linux once that is ready: curl -fsSL osm.boratto.ca/install | bash
-# OSM_DIR picks the folder for the code. no sudo, and safe to run again.
+# installs or updates osmium on a mac: curl -fsSL osm.boratto.ca/install | bash
+# no sudo, and safe to run again. it downloads the app that platform/build.ts makes
 
 say() { printf '%s\n' "$*"; }
 die() { printf '\n%s\n' "$*" >&2; exit 1; }
 
-# what each system needs, and how its app is built. the rest is the same everywhere
-needs_mac() {
-  macos=$(sw_vers -productVersion)
-  [ "${macos%%.*}" -ge 26 ] || die "osmium needs macos 26 or newer, and this is $macos."
-  # git and swiftc are only stand-ins that open a dialog until these are installed
-  xcode-select -p >/dev/null 2>&1 || die "osmium needs apple's command line tools (git and swift). run this, then try again:
-  xcode-select --install"
-  sdk=$(xcrun --sdk macosx --show-sdk-version 2>/dev/null) || sdk=0
-  [ "${sdk%%.*}" -ge 26 ] || die "apple's command line tools are too old to build for macos 26. update them in system settings > general > software update, then try again."
-}
-build_mac() {
-  local app="$HOME/Applications/Osmium.app"
-  if [ -e "$app" ]; then say "replacing $app with a new build"; else say "building $app"; fi
-  mkdir -p "$HOME/Applications"
-  "$dir/platform/mac/mkapp" "$app"
-}
-
 # all in functions, called by the last line, so a download that is cut off runs nothing
 main() {
   set -euo pipefail
-  repo=https://github.com/B44ken/osmium.git
+  # OSM_RELEASE is another place to download from, to try a release before it is out
+  release="${OSM_RELEASE:-https://github.com/B44ken/osmium/releases/latest/download}"
   bin="$HOME/.local/bin/osm"
+  app="$HOME/Applications/Osmium.app"
 
-  # look at everything first, so a missing tool leaves nothing half done
+  # look at everything first, so a problem leaves nothing half done
   case "$(uname -s)" in
-    Darwin) needs_mac ;;
+    Darwin) ;;
     Linux) die "osmium for linux is not ready yet. see https://osm.boratto.ca" ;;
     *) die "this script is for macs. for windows, see https://osm.boratto.ca" ;;
   esac
+  macos=$(sw_vers -productVersion)
+  [ "${macos%%.*}" -ge 26 ] || die "osmium needs macos 26 or newer, and this is $macos."
+  [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || die "osmium needs a mac with apple silicon for now."
 
-  # an osm that is already here: ours says where the code is, and anyone else's is left alone
-  dir="${OSM_DIR:-}"
+  # an osm that is already here: an installed one is replaced, and anyone else's is left alone
+  source=
   if [ -L "$bin" ]; then
     old=$(readlink "$bin")
     case "$old" in
-      */core/cmd/osm.ts) old="${old%/core/cmd/osm.ts}" ;;
+      */Osmium.app/Contents/MacOS/osm) ;;
+      "$HOME/.local/share/osmium/core/cmd/osm.ts") source="$HOME/.local/share/osmium" ;;
+      */core/cmd/osm.ts) die "osm already runs from the source in ${old%/core/cmd/osm.ts}. to install the release instead, run this, then try again:
+  rm '$bin'" ;;
       *) die "$bin is already a link to $old. move it away, then try again." ;;
     esac
-    if [ -z "$dir" ] && [ -d "$old" ]; then dir="$old"; fi
   elif [ -e "$bin" ]; then
     die "$bin already exists and isn't osmium's. move it away, then try again."
   fi
-  dir="${dir:-$HOME/.local/share/osmium}"
-  case "$dir" in /*) ;; *) dir="$PWD/$dir" ;; esac
 
-  PATH="$PATH:${BUN_INSTALL:-$HOME/.bun}/bin"
-  if ! command -v bun >/dev/null 2>&1; then
-    say "osmium runs on bun, which isn't here. installing it from https://bun.sh/install"
-    script=$(curl -fsSL https://bun.sh/install) || die "could not download bun. see https://bun.sh"
-    bash -c "$script" </dev/null
-    command -v bun >/dev/null 2>&1 || die "bun did not install. see https://bun.sh"
-  fi
-  bun -e 'process.exit(Bun.semver.satisfies(Bun.version, ">=1.4.0") ? 0 : 1)' || die "osmium needs bun 1.4 or newer, and this is $(bun --version). run this, then try again:
-  bun upgrade"
+  # beside the installed app, so the new one takes its place in one step
+  mkdir -p "$HOME/Applications" "$HOME/.local/bin"
+  new=$(mktemp -d "$HOME/Applications/.osmium.XXXXXX")
+  trap 'rm -rf "$new"' EXIT
+  file=osmium-darwin-arm64.tar.gz
+  say "downloading osmium"
+  for name in "$file" "$file.sha256"; do
+    curl -fL --progress-bar "$release/$name" -o "$new/$name" || die "could not download $release/$name"
+  done
+  (cd "$new" && shasum -a 256 -c "$file.sha256" >/dev/null 2>&1) || die "the download is damaged: its checksum is wrong. nothing was changed; try again."
+  # -m: the files are as new as this install, which is how a running osmium learns that it is out of date
+  tar -xzmf "$new/$file" -C "$new"
 
-  if [ -e "$dir/.git" ]; then
-    [ -f "$dir/core/cmd/osm.ts" ] || die "$dir is a git repository, but not a whole osmium. move it away, or set OSM_DIR to another folder."
-    say "updating $dir"
-    git -C "$dir" pull --ff-only || die "could not update $dir; git says why above. your changes there are as you left them."
-  else
-    if [ -e "$dir" ] && [ -n "$(ls -A "$dir")" ]; then die "$dir already exists and isn't osmium. move it away, or set OSM_DIR to another folder."; fi
-    say "downloading osmium to $dir"
-    git clone "$repo" "$dir"
-  fi
+  # finder starts apps with a bare PATH, so the app notes this terminal's, to find what you have installed
+  case ":$PATH:" in *":$HOME/.local/bin:"*) path="$PATH" ;; *) path="$HOME/.local/bin:$PATH" ;; esac
+  plutil -insert OsmiumPath -string "$path" "$new/Osmium.app/Contents/Info.plist"
+  codesign -f -s - "$new/Osmium.app" 2>/dev/null
+  "$new/Osmium.app/Contents/MacOS/osm" help >/dev/null || die "the new osmium does not run on this mac. nothing was changed."
 
-  say "installing dependencies (about 1 gb)"
-  (cd "$dir" && bun install --frozen-lockfile </dev/null)
-
-  build_mac
-
-  mkdir -p "$HOME/.local/bin"
-  if [ -L "$bin" ] && [ "$(readlink "$bin")" != "$dir/core/cmd/osm.ts" ]; then say "pointing $bin at $dir (it was $(readlink "$bin"))"; fi
-  ln -sfn "$dir/core/cmd/osm.ts" "$bin"
+  if [ -e "$app" ]; then say "replacing $app"; mv "$app" "$new/old"; else say "installing $app"; fi
+  mv "$new/Osmium.app" "$app"
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
+  ln -sfn "$app/Contents/MacOS/osm" "$bin"
 
   say ""
   say "done. open osmium from ~/Applications, or run: osm term"
+  if [ -e "$new/old" ]; then say "if osmium is open now, quit it with opt+q and open it again."; fi
+  if [ -n "$source" ]; then say "osmium no longer uses $source, so you can delete that folder."; fi
   case ":$PATH:" in
     *":$HOME/.local/bin:"*)
       first=$(command -v osm || true)

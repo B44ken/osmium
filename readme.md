@@ -12,9 +12,7 @@ on a mac, in terminal:
 curl -fsSL osm.boratto.ca/install | bash
 ```
 
-you need macos 26 or newer, apple's command line tools (`xcode-select --install`). [bun](https://bun.sh) is installed for you if you don't have it.
-
-the code goes to `~/.local/share/osmium`; set `OSM_DIR` to put it somewhere else. run the same command again to update.
+you need a mac with apple silicon and macos 26 or newer, and nothing else. the app goes to `~/Applications`; run the same command again to update. it isn't signed by apple.
 
 installing this way on windows and linux is coming soon.
 
