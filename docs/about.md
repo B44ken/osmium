@@ -58,7 +58,7 @@ this page lists everything osmium does today. `opt` means `alt` wherever you are
 | mac, apple silicon, macos 26 or newer | yes | yes |
 | mac, intel | no | the code allows for it, nobody has tried it |
 | windows, 64-bit | a script that sets up the source | yes |
-| linux, x64 or arm64 | written, but not released yet | yes |
+| linux, x64 or arm64 | yes | yes |
 | phone or tablet | nothing to install, it opens your computer's osmium | |
 
 agents need opencode 2. if you don't have it, osmium downloads its own copy the first time an agent starts, about 220 mb on a mac. see [accounts](#accounts) for signing in.
@@ -116,8 +116,6 @@ it puts the code in `%LOCALAPPDATA%\osmium`, installs its dependencies (plan for
 
 ### linux
 
-**not released yet.** the installer below is finished, but its downloads aren't up. until they are, the command stops and changes nothing, and osmium runs [from source](#from-source).
-
 **you need** x64 or arm64 linux with glibc (so not alpine), and `curl`, `tar`, `gzip` and `sha256sum`. osmium's own window also needs gtk 4 and webkitgtk 6, which debian 12, ubuntu 24.04 and anything newer have:
 
 ```bash
@@ -158,7 +156,7 @@ rm -rf ~/.osm # your chats, settings and tabs too
 
 the line it added for your PATH is under `# osmium`. if you allowed the sandbox on ubuntu, that is in `/etc/apparmor.d/osmium`.
 
-it was tried on ubuntu 24.04, on arm64 with the window and on x64 without it. debian, fedora and arch are untried.
+**what was tried:** ubuntu 24.04 in a virtual machine, on arm64 with the window (on a virtual screen) and on x64 without it. the x64 window has never been opened, and neither has been tried on a real desktop. debian, fedora and arch are untried too.
 
 ### phone and other devices
 
@@ -222,7 +220,7 @@ new tabs start in the folder of the tab you are on. to work in a project, `cd` t
 
 | keys | does |
 |---|---|
-| hold `opt` | shows the sidebar until you let go |
+| hold `opt` | shows the sidebar until you let go. a click in it keeps it open (newer than version 2) |
 | `opt t` | new tab menu. then `t` terminal, `a` agent, `w` web, `e` editor. arrows and enter work too, escape closes it |
 | `opt w` | closes the tab, and stops what is in it |
 | `opt r` | renames the tab. enter keeps the name, escape doesn't, an empty name brings the default back |
@@ -285,6 +283,8 @@ there are four kinds of tab: terminal, editor, web page and agent.
 
 **opening it.** hold `opt`, or move the mouse to the left edge of the window (the last 12 pixels). the mouse way is there because a web page from another site can keep the keyboard to itself.
 
+**keeping it open.** without a click, it closes when you let go of `opt` or move the mouse away. click anywhere in it and it stays open after that. it then closes when you click in the tab, type, go to another app, or use an `opt` shortcut other than `opt [` and `opt ]`. this came after version 2, so for now only osmium from source has it.
+
 **what it lists.** your tabs, under a heading for each kind you have open: terminals, web, editors, and agents, each under the one that started it. below that:
 
 - on an agent's tab, the past chats of the same folder
@@ -292,7 +292,7 @@ there are four kinds of tab: terminal, editor, web page and agent.
 
 the `+` at the bottom is the new tab menu.
 
-**click and drag.** a click opens a tab, and a double click renames it. drag a tab onto another to move it there; agents only move among those with the same parent. click a heading to fold that part away. an agent that started others has an arrow to hide them; hidden ones show as a small branch with their number.
+**click and drag.** a click opens a tab, and a double click renames it. drag a tab onto another of its kind to move it there; agents only move among those with the same parent. click a heading to fold that part away. an agent that started others has an arrow to hide them; hidden ones show as a small branch with their number.
 
 **the model's name.** beside each agent is its model, in short. it breathes while the agent works, is white when it has finished and you haven't looked, and is faded once you have. a folded agent speaks for the ones it hides.
 
@@ -831,7 +831,8 @@ each request first sets aside the most it could cost, and corrects that when the
 
 ## known limits
 
-- the install command is for macs with apple silicon. the one for linux isn't released yet, and windows is set up from source.
+- the install command is for macs with apple silicon and for linux. windows is set up from source.
+- on linux, osmium's own window hasn't been tried on a real desktop, and on x64 it hasn't been opened at all.
 - the mac app is not signed by apple.
 - the editor does not warn about unsaved changes when you close its tab, reload or quit.
 - the editor goes to a definition only within the same file.

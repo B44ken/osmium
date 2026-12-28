@@ -22,7 +22,7 @@ the app goes to `~/Applications`. it isn't signed by apple.
 irm osm.boratto.ca/install.ps1 | iex
 ```
 
-**linux** runs [from source](#from-source) for now. the install command for it isn't released yet.
+**linux**, x64 or arm64, uses the same command as the mac. osmium's own window needs [gtk 4 and webkitgtk 6](docs/about.md#linux); without them it opens in your browser. that window hasn't been tried on a real desktop yet, and on x64 not at all.
 
 to update, run the same command again, then quit osmium and open it. [more on each system, and how to uninstall](docs/about.md#install)
 
