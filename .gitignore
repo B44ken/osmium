@@ -2,6 +2,7 @@
 .freebuff
 log.txt
 node_modules
+dist
 .tools
 platform/win/build
 platform/linux/build
