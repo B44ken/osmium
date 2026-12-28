@@ -285,7 +285,7 @@ there are four kinds of tab: terminal, editor, web page and agent.
 
 **opening it.** hold `opt`, or move the mouse to the left edge of the window (the last 12 pixels). the mouse way is there because a web page from another site can keep the keyboard to itself.
 
-**what it lists.** first your terminals, editors and web pages. then agents, each under the one that started it. below that:
+**what it lists.** your tabs, under a heading for each kind you have open: terminals, web, editors, and agents, each under the one that started it. below that:
 
 - on an agent's tab, the past chats of the same folder
 - on any other tab, the files of its folder

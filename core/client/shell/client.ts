@@ -228,7 +228,7 @@ function reveal(tab: Tab) {
         seen.add(up.id)
         if (up.parent) closed.delete(up.parent)
     }
-    if (tab.type === 'agent') closed.delete('agents') // also when a parent is not open here
+    closed.delete(headings[tab.type]) // also when a parent is not open here
 }
 
 // a tab asked for by name. a phone's sidebar covers it, and there is no alt key to let go of
@@ -283,6 +283,8 @@ window.addEventListener('message', event => {
 const focus = () => { if (!phone) current?.focus() }
 
 // sidebar
+// a heading for each kind of tab, in the sidebar's order
+const headings: Record<Type, string> = { term: 'terminals', web: 'web', edit: 'editors', agent: 'agents' }
 // collapsed sections and agents, by heading or tab id
 const closed = new Set<string>()
 const toggle = (key: string) => { if (!closed.delete(key)) closed.add(key); draw() }
@@ -315,7 +317,9 @@ const roots = () => {
     }
     return out
 }
-const ordered = () => [...tabs.filter(tab => tab.type !== 'agent'), ...roots().flatMap(tab => family(tab))]
+// the tabs right under a heading, and all of them from top to bottom
+const under = (type: string) => type === 'agent' ? roots() : tabs.filter(tab => tab.type === type)
+const ordered = () => Object.keys(headings).flatMap(type => under(type).flatMap(tab => family(tab)))
 let shown = false, dismissed = false, listing: { up: string | null; entries: Entry[] } | undefined, past: PastChat[] = []
 let renaming: Tab | undefined // the sidebar stays open, and is not redrawn, while a name is being typed
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -348,7 +352,7 @@ function sidebar(on: boolean) {
 }
 // a tab dragged onto another of its kind takes that one's place
 let dragged: Tab | undefined
-const above = (tab: Tab) => tab.type === 'agent' ? tabs.find(other => other.id === tab.parent)?.id ?? 'agents' : ''
+const above = (tab: Tab) => tabs.find(other => other.id === tab.parent)?.id ?? headings[tab.type]
 function reorder(tab: Tab, to: Tab) {
     if (tab === to || above(tab) !== above(to)) return
     const times = tabs.map(other => other.at), at = tabs.indexOf(to)
@@ -423,8 +427,7 @@ function draw() {
         item.append(mark(folded ? family(tab) : [tab]) ?? '')
         return [item, ...(folded ? [] : below.flatMap(child => tabRow(child, depth + 1, seen)))]
     }
-    const items = tabs.filter(tab => tab.type !== 'agent').flatMap(tab => tabRow(tab)), agents = roots(), files = listing, elsewhere = phone?.elsewhere() ?? [], chats = past.filter(chat => !elsewhere.some(agent => agent.id === chat.id))
-    if (agents.length) items.push(...section('agents', () => agents.flatMap(tab => tabRow(tab))))
+    const items = Object.entries(headings).flatMap(([type, name]) => under(type).length ? section(name, () => under(type).flatMap(tab => tabRow(tab))) : []), files = listing, elsewhere = phone?.elsewhere() ?? [], chats = past.filter(chat => !elsewhere.some(agent => agent.id === chat.id))
     if (elsewhere.length) items.push(...section('running elsewhere', () => elsewhere.map(agent => {
         const item = row([agent.name, agent.title || tilde(agent.cwd)].filter(Boolean).join(' · '), () => open('agent', agent.cwd, agent.id, false, agent.parent, agent.name))
         item.append(mark([agent]) ?? '')
@@ -462,7 +465,7 @@ function rename(tab: Tab) {
     input.onkeydown = event => { if (event.key === 'Enter') finish(true); if (event.key === 'Escape') finish(false) }
     input.onblur = () => finish(true)
 }
-const sections = ['agents', 'running elsewhere', 'past chats', 'files']
+const sections = [...Object.values(headings), 'running elsewhere', 'past chats', 'files']
 const icon = (name: 'chevron' | 'branch') => {
     const span = document.createElement('span')
     span.className = `icon ${name}`

@@ -31,7 +31,8 @@ aside.visible { transform: none; }
 .row.selected { background: #ffffff2e; }
 .row.dim { color: #ffffff66; }
 .row > span:first-child { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row.heading { padding: 10px 0 0; border-radius: 0; font-size: 10px; font-weight: 500; line-height: 13px; text-transform: uppercase; color: #ffffff59; background: none; }
+.row.heading { padding: 10px 0 0; border-radius: 0; font-size: 10px; font-weight: 500; line-height: 13px; color: #ffffff59; background: none; }
+.row.heading:first-child { padding-top: 0; }
 .icon { display: flex; }
 .icon svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 [aria-expanded=false] > .chevron { transform: rotate(-90deg); }
