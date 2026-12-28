@@ -476,7 +476,7 @@ it only answers on your own computer. other websites can't use it, see [security
 
 ## usage limits
 
-osmium can show how much of a plan or a budget is gone. any limit you list in `~/.osm/osm.yaml` gets a bar under the `+` in the sidebar, and one in the model picker. none are listed to begin with.
+osmium can show how much of a plan or a budget is gone. any limit you list in `~/.osm/osm.yaml` gets a bar under the `+` in the sidebar. none are listed to begin with.
 
 the key is the bar's label. the value is a shell command that prints how much is used:
 
@@ -500,7 +500,7 @@ why commands: osmium then needs no key of yours, and doesn't have to know any pr
 
 **when a command fails,** its bar keeps the last value until the limit resets, and then goes away. one that never gave a value has no bar. `~/.osm/log.txt` says which failed and why, but not what it printed, since that could hold a secret.
 
-a change to the list shows within half a minute, or at once after a reload. scripts can read the values from `localhost:7222/usage`.
+a change to the list shows within half a minute, or at once after a reload.
 
 ## the osm command
 
@@ -772,7 +772,7 @@ it starts with three tabs: a page about osmium, a terminal and an agent. closing
 
 **the agent** is deepseek v4.1 flash, the only model there. it can run commands, and write and edit files, all in the page. it can't start other agents, take pictures or loop.
 
-**the quota** is 10 cents a week for each ip address, shown as a bar in the sidebar and the model picker. what counts is the price the model is billed at. an ipv6 address counts by its first half (its /64), since one connection has all of that. it starts over on monday at 00:00 utc. there is no limit on all visitors together.
+**the quota** is 10 cents a week for each ip address, shown as a bar in the sidebar. what counts is the price the model is billed at. an ipv6 address counts by its first half (its /64), since one connection has all of that. it starts over on monday at 00:00 utc. there is no limit on all visitors together.
 
 each request first sets aside the most it could cost, and corrects that when the real price is known. so the agent can stop a little before the bar is full.
 
