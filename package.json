@@ -16,6 +16,7 @@
     "codemirror": "^6.0.2",
     "codemirror-languageserver": "^1.22.0",
     "dompurify": "^3.4.16",
+    "just-bash": "3.6.5",
     "marked": "^18.0.14",
     "online-3d-viewer": "^0.18.0",
     "preact": "^10.29.8",
@@ -25,6 +26,7 @@
   "devDependencies": {
     "@types/bun": "^1.4.2",
     "pyright": "^1.1.410",
+    "sucrase": "3.35.1",
     "typescript": "^6.0.3",
     "typescript-language-server": "^5.3.0"
   },
