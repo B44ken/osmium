@@ -1,13 +1,12 @@
-// osm.boratto.ca/demo: the real client on a pretend server, inside this page. nothing here reaches a computer or a model
+// osm.boratto.ca/demo: the real client on a pretend server and a pretend computer (demo-shell.ts), inside this page. only the model is elsewhere (demo-agent.ts)
 import './trust'
 import type { PC } from '../core/client/shell/pc'
-import type { Command, Entry, ModelGroup, Models, PastChat, Row, Saved, Settings, ShellMessage, ShellRequest, State, TermMessage } from '../core/types'
-import { files } from './demo-files'
+import type { Command, PastChat, Row, Saved, Settings, ShellMessage, ShellRequest, State, TermMessage, Update } from '../core/types'
+import { MODEL, quota, reply, type Message, type Worker } from './demo-agent'
+import { HOME, PROJECT, disk, terminal } from './demo-shell'
 
-const HOME = '/demo', PROJECT = `${HOME}/feeds`, INSTALL = 'curl -fsSL osm.boratto.ca/install | bash'
 const settings: Settings = { home: HOME, mono: 'Menlo', size: 14, sizes: { term: 15, edit: 14, agent: 14 }, sidebar: { width: 250, slidedelay: .12, slideduration: .06 } }
-const names: Record<string, string> = { opus: 'Opus 5.6', sonnet: 'Sonnet 5.6', haiku: 'Haiku 5.5' }
-const groups: ModelGroup[] = [{ name: 'claude', models: Object.entries(names).map(([id, name]) => ({ spec: `claude/${id}`, name })) }]
+const NAME = 'DeepSeek V4.1 Flash'
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
 // what the client holds instead of a websocket
@@ -42,201 +41,125 @@ class Socket extends EventTarget {
 // agents
 const chats = new Map<string, Chat>()
 const pool = ['iris', 'milo', 'otto', 'remy', 'cleo', 'hugo', 'vera', 'finn', 'opal', 'wren']
-class Chat {
+class Chat implements Worker {
     rows: Row[] = []
     queued: State['queued'] = []
+    messages: Message[] = []
+    heard: string[] = []
     sockets = new Set<Socket>()
-    viewing = false; unseen = false; loop = false
-    working = 0; turns = 0 // turns goes up when they are stopped
-    effort = 'low'; used = 0
-    constructor(readonly id: string, public name: string, public title = '', public model = 'sonnet', readonly parent?: string, readonly cwd = PROJECT, readonly at = Date.now()) { chats.set(id, this) }
+    viewing = false; unseen = false
+    used = 0; title = ''
+    abort?: AbortController // of the turn it is in
+    readonly name = pool[chats.size % pool.length]!
+    readonly at = Date.now()
+    private sent: string[] = []
+    private timer?: ReturnType<typeof setTimeout>
+    constructor(readonly id: string = crypto.randomUUID(), readonly cwd = PROJECT) { chats.set(id, this) }
     get state(): State {
-        const models: Models = { current: this.model, list: Object.entries(names).map(([value, name]) => ({ value, name })),
-            effort: { current: this.effort, list: ['low', 'medium', 'high'].map(value => ({ value, name: value })) } }
-        return { id: this.id, name: this.name, title: this.title, cwd: this.cwd, spec: `claude/${this.model}`, rows: this.rows, queued: this.queued,
-            buttonState: this.working ? 'thinking' : 'send', ask: null, askq: null, unseen: this.unseen, loop: this.loop, models, plan: [],
+        return { id: this.id, name: this.name, title: this.title, cwd: this.cwd, spec: MODEL, rows: this.rows, queued: this.queued,
+            buttonState: this.abort ? 'thinking' : 'send', ask: null, askq: null, unseen: this.unseen, loop: false, models: { current: MODEL, list: [{ value: MODEL, name: NAME }] }, plan: [],
             context: this.used ? { used: this.used, size: 100 } : null, commands: [] }
     }
-    get saved(): Saved { return { id: this.id, type: 'agent', path: this.cwd, at: this.at, parent: this.parent, name: this.name, label: this.title || undefined, spec: `claude/${this.model}` } }
-    show() { const state = JSON.stringify(this.state); for (const socket of this.sockets) socket.say(state) }
-    add(kind: Row['kind'], text: string, more: Partial<Row> = {}) {
-        const row: Row = { id: crypto.randomUUID(), kind, text, ...more }
+    get saved(): Saved { return { id: this.id, type: 'agent', path: this.cwd, at: this.at, name: this.name, spec: MODEL } }
+    // text comes in small pieces, so they go out a few at a time, with only the rows that changed
+    show() {
+        this.timer ??= setTimeout(() => {
+            this.timer = undefined
+            const { rows, ...rest } = this.state, now = rows.map(row => JSON.stringify(row))
+            let from = 0
+            while (from < now.length && now[from] === this.sent[from]) from++
+            this.sent = now
+            const update = JSON.stringify({ ...rest, from, tail: rows.slice(from) } satisfies Update)
+            for (const socket of this.sockets) socket.say(update)
+        }, 30)
+    }
+    add(kind: Row['kind'], text: string) {
+        const row: Row = { id: crypto.randomUUID(), kind, text }
         this.rows.push(row)
         this.show()
         return row
     }
-    // one turn: pauses between its steps, and ends at the next one when it is stopped
-    async turn(steps: (step: { pause(ms: number): Promise<void>; type(text: string): Promise<void> }) => Promise<void>) {
-        const turns = this.turns
-        const pause = async (ms: number) => { await wait(ms); if (turns !== this.turns) throw stopped }
-        this.working++; this.loop = true
-        this.show()
-        try {
-            await steps({ pause, type: async text => {
-                const row = this.add('assistant', '')
-                for (const word of text.match(/\S+\s*/g)!) { row.text += word; this.show(); await pause(38) }
-            } })
-        } catch (error) { if (error !== stopped) throw error; return }
-        this.working--
-        this.used = Math.min(99, this.used + 1)
-        if (!this.working && !this.viewing) this.unseen = true
-        this.show()
-        const next = !this.working && this.queued.shift()
-        if (next) this.asked(next.text, next.images)
+    private hears(text: string) {
+        this.title ||= text.slice(0, 80)
+        this.add('user', text)
+        this.heard.push(text)
     }
-    asked(text: string, images?: string[]) {
-        this.title ||= text.slice(0, 80) || '[image]'
-        this.add('user', text, { images })
-        void this.turn(async ({ pause, type }) => {
-            await pause(500)
-            await type(`this is a demo, and no model read that. install osmium: \`${INSTALL}\``)
-        })
+    // one turn at a time. what was queued meanwhile starts the next
+    private async deliver() {
+        if (this.abort || !this.queued.length) return
+        for (const { text } of this.queued.splice(0)) this.hears(text)
+        const { signal } = this.abort = new AbortController()
+        await reply(this, signal).catch(error => { if (!signal.aborted) this.add('note', error.message) })
+        this.abort = undefined
+        if (!this.viewing) this.unseen = true
+        this.show()
+        void this.deliver()
     }
     hear(command: Command) {
         if (command.t === 'say') {
-            if (!command.queue || !this.working) return this.asked(command.text, command.images)
-            this.queued.push({ id: crypto.randomUUID(), from: '', text: command.text, images: command.images })
+            if (command.images) this.add('note', 'this demo sends no pictures, only text')
+            if (!command.text) return
+            // said during a turn it joins that turn
+            if (this.abort && !this.abort.signal.aborted && !command.queue) return this.hears(command.text)
+            this.queued.push({ id: crypto.randomUUID(), from: '', text: command.text })
+            void this.deliver()
         }
-        else if (command.t === 'stop') { this.turns++; this.working = 0 }
+        else if (command.t === 'stop') this.abort?.abort()
         else if (command.t === 'viewing') { this.viewing = command.active; if (this.viewing) this.unseen = false }
-        else if (command.t === 'model') this.model = command.value
-        else if (command.t === 'switch') this.model = command.spec.split('/').at(-1)!
-        else if (command.t === 'effort') this.effort = command.value
         else if (command.t === 'unqueue') this.queued = this.queued.filter(message => message.id !== command.id)
         else return
         this.show()
     }
+    // its tab was closed. it can be opened again from the past chats, and spends nothing until then
+    close() { this.sockets.clear(); this.viewing = false; this.queued = []; this.abort?.abort() }
 }
-const stopped = Symbol()
 
+// a tab opened from the about page would start at home, and the project is what there is to see
+const folder = (at: URLSearchParams) => { const cwd = at.get('cwd'); return !cwd || cwd === HOME ? PROJECT : cwd }
 const session = (at: URLSearchParams) => new Socket(socket => {
-    const id = at.get('id')!
-    const chat = chats.get(id) ?? new Chat(id, pool[chats.size % pool.length]!, '', at.get('spec')?.split('/').at(-1), undefined, at.get('cwd') ?? PROJECT)
+    const id = at.get('id')!, chat = chats.get(id) ?? new Chat(id, folder(at))
     chat.sockets.add(socket)
     socket.left = () => { chat.sockets.delete(socket); chat.viewing = false }
     socket.heard = text => chat.hear(JSON.parse(text))
     socket.say(JSON.stringify(chat.state))
 })
 
-// the turn a visitor sees. it is a real one, from when the homepage's picture was taken
-const ask = 'posts without a date end up on top. have haiku fix the sorting and sonnet write a test for it'
-const tasks = ['fix the sorting in feeds.ts so undated posts stop landing on top, then message lark when done.', 'write a test in feeds.test.ts that checks undated posts sort last, then message lark when done.']
-const started = "juno is on the sorting fix and luna is on the test. both will message me when they're done."
-const news = [
-    ['luna: i added the test to feeds.test.ts and it fails because undated posts currently sort first.', "luna added the test, and it fails for now because undated posts still sort first. juno's fix is still to come."],
-    ['juno: undated posts now sort last in feeds.ts, and bun test passes (4/4).', 'juno fixed the sorting so undated posts now sort last. juno reports that all four tests pass with bun test.'],
-] as const
-const work = { juno: ['[Read] feeds.ts', '[Edit] feeds.ts', '[Bash] Run the tests'], luna: ['[Read] feeds.test.ts', '[Edit] feeds.test.ts', '[Bash] Run the new test'] }
-
-const lark = new Chat('lark', 'lark', 'undated posts go last', 'sonnet', undefined, PROJECT, 2)
-lark.used = 1
-lark.add('user', ask)
-const start = (name: 'juno' | 'luna') => {
-    const chat = name === 'juno' ? new Chat('juno', 'juno', 'fix the sorting', 'haiku', 'lark', PROJECT, 3) : new Chat('luna', 'luna', 'test for undated posts', 'sonnet', 'lark', PROJECT, 4)
-    chat.add('peer', `lark: ${tasks[name === 'juno' ? 0 : 1]}`)
-    return chat
-}
-const done = { juno: 'undated posts now sort last, and all four tests pass. i told lark.', luna: 'the new test is in, and fails until the sorting is fixed. i told lark.' }
-
-function finish() {
-    lark.add('tool', `[agent] start claude/haiku: ${tasks[0]}`); lark.add('tool', `[agent] start claude/sonnet: ${tasks[1]}`)
-    lark.add('assistant', started)
-    for (const [message, reply] of news) { lark.add('peer', message); lark.add('assistant', reply) }
-    for (const name of ['juno', 'luna'] as const) {
-        const chat = start(name)
-        for (const text of work[name]) chat.add('tool', text)
-        chat.add('assistant', done[name])
-        chat.used = 2; chat.loop = true
+// a terminal starts once it is looked at, since its shell is a big download (demo-shell.ts)
+let looking: string | undefined
+const waiting = new Map<string, () => void>()
+const terminals = (at: URLSearchParams) => new Socket(socket => {
+    const id = at.get('id')!, cwd = folder(at), write = (text: string) => socket.say(new TextEncoder().encode(text).buffer)
+    const start = () => {
+        write(`\x1b]9;9;${cwd}\x07`) // tells the tab where it is
+        const type = terminal(cwd, write, () => socket.close())
+        socket.heard = text => { const { input } = JSON.parse(text) as TermMessage; if (input) type(input) }
     }
-    lark.used = 4; lark.loop = true
-}
-
-async function play() {
-    const helper = async (name: 'juno' | 'luna', pace: number) => {
-        const chat = start(name)
-        tell({ ...chat.saved, background: true })
-        await chat.turn(async ({ pause, type }) => {
-            for (const text of work[name]) { await pause(pace); chat.add('tool', text) }
-            await pause(pace)
-            await type(done[name])
-        })
-        const [message, reply] = news[name === 'luna' ? 0 : 1]
-        if (!chat.rows.some(row => row.text === done[name])) return // it was stopped
-        lark.add('peer', message)
-        await lark.turn(async ({ pause, type }) => { await pause(600); await type(reply) })
-    }
-    const helpers: Promise<void>[] = []
-    await lark.turn(async ({ pause, type }) => {
-        await pause(900)
-        lark.add('tool', `[agent] start claude/haiku: ${tasks[0]}`)
-        helpers.push(helper('juno', 1900))
-        await pause(700)
-        lark.add('tool', `[agent] start claude/sonnet: ${tasks[1]}`)
-        helpers.push(helper('luna', 800))
-        await pause(500)
-        await type(started)
-    })
-    await Promise.all(helpers)
-}
-
-// terminals
-const screens = new Map<string, string>()
-const tests = ['newest post comes first', 'undated posts come last', 'undated posts keep their order', 'reads rss and atom']
-const list = (dir: string): Entry[] => dir === HOME ? [{ name: 'feeds', path: PROJECT, isDir: true }]
-    : dir === PROJECT ? Object.keys(files).map(name => ({ name, path: `${PROJECT}/${name}`, isDir: false })) : []
-function run(line: string, cwd: string) {
-    const [command = '', ...rest] = line.trim().split(/\s+/)
-    if (!command) return ''
-    if (command === 'ls' && !rest.length) return list(cwd).map(entry => entry.name).join('  ')
-    if (command === 'pwd') return cwd
-    if (command === 'cat' && rest.length) return rest.map(name => cwd === PROJECT && Object.hasOwn(files, name) ? files[name]!.trimEnd() : `cat: ${name}: No such file or directory`).join('\n')
-    if (line.trim() === 'bun test' && cwd === PROJECT) return `\nfeeds.test.ts:\n${tests.map(name => `\x1b[32m✓\x1b[0m ${name}`).join('\n')}\n\n\x1b[32m 4 pass\x1b[0m\n 0 fail`
-    return `this is a demo, so that does nothing here. it knows ls, cat, pwd and bun test.\nto get the real one: ${INSTALL}`
-}
-const terminal = (at: URLSearchParams) => new Socket(socket => {
-    const id = at.get('id')!, cwd = at.get('cwd') || HOME, prompt = `\x1b[34m${cwd.replace(HOME, '~')}\x1b[0m % `
-    const write = (text: string) => { text = text.replace(/\n/g, '\r\n'); screens.set(id, (screens.get(id) ?? '') + text); socket.say(new TextEncoder().encode(text).buffer) }
-    let line = ''
-    const kept = screens.get(id)
-    if (kept) { screens.set(id, ''); write(kept.replace(/\r\n/g, '\n')) }
-    else write(`a demo terminal. try ls, cat feeds.ts or bun test\n${prompt}`)
-    socket.heard = text => {
-        const { input } = JSON.parse(text) as TermMessage
-        for (const key of input?.replace(/\x1b(\[[\d;?]*[ -/]*[@-~]|O?.)/g, '') ?? '') {
-            if (key === '\r') {
-                if (line.trim() === 'exit') return socket.close()
-                if (line.trim() === 'clear') { screens.delete(id); write(`\x1b[2J\x1b[3J\x1b[H${prompt}`) }
-                else { const out = run(line, cwd); write(`\n${out && `${out}\n`}${prompt}`) }
-                line = ''
-            }
-            else if (key === '\x7f') { if (line) { line = line.slice(0, -1); write('\b \b') } }
-            else if (key === '\x03') { line = ''; write(`^C\n${prompt}`) }
-            else if (key >= ' ') { line += key; write(key) }
-        }
-    }
+    if (looking === id) start(); else waiting.set(id, start)
 })
 
 // the window
 let page: Socket | undefined
 const tell = (message: ShellMessage) => page?.say(JSON.stringify(message))
+quota.tell = () => tell({ usage: quota.usage })
 const about: Saved = { id: 'about', type: 'web', path: `${location.origin}/about`, at: 0, label: 'about' }
 const term: Saved = { id: 'term', type: 'term', path: PROJECT, at: 1 }
-let watch = () => {}
-const watched = new Promise<void>(resolve => { watch = resolve })
 const events = () => new Socket(socket => {
     page = socket
     socket.heard = text => {
-        const { save, family } = JSON.parse(text) as ShellRequest
-        // with its last tab closed the window is empty, which looks broken here
-        if (save && !save.tabs.length) tell({ type: 'term', path: PROJECT, id: crypto.randomUUID() })
-        if (save?.current === 'lark') watch()
-        const chat = family && chats.get(family)
-        if (!chat) return
-        const above: Saved[] = []
-        for (let up = chat.parent && chats.get(chat.parent); up; up = up.parent && chats.get(up.parent)) above.unshift(up.saved)
-        tell({ id: chat.id, parent: chat.parent, above, family: [...chats.values()].filter(other => other.parent === chat.id).map(other => other.saved) })
+        const { save } = JSON.parse(text) as ShellRequest
+        if (!save) return
+        looking = save.current
+        if (looking) { waiting.get(looking)?.(); waiting.delete(looking) }
+        if (save.tabs.length) return
+        // the last tab was closed, so the first ones come back. `family` adds tabs as they were saved, but shows and loads none
+        const chat = new Chat().saved
+        tell({ id: '', above: [], family: [about, term, chat] })
+        tell({ type: about.type, path: about.path, id: about.id })
+        tell({ ...chat, background: true })
     }
-    tell({ window: 'demo', layout: { current: 'about', folded: [], tabs: [about, term, ...[...chats.values()].map(chat => chat.saved)] }, places: {}, running: [...chats.keys()] })
+    const chat = new Chat().saved
+    tell({ window: 'demo', layout: { current: about.id, folded: [], tabs: [about, term, chat] }, places: {}, running: [chat.id] })
+    quota.tell()
 })
 
 // answers the editor's language client, so it doesn't wait for one
@@ -252,30 +175,29 @@ async function answer(path: string, init?: RequestInit): Promise<unknown> {
     switch (url.pathname) {
         case '/shell.json': case '/settings': return settings
         case '/edit.json': return { mono: settings.mono, sans: 'Inter', size: settings.sizes.edit }
-        case '/models': return { groups }
-        case '/ls': return { dir: at('dir'), up: at('dir') === PROJECT ? HOME : null, entries: list(at('dir')) }
-        case '/chats': return [...chats.values()].filter(chat => chat.cwd === at('cwd') && chat.rows.length && !chat.sockets.size)
+        case '/models': return { groups: [{ name: 'vercel', models: [{ spec: MODEL, name: NAME }] }] }
+        case '/ls': return { dir: at('dir'), up: at('dir') === HOME ? null : at('dir').replace(/\/[^/]*$/, '') || '/', entries: await disk.list(at('dir')).catch(() => []) }
+        case '/chats': return [...chats.values()].filter(chat => chat.rows.length && !chat.sockets.size)
             .map((chat): PastChat => ({ id: chat.id, title: chat.title, cwd: chat.cwd, updated: new Date().toISOString(), name: chat.name }))
         case '/file': {
-            const name = at('path').replace(`${PROJECT}/`, '')
-            if (init?.method === 'POST') { files[name] = String(init.body); return null }
-            return new Response(Object.hasOwn(files, name) ? files[name] : '')
+            if (init?.method === 'POST') { await disk.write(at('path'), String(init.body)); return null }
+            return new Response(await disk.read(at('path')).catch(() => '')) // a new file is empty
         }
-        case '/agents': {
-            const { action, name, text } = JSON.parse(String(init?.body)), chat = chats.get(name)
-            if (chat && action === 'rename') chat.title = text
-            if (chat && action === 'end_loop') chat.loop = false
-            chat?.show()
+        case '/agents': { // a new name for a tab
+            const { name, text } = JSON.parse(String(init?.body)), chat = chats.get(name)
+            if (chat) { chat.title = text; chat.show() }
             return {}
         }
         case '/framable': return { ok: new URL(JSON.parse(String(init?.body)).url).origin === location.origin } // it may show no other site (_headers)
-        case '/quit': sessionStorage.quit = '1'; location.reload(); return null
-        case '/usage': return {}
+        case '/quit': location.reload(); return null
+        case '/running': return []
+        case '/usage': return quota.usage
+        case '/session': chats.get(at('id'))?.close(); return null
         default: return null
     }
 }
 
-const sockets: Record<string, (at: URLSearchParams) => Socket> = { '/events': events, '/session': session, '/term': terminal, '/lsp': languages }
+const sockets: Record<string, (at: URLSearchParams) => Socket> = { '/events': events, '/session': session, '/term': terminals, '/lsp': languages }
 const pc: PC = {
     name: '', address: location.origin, pages: '/demo', token: 'demo', ready: () => wait(0),
     fetch: async (path, init) => { const found = await answer(path, init); return found instanceof Response ? found : Response.json(found) },
@@ -290,16 +212,9 @@ const leave = (target: Window) => target.addEventListener('keydown', event => {
 leave(window)
 document.addEventListener('load', event => { if (event.target instanceof HTMLIFrameElement) try { leave(event.target.contentWindow!) } catch {} }, true)
 
-// after quitting it comes back finished, like tabs do
-const still = matchMedia('(prefers-reduced-motion: reduce)').matches || !!sessionStorage.quit
-delete sessionStorage.quit
-delete sessionStorage.window
-if (still) finish()
 await import(['/app', 'shell.js'].join('/')) // built apart, as in pc.ts, and only now that it has something to talk to
 // the homepage shows this in place of its text once that text is here too
 const seen = () => document.querySelector<HTMLIFrameElement>('.view.active iframe')?.contentDocument?.querySelector('.about')
 while (!seen()) await new Promise(requestAnimationFrame)
 await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame)
 if (parent !== window) parent.postMessage('painted', location.origin)
-// the turn begins when its chat is first opened
-if (!still) { await watched; await play() }
