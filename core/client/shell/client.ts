@@ -6,6 +6,7 @@ import type { Entry, Layout, PastChat, Places, Saved, Settings, ShellMessage, Sh
 import { coarse } from '../gestures'
 import { touch } from './touch'
 import { ask, dial, pc } from './pc'
+import { usageBars } from './usage-bars'
 
 type Type = Saved['type']
 export type Tab = {
@@ -21,6 +22,8 @@ const settings: Settings = await ask('/shell.json').then(r => r.json())
 const views = document.querySelector<HTMLElement>('#views')!, aside = document.querySelector('aside')!, edge = document.querySelector<HTMLElement>('#edge')!, list = aside.querySelector<HTMLElement>('.list')!, menu = document.querySelector('dialog')!
 document.documentElement.style.setProperty('--sidebar-width', `${settings.sidebar.width}px`)
 document.documentElement.style.setProperty('--slide-duration', `${settings.sidebar.slideduration}s`)
+const usage = usageBars()
+aside.append(usage.el)
 
 let tabs: Tab[] = [], current: Tab | undefined, restored = false
 let events: WebSocket, places: Places = {}, sent = ''
@@ -598,7 +601,8 @@ function connect() {
                 if (!current) pick(parent ?? tabs.at(-1))
             }
             draw()
-        } else open(message.type, message.path, message.id, message.background, message.parent, message.name, message.spec)
+        } else if ('usage' in message) usage.show(message.usage)
+        else open(message.type, message.path, message.id, message.background, message.parent, message.name, message.spec)
     }
     events.onclose = () => {
         if (awaiting) {

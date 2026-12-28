@@ -1,0 +1,9 @@
+.usage { display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; padding: 0 12px 12px; font-size: 11px; line-height: 1.25; color: #ffffffb3; }
+.usage:empty { display: none; }
+.usage-text { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; white-space: nowrap; }
+.usage-text span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.usage-text span:last-child { flex-shrink: 0; color: #ffffff80; }
+.usage-track { height: 4px; border-radius: 2px; background: #ffffff1a; overflow: hidden; }
+.usage-track div { height: 100%; border-radius: inherit; background: #61afef; }
+.usage-track .warn { background: #d19a66; }
+.usage-track .hot { background: #e06c75; }

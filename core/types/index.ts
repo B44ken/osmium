@@ -37,6 +37,8 @@ export type PastChat = { id: string; title: string; cwd: string; updated: string
 export type Effort = { current: string; list: { value: string; name: string }[] }
 export type Models = { current: string; list: { value: string; name: string }[]; effort?: Effort }
 export type ModelGroup = { name: string; models: { spec: string; name: string }[] }
+// how much of each limit in osm.yaml is used, by its label and in that order. resets is in epoch ms
+export type UsageValues = Record<string, { percent: number; resets?: number }>
 
 export type Saved = { id: string; type: "term" | "edit" | "web" | "agent"; path: string; at: number; parent?: string; label?: string; name?: string; spec?: string }
 export type Layout = { current?: string; folded: string[]; tabs: Saved[] }
@@ -55,6 +57,7 @@ export type ShellRequest =
 export type ShellMessage =
     | { window: string; layout: Layout; places: Places; running: string[] }
     | { quit: true }
+    | { usage: UsageValues }   // always all of them
     | { family: Saved[]; above: Saved[]; parent?: string; id: string }
     // a tab to open
     | { type: Saved["type"]; path: string; id?: string; parent?: string; name?: string; spec?: string; background?: boolean }
