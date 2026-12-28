@@ -66,35 +66,31 @@ export async function ensureServer() {
     await waitUp()
 }
 
-export type ConnectWindow = { exited: Promise<unknown> }
-
-function openWindow(address?: string, keep = false): ConnectWindow | undefined {
+// with an address, a window on another computer's osmium
+export function openWindow(address?: string) {
     const { open, width, height } = load().window
-    if (process.platform === 'linux') return openLinux(address ?? `http://localhost:${port()}/`, address, keep)
+    if (process.platform === 'linux') return openLinux(address ?? `http://localhost:${port()}/`, address)
     if (process.platform === 'darwin') {
         if (open !== 'browser' && buildApp && !existsSync(app)) execFileSync(buildApp[0]!, buildApp.slice(1), { stdio: 'inherit' })
         const page = address ?? `http://localhost:${port()}/`
-        // -n: a window on another computer is an app of its own, and -W waits for that one to end
-        const args = open === 'browser' ? [page] : [...(address ? ['-n'] : []), ...(keep ? ['-W'] : []), '-a', app, ...(address ? ['--args', '--url', address, String(width), String(height)] : [])]
-        const proc = Bun.spawn(['open', ...args], { stdin: 'ignore', stdout: 'ignore', stderr: 'inherit' })
-        return keep && open !== 'browser' ? { exited: proc.exited } : undefined
+        // -n: a window on another computer is an app of its own
+        const args = open === 'browser' ? [page] : [...(address ? ['-n'] : []), '-a', app, ...(address ? ['--args', '--url', address, String(width), String(height)] : [])]
+        Bun.spawn(['open', ...args], { stdin: 'ignore', stdout: 'ignore', stderr: 'inherit' })
+        return
     }
     if (open === 'browser') {
         Bun.spawn(['rundll32.exe', 'url.dll,FileProtocolHandler', address ?? `http://localhost:${port()}/`], { detached: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).unref()
-        return undefined
+        return
     }
     if (existsSync(app)) {
-        const proc = Bun.spawn(address ? [app, '--url', address, String(width), String(height)] : [app], { detached: !keep, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
-        if (keep) return { exited: proc.exited }
-        proc.unref()
-        return undefined
+        Bun.spawn(address ? [app, '--url', address, String(width), String(height)] : [app], { detached: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).unref()
+        return
     }
     const edge = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA]
         .filter(Boolean).map(dir => join(dir!, 'Microsoft/Edge/Application/msedge.exe')).find(existsSync)
-    if (!edge) { console.log(`open ${address ?? `${base()}/`} in a browser`); return undefined }
+    if (!edge) { console.log(`open ${address ?? `${base()}/`} in a browser`); return }
     Bun.spawn([edge, `--app=${address ?? `${base()}/`}`, `--user-data-dir=${join(homedir(), '.osm', 'edge')}`, `--window-size=${width},${height}`, '--no-first-run', '--no-default-browser-check'],
         { detached: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).unref()
-    return undefined
 }
 
 export async function open(type: string, args: string[]) {
@@ -106,60 +102,6 @@ export async function open(type: string, args: string[]) {
     await ensureServer()
     const { windows } = await fetch(`${base()}/open`, { method: 'POST', body: JSON.stringify({ type, paths }) }).then(r => r.json()) as { windows: number }
     if (!windows) openWindow()
-}
-
-const waitFor = async (check: () => Promise<boolean>, ms: number) => {
-    const end = Date.now() + ms
-    while (Date.now() < end) {
-        if (await check()) return true
-        await Bun.sleep(100)
-    }
-    return false
-}
-
-async function freePort() {
-    const probe = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('') })
-    const found = probe.port!
-    await probe.stop(true)
-    return found
-}
-
-export type ConnectOptions = {
-    port?: number
-    open?: (url: string) => ConnectWindow | undefined | Promise<ConnectWindow | undefined>
-    ssh?: string[]
-    timeout?: number
-    log?: (line: string) => void
-}
-
-// an http(s) address opens a window on it; an ssh host is tunneled locally for as long as that Osmium window runs
-export async function connect(target: string, { port = 7222, open, ssh = ['ssh'], timeout = 120_000, log = (line: string) => console.log(line) }: ConnectOptions = {}) {
-    if (/^https?:\/\//i.test(target)) return (open ?? ((url: string) => openWindow(url)))(target)
-    const free = await freePort(), local = `http://127.0.0.1:${free}`
-    const proc = Bun.spawn([...ssh, '-N', '-L', `${free}:127.0.0.1:${port}`, '-o', 'ExitOnForwardFailure=yes', target],
-        { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })
-    const gone = () => proc.exitCode !== null
-    try {
-        const up = await waitFor(async () => {
-            if (gone()) return true
-            try { return await fetch(`${local}/health`, { signal: AbortSignal.timeout(500) }).then(r => r.text()) === 'osmium agent' } catch { return false }
-        }, timeout)
-        if (gone() || !up) throw new Error(`could not reach ${target}; is an osmium server on port ${port} there?`)
-        const window = await (open ?? ((url: string) => openWindow(url, true)))(`${local}/`)
-        if (window) {
-            // the address is a fresh port, so this Osmium.exe process is the one window for it
-            const ended = await Promise.race([window.exited.then(() => 'window'), proc.exited.then(() => 'ssh')])
-            if (ended === 'ssh') throw new Error(`connection to ${target} was lost`)
-        } else {
-            // the browser fallback has no process to wait for; keep the tunnel until ctrl+c or the ssh ends
-            log(`tunnel to ${target} is open; press ctrl+c to close it`)
-            await proc.exited
-            throw new Error(`connection to ${target} was lost`)
-        }
-    } finally {
-        if (proc.exitCode === null) proc.kill()
-        await proc.exited
-    }
 }
 
 // start at login: HKCU\...\Run holds one string naming the app, launchd and systemd a file saying what to run

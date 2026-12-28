@@ -29,21 +29,21 @@ export class Name extends DurableObject {
         if (await this.ctx.storage.get('tunnel') === address) await this.ctx.storage.delete('tunnel')
         return true
     }
-    // an unclaimed name goes to whoever asks first, with the password they give. after that only the password moves it to another key
-    async claim(key, password) {
+    // an unclaimed name goes to whoever asks first, with the password they give. after that only the password moves it to another key,
+    // and only the owner, who `proved` to have the key, sets a new password. one at a time, as the hashing is slow
+    claim(key, password, proved) { return this.ctx.blockConcurrencyWhile(() => this.change(key, password, proved)) }
+    async change(key, password, proved) {
         const storage = this.ctx.storage, owner = await storage.get('owner')
-        if (owner) {
+        if (owner && !(proved && owner.key === key)) {
             const now = Date.now(), last = await storage.get('guesses'), count = last && now < last.until ? last.count : 0
             if (count >= GUESSES) return 429
-            // counted before the slow part, so guesses sent all at once are all counted
             await storage.put('guesses', { count: count + 1, until: now + WAIT })
             if (!crypto.subtle.timingSafeEqual(await derive(password, owner.salt), owner.hash)) return 403
             await storage.delete('guesses')
             await storage.put('owner', { ...owner, key })
         } else {
-            const salt = crypto.getRandomValues(new Uint8Array(16)), hash = await derive(password, salt)
-            if (await storage.get('owner')) return 403 // someone else claimed it while this was hashing
-            await storage.put('owner', { key, salt, hash })
+            const salt = crypto.getRandomValues(new Uint8Array(16))
+            await storage.put('owner', { key, salt, hash: await derive(password, salt) })
         }
         await storage.delete('tunnel')
         return 200
@@ -61,9 +61,11 @@ async function publicKey(key) {
     return (await crypto.subtle.exportKey('jwk', imported)).x
 }
 
+const bearer = request => /^Bearer (\S+)$/.exec(request.headers.get('authorization') ?? '')?.[1]
+
 // a pc tells where it is, proving itself with its key
 async function register(request, names) {
-    const secret = /^Bearer (\S+)$/.exec(request.headers.get('authorization') ?? '')?.[1]
+    const secret = bearer(request)
     const address = (await request.json().catch(() => null))?.address
     if (typeof address !== 'string' || !TUNNEL.test(address)) return reply('not a quick tunnel address', 400)
     const done = secret && await names[request.method === 'PUT' ? 'set' : 'clear'](await publicKey(secret), address)
@@ -74,7 +76,9 @@ async function claim(request, names) {
     const { key, password } = await request.json().catch(() => null) ?? {}
     if (typeof key !== 'string' || !/^[\w-]{43}$/.test(key)) return reply('not a public key', 400)
     if (typeof password !== 'string' || password.length < 10 || password.length > 1000) return reply('the password needs 10 characters or more', 400)
-    const status = await names.claim(key, password)
+    const secret = bearer(request) // older osmiums send none
+    if (secret && await publicKey(secret) !== key) return reply('that is not the key of this pc', 401)
+    const status = await names.claim(key, password, !!secret)
     if (status === 403) return reply('wrong password for this name', status)
     if (status === 429) return reply(`too many wrong passwords. try again in ${WAIT / 60_000} minutes`, status)
     return answer({ ok: true })

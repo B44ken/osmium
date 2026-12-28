@@ -2,7 +2,7 @@
 import { homedir } from 'node:os'
 import { load } from '../../config'
 import { defaultTarget, openDoor, type Door } from './door'
-import { readStore, revokeDeviceHash, setPasswordHash, updateStore } from './password'
+import { readStore, setPasswordHash, updateStore } from './password'
 import { ensureCloudflared, makeTunnel, type Tunnel, type TunnelKind, type TunnelOptions } from './tunnel'
 import { preventSleep } from './awake'
 import { claimName, prove, tellSite, validName } from './name'
@@ -90,7 +90,7 @@ export function createRemote(options: RemoteOptions = {}): RemoteControl {
 
     async function enable() {
         const store = readStore(home)
-        if (!store.password) throw new Error('no password set; run `osm remote password` first')
+        if (!store.password) throw new Error('no password set; run `osm remote on` in a terminal')
         const config = readConfig()
         const wanted = (config.tunnel ?? 'quick') as TunnelKind
         if (!KINDS.includes(wanted)) throw new Error(`unknown tunnel kind: ${wanted}`)
@@ -207,35 +207,22 @@ export function createRemote(options: RemoteOptions = {}): RemoteControl {
             } catch { return Response.json({ ok: false, error: 'bad json' }, { status: 400 }) }
             const cmd = String(body?.cmd ?? 'status')
             if (cmd === 'status') return Response.json({ ok: true, state: control.state })
-            if (cmd === 'sync') { door?.sync(); return Response.json({ ok: true, state: control.state }) }
-            if (cmd === 'password') {
-                const hash = body?.hash
-                if (typeof hash !== 'string' || !/^\$argon2(id)?\$/.test(hash)) return Response.json({ ok: false, error: 'password hash required' }, { status: 400 })
-                await setPasswordHash(home, hash)
-                door?.sync()
-                return Response.json({ ok: true, state: control.state })
-            }
-            if (cmd === 'revoke') {
-                const hash = body?.device
-                if (typeof hash !== 'string' || !hash) return Response.json({ ok: false, error: 'device hash required' }, { status: 400 })
-                const removed = await revokeDeviceHash(home, hash)
-                if (!removed) return Response.json({ ok: false, error: 'no such device' }, { status: 404 })
-                door?.sync()
-                return Response.json({ ok: true, state: control.state })
-            }
-            if (cmd === 'claim') {
-                if (!validName(body?.name)) return Response.json({ ok: false, error: 'name must be 1 to 30 of a-z and 0-9' }, { status: 400 })
-                let claim
-                try { claim = await claimName(home, body.name, typeof body.password === 'string' ? body.password : undefined) }
+            // the one password: for signing in, and with a name for that too
+            if (cmd === 'register') {
+                const { name, password, hash } = body
+                if (typeof hash !== 'string' || !/^\$argon2id\$/.test(hash)) return Response.json({ ok: false, error: 'password hash required' }, { status: 400 })
+                if (name !== undefined && (!validName(name) || typeof password !== 'string')) return Response.json({ ok: false, error: 'name and its password required' }, { status: 400 })
+                try { await (name ? claimName(home, name, password, hash) : setPasswordHash(home, hash)) }
                 catch (failure) { return Response.json({ ok: false, error: message(failure) }, { status: 400 }) }
-                if (claim === 'done') {
+                door?.sync()
+                if (name) {
                     // a claim drops the site's address, so a name listed before is told again
                     await telling
-                    if (listed?.name === body.name) listed = undefined
+                    if (listed?.name === name) listed = undefined
                     retryAt = 0
                     await announce()
                 }
-                return Response.json({ ok: true, claim, siteError })
+                return Response.json({ ok: true, siteError })
             }
             if (cmd === 'token') {
                 const token = typeof body?.token === 'string' ? body.token.trim() : ''

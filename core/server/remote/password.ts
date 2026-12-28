@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { atomicWrite } from '../files'
 
-export type Device = { hash: string; created: number; lastUsed: number; label: string }
+export type Device = { hash: string; created: number; lastUsed: number }
 export type Store = { password?: string; token?: string; enabled?: boolean; devices?: Device[]; tunnelPid?: number; tunnelPath?: string; name?: string; key?: string }
 
 export const SESSION_DAYS = 90
@@ -41,7 +41,7 @@ export async function changeStore<T>(home: string, change: (store: Store) => T |
         const store = await readForChange(home)
         const result = await change(store)
         await mkdir(dirname(path), { recursive: true })
-        await atomicWrite(path, JSON.stringify(store, null, 2))
+        await atomicWrite(path, JSON.stringify(store, null, 2), 0o600) // it holds secrets
         return { store, result }
     }
     const previous = queues.get(path) ?? Promise.resolve()
@@ -67,64 +67,19 @@ export async function verifyPassword(hash: string, password: string) {
 }
 
 // a new password signs every device out
-export async function setPasswordHash(home: string, hash: string) {
-    await changeStore(home, store => { store.password = hash; store.devices = [] })
-    return hash
-}
-export async function setPassword(home: string, password: string) {
-    return setPasswordHash(home, await hashPassword(password))
-}
+export const setPasswordHash = (home: string, hash: string, name?: string) => updateStore(home, store => { store.password = hash; store.devices = []; store.name = name ?? store.name })
 
 export const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex')
 
-export function deviceLabel(ua = '') {
-    const os = /iPhone|iPad|iPod/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac OS X|Macintosh/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : ''
-    const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : /curl\//i.test(ua) ? 'curl' : ''
-    if (browser && os) return `${browser} on ${os}`
-    return browser || os || (ua.trim().slice(0, 32) || 'unknown device')
-}
-
-export async function createDevice(home: string, ua?: string, now?: number): Promise<{ token: string; device: Device }>
-export async function createDevice(home: string, ua: string | undefined, now: number | undefined, checkedHash: string): Promise<{ token: string; device: Device } | undefined>
-export async function createDevice(home: string, ua = '', now = Date.now(), checkedHash?: string) {
+// none if the password changed while it was being checked
+export async function createDevice(home: string, now: number, checkedHash: string) {
     const token = randomBytes(32).toString('base64url')
-    const device: Device = { hash: tokenHash(token), created: now, lastUsed: now, label: deviceLabel(ua) }
     const { result } = await changeStore(home, store => {
-        if (checkedHash !== undefined && store.password !== checkedHash) return false
-        ;(store.devices ??= []).push(device)
+        if (store.password !== checkedHash) return false
+        ;(store.devices ??= []).push({ hash: tokenHash(token), created: now, lastUsed: now })
         return true
     })
-    return result ? { token, device } : undefined
-}
-
-export function listDevices(home: string) {
-    return [...(readStore(home).devices ?? [])].sort((a, b) => a.created - b.created)
-}
-
-export async function revokeDeviceHash(home: string, hash: string) {
-    const { result } = await changeStore(home, store => {
-        const devices = store.devices ?? []
-        const removed = devices.find(device => device.hash === hash)
-        if (removed) store.devices = devices.filter(device => device.hash !== hash)
-        return removed
-    })
-    return result
-}
-
-export async function revokeDevice(home: string, number: number) {
-    const { result } = await changeStore(home, store => {
-        if (!Number.isInteger(number) || number < 1) return undefined
-        const devices = [...(store.devices ?? [])].sort((a, b) => a.created - b.created)
-        const removed = devices[number - 1]
-        if (!removed) return undefined
-        store.devices = (store.devices ?? []).filter(device => device.hash !== removed.hash)
-        return removed
-    })
-    return result
-}
-
-export async function revokeAllDevices(home: string) {
-    await changeStore(home, store => { store.devices = [] })
+    return result ? token : undefined
 }
 
 export function isLocalHost(host: string) {
@@ -169,7 +124,7 @@ export function findDevice(store: Store, token: string, now = Date.now()) {
     return found
 }
 
-// reads the store every time, so a revoked device or changed password stops working at once
+// reads the store every time, so a changed password stops the old devices at once
 export async function authenticate(home: string, token: string | undefined, now = Date.now(), touchEvery = 60_000) {
     if (!token) return undefined
     const store = readStore(home)

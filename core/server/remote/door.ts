@@ -271,10 +271,10 @@ export function openDoor(options: DoorOptions = {}): Door {
                 const result = await gate.attempt(() => verifyPassword(checkedHash, password))
                 if ('busy' in result) return refuse('too many attempts', 429, { 'retry-after': '1' })
                 if (!result.ok) return refuse('wrong password')
-                const created = await createDevice(home, request.headers.get('user-agent') ?? '', now(), checkedHash)
-                if (!created) return refuse('wrong password')
-                if (site) return Response.json({ token: created.token }, { headers: OWN })
-                return html('', 303, { location: next, 'set-cookie': sessionCookie(host, created.token) })
+                const token = await createDevice(home, now(), checkedHash)
+                if (!token) return refuse('wrong password')
+                if (site) return Response.json({ token }, { headers: OWN })
+                return html('', 303, { location: next, 'set-cookie': sessionCookie(host, token) })
             }
             return text('method not allowed', 405, { allow: 'GET, POST' })
         }

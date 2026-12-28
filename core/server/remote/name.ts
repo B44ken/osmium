@@ -1,14 +1,14 @@
 // the name this pc goes by on the site, and the key that proves it is the pc holding that name
-import { createHash, createPrivateKey, createPublicKey, randomBytes, sign } from 'node:crypto'
+import { createHash, createPrivateKey, createPublicKey, randomBytes, scryptSync, sign } from 'node:crypto'
 import { helloText } from './hello'
-import { updateStore } from './password'
+import { setPasswordHash, updateStore } from './password'
 
 export const SITE = process.env.OSM_SITE || 'https://osm.boratto.ca' // the variable is for trying it against `wrangler dev`
 
 // an ed25519 key made from the secret, the same way publicKey() in site/worker.js makes it
 const identity = (key: string) => createPrivateKey({ format: 'der', type: 'pkcs8', key: Buffer.concat([
     Buffer.from('302e020100300506032b657004220420', 'hex'), createHash('sha256').update(`osmium identity ${key}`).digest()]) })
-const publicKey = (key: string) => createPublicKey(identity(key)).export({ format: 'jwk' }).x!
+export const publicKey = (key: string) => createPublicKey(identity(key)).export({ format: 'jwk' }).x!
 export const prove = (key: string, host: string, nonce: string) => sign(null, Buffer.from(helloText(host, nonce)), identity(key)).toString('base64url')
 export const validName = (name: unknown): name is string => typeof name === 'string' && /^[a-z0-9]{1,30}$/.test(name)
 
@@ -25,20 +25,25 @@ export async function tellSite(method: 'PUT' | 'DELETE', { name, key, address }:
     if (!reply.ok) throw new Error(reply.error)
 }
 
-// 'new' and 'taken' mean nothing was claimed: call again with a password, to set the name's or to give it
-export type Claim = 'done' | 'new' | 'taken'
-
-// makes `name` this pc's. the site says who holds it, not remote.json, and the name is saved only once the site agrees.
-// the key stays in remote.json and is kept when the name changes. the password is sent to the site and kept nowhere
-export async function claimName(home: string, name: string, password?: string): Promise<Claim> {
-    const { key } = await updateStore(home, saved => { saved.key ??= randomBytes(32).toString('base64url') })
-    const mine = publicKey(key!), held = await askSite(name, {})
+// the public key of the pc that holds this name, if one does
+export async function holder(name: string) {
+    const held = await askSite(name, {})
     if (!held.ok && held.status !== 404) throw new Error(held.error)
-    if (held.key !== mine) {
-        if (password === undefined) return held.status === 404 ? 'new' : 'taken'
-        const claimed = await askSite(name, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: mine, password }) })
-        if (!claimed.ok) throw new Error(claimed.error)
-    }
-    await updateStore(home, saved => { saved.name = name })
-    return 'done'
+    return held.key
+}
+
+// what the site is given as the name's password: the real one signs in here, so the site must not be able to work it out
+export const sitePassword = (name: string, password: string) =>
+    scryptSync(password, `osmium name ${name}`, 32, { N: 2 ** 17, r: 8, p: 1, maxmem: 2 ** 28 }).toString('base64url')
+
+// makes `name` this pc's, with `password` from sitePassword(), and then `hash` the one that signs in. nothing is saved here
+// until the site agrees, so a refusal leaves the old ones working. the key stays in remote.json when the name changes
+export async function claimName(home: string, name: string, password: string, hash: string) {
+    const { key } = await updateStore(home, saved => { saved.key ??= randomBytes(32).toString('base64url') })
+    const claimed = await askSite(name, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ key: publicKey(key!), password }) })
+    if (claimed.status === 403) throw new Error(`${claimed.error}. if an older osmium registered it, register it again on that pc first`)
+    if (!claimed.ok) throw new Error(claimed.error)
+    await setPasswordHash(home, hash, name).catch(failure => {
+        throw new Error(`the site has the new password for ${name}, but it could not be saved on this pc, where the old one still signs in: ${failure.message}. register again`)
+    })
 }

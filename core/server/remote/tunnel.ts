@@ -313,7 +313,7 @@ export function makeTunnel(options: TunnelOptions): Tunnel {
                     state.address = null
                 } else {
                     const token = options.token ?? readStore(home).token ?? ''
-                    if (!token) throw new Error('no cloudflare tunnel token; run `osm remote token`')
+                    if (!token) throw new Error('no cloudflare tunnel token; run `osm remote on`')
                     const host = normalizeAddress(options.host)
                     if (!host) throw new Error('no cloudflare host set in osm.yaml under remote.host')
                     state.address = host

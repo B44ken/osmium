@@ -163,13 +163,12 @@ the line it added for your PATH is under `# osmium`. if you allowed the sandbox 
 nothing to install. your phone opens the osmium on your computer, through a password and a tunnel:
 
 ```bash
-osm remote password
 osm remote on
 ```
 
-scan the qr code it prints. in chrome on android, pick `install app` or `add to home screen` from the menu to get an app of its own. it is built for android; it should open in any modern browser, but others have not been tried. see [remote access](#remote-access).
+the first time, it asks you to choose a password. scan the qr code it prints. in chrome on android, pick `install app` or `add to home screen` from the menu to get an app of its own. it is built for android; it should open in any modern browser, but others have not been tried. see [remote access](#remote-access).
 
-**update:** nothing to do, it always shows what your computer serves. **uninstall:** remove the app from the phone, and sign it out with `osm remote devices rm N`.
+**update:** nothing to do, it always shows what your computer serves. **uninstall:** remove the app from the phone. to sign it out too, set a new password with `osm remote register`.
 
 ### from source
 
@@ -533,16 +532,12 @@ a change to the list shows within half a minute, or at once after a reload.
 | `osm server always` | says whether the server starts at login |
 | `osm server always on` | starts it at login from now on |
 | `osm server always off` | undoes that |
-| `osm remote` | is remote access on, and where. `osm remote status` is the same |
-| `osm remote password` | sets the password. press enter to be given one |
-| `osm remote on` | turns it on, and prints the address and a qr code |
+| `osm remote` | is remote access on, and where |
+| `osm remote on` | turns it on, and prints the address and a qr code. asks for a password if there is none yet |
 | `osm remote off` | turns it off |
-| `osm remote name NAME` | claims a [name](#names) for this computer |
-| `osm remote devices` | what is signed in |
-| `osm remote devices rm N` | signs one out |
-| `osm remote token` | saves the token of a cloudflare tunnel |
-| `osm connect TARGET` | opens the osmium of [another computer](#from-another-computer). TARGET is `user@host` or `https://...` |
-| `osm connect TARGET --port PORT` | the same, when it isn't on 7222 there |
+| `osm remote register NAME` | gives this computer a [name](#names), and sets the password. again to change the password |
+| `osm remote register` | only sets the password |
+| `osm remote connect TARGET` | opens the osmium of [another computer](#from-another-computer). TARGET is its name or `https://...` |
 | `osm opencode ARGS...` | runs the opencode that agents use |
 
 `term`, `edit`, `web` and `agent` start the server if it isn't running, and use the window you have open, or open one.
@@ -551,7 +546,7 @@ three environment variables, for unusual cases:
 
 - `OSM_PORT` runs a second osmium on another port, with tabs of its own. it shares chats and settings with the first.
 - `OSM_RELEASE` is another place for the mac and linux installer to download from.
-- `OSM_SITE` is another site for `osm remote name`, for working on it.
+- `OSM_SITE` is another site for the names of `osm remote`, for working on it.
 
 ## settings
 
@@ -634,9 +629,10 @@ links that open a new window go to your default browser.
 osmium has no password, because only your own computer can reach it. for other devices there is a second way in, called the door, with a password and a tunnel in front:
 
 ```bash
-osm remote password
 osm remote on
 ```
+
+the first time, it asks for a password of 10 characters or more. enter gives you a random one. to change it, run `osm remote register`, with your [name](#names) if you have one.
 
 the door is on port 7225 (three above osmium's own), also only on your own computer. the tunnel is what connects it to the outside.
 
@@ -647,7 +643,7 @@ your computer stays awake while remote is on, though its screen may turn off. on
 `remote.tunnel` in `osm.yaml` says which:
 
 - **`quick`** needs no account. its address is new each time, unless you claim a [name](#names).
-- **`cloudflare`** is a named tunnel on your own domain. make one at cloudflare, point it at `http://localhost:7225`, put the address in `remote.host`, and save its token with `osm remote token`.
+- **`cloudflare`** is a named tunnel on your own domain. make one at cloudflare, point it at `http://localhost:7225`, put the address in `remote.host`, and `osm remote on` asks for its token. to give it another one, take `token` out of `~/.osm/remote.json` first.
 - **`tailscale`** can be reached only from your own tailscale devices. tailscale must be installed and signed in. osmium uses `tailscale serve` on port 443 and turns that off again after.
 - **`none`** is for a tunnel you already have. point it at port 7225.
 
@@ -658,12 +654,14 @@ the first two use cloudflared. if you don't have it, it is downloaded from cloud
 a quick tunnel's address changes, so a bookmark or an installed app would stop working. a name fixes that:
 
 ```bash
-osm remote name mypc # a-z and 0-9, 1 to 30 of them
+osm remote register mypc # a-z and 0-9, 1 to 30 of them
 ```
 
 your osmium is then at `https://osm.boratto.ca/remote/mypc`. names are first come, first served.
 
-a name has **a password of its own**, 10 characters or more, which you choose when you claim it. it is what lets you move the name to another computer. it is not the password you sign in with.
+it asks for a password, which becomes the one you sign in with too. on another computer, the same command and that password move the name there. on this one, it changes the password.
+
+a name registered by an older osmium had a password of its own. register it again on its computer, and there is one for both.
 
 how it works: your computer tells the site its new tunnel address whenever that changes. the page at the site looks the address up, and then talks to your computer directly through the tunnel. your chats and keystrokes don't pass through the site. before it asks for your password, the page makes the computer prove with a key that it is the one that claimed the name.
 
@@ -694,19 +692,15 @@ pages from other sites keep their touches to themselves, so there the top bar is
 
 ### from another computer
 
-`osm connect user@host` opens a window on the osmium there, through ssh. osmium must be running there; add `--port` if it isn't on 7222. closing the window leaves that osmium running, but `opt q` in it quits it.
-
-`osm connect https://address` opens one that has remote on, and needs no ssh.
-
-or make the tunnel yourself:
-
 ```bash
-ssh -L 9000:127.0.0.1:7222 pc # then open http://127.0.0.1:9000
+osm remote connect mypc # its name, or the https:// address that `osm remote` prints there
 ```
+
+this opens a window on the osmium there, which must have remote on. closing the window leaves that osmium running, but `opt q` in it quits it.
 
 ## security
 
-**whoever gets in can do what you can.** osmium has terminals, so its password is worth as much as your computer's login. use a long one. pressing enter at `osm remote password` gives you a random one of 24 characters.
+**whoever gets in can do what you can.** osmium has terminals, so its password is worth as much as your computer's login. use a long one. pressing enter when osmium asks for a new one gives you a random one of 24 characters.
 
 **on your own computer** there is no password. the server listens on 127.0.0.1 and nothing else. requests from other websites are refused, and so are other host names, so a page you visit can't use it. other programs and other users on the same computer can reach it.
 
@@ -716,18 +710,18 @@ ssh -L 9000:127.0.0.1:7222 pc # then open http://127.0.0.1:9000
 - only a hash (argon2id) of the password is kept.
 - passwords are checked one at a time. a wrong one costs a second, and after ten in a row the wait doubles, up to 30 seconds. more than a few waiting are refused.
 - a signed-in device holds a random token, and your computer keeps only its hash. it lasts 90 days after its last use.
-- a new password signs every device out at once. `osm remote devices rm N` signs out one, and cuts its open connections.
+- a new password signs every device out at once, and cuts open connections. if you lose your phone, run `osm remote register`, with your name if you have one.
 - remote access can't be turned on or off, or its password changed, through the door's own controls. but a signed-in device has a terminal, and can run `osm remote` there.
 
 **the tunnel** is encrypted from the device to the tunnel's company, and from there to you. with `quick` and `cloudflare`, cloudflare is in the middle and could in principle read it. `tailscale` is encrypted between your devices.
 
-**names.** the site keeps a name's public key, its current tunnel address, and a salted hash of the name's password. anyone who knows a name can look up the address and key, and then meets your password. five wrong name passwords lock claiming for 15 minutes. your sign-in password goes from the page to your computer and not to the site, but you do trust the site to serve an honest page. if you'd rather not, use the direct address.
+**names.** the site keeps a name's public key, its current tunnel address, and a salted hash of the name's password. that password is not the one you type: your computer makes it from yours and the name with a slow hash (scrypt), so the site never sees yours. only guessing could find it, one slow try at a time, which is another reason for a long one. anyone who knows a name can look up the address and key, and then meets your password. five wrong passwords stop a name from being moved for 15 minutes. your sign-in password goes from the page to your computer and not to the site, but you do trust the site to serve an honest page. if you'd rather not, use the direct address.
 
 **web tabs** are other people's pages in frames: they can't see osmium or your other tabs. local html files are shut in further, and can't even see each other.
 
 **agents** can run commands as you. `ask` is the careful setting. `bypass` is for when you are fine with anything they do.
 
-**in plain files:** chats are saved as readable text, and `~/.osm/remote.json` holds the cloudflare token and the key to your name. they are as safe as your home folder is.
+**in plain files:** chats are saved as readable text, and `~/.osm/remote.json` holds the cloudflare token and the key to your name. other users of the computer can't read that one; the rest is as safe as your home folder is.
 
 ## where files are kept
 
@@ -821,11 +815,11 @@ each request first sets aside the most it could cost, and corrects that when the
 
 **no errors or suggestions in a c file.** install clangd and make sure it is on your PATH. for other languages, look in the log for `could not start`.
 
-**my phone can't find my pc.** check that remote is on with `osm remote`. a quick tunnel's address changes when it restarts; claim a name, or scan the new code.
+**my phone can't find my pc.** check that remote is on with `osm remote`. a quick tunnel's address changes when it restarts; register a name, or scan the new code.
 
 **"versions differ" on the page of a name.** the site and your osmium are from different times. follow the link it shows, or update.
 
-**too many wrong passwords.** wait half a minute and try again. if you forgot it, set a new one with `osm remote password`.
+**too many wrong passwords.** wait half a minute and try again. if you forgot it, set a new one with `osm remote register`, with your name if you have one.
 
 **on linux the window doesn't open.** from source, run `sh platform/linux/build.sh` in osmium's folder. otherwise run the install command again. both say what is missing.
 

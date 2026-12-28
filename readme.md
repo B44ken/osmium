@@ -67,8 +67,8 @@ agents can start and message each other, whatever model they run. just ask: `sta
 ## from your phone
 
 ```bash
-osm remote password # set one, or press enter to be given one
-osm remote on       # prints the address and a qr code
+osm remote on            # asks for a password, then prints the address and a qr code
+osm remote register NAME # for an address that stays: osm.boratto.ca/remote/NAME
 ```
 
 whoever has the password can do what you can on your computer, so make it a long one. [more on remote access](docs/about.md#remote-access)

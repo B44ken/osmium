@@ -5,23 +5,18 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { load } from '../config'
 import { app, buildApp, log, osm } from '../paths'
-import type { ConnectWindow, Registry } from './open'
+import type { Registry } from './open'
 
 // the window of platform/linux, else a chromium's app window, else the default browser
-export function openLinux(page: string, address?: string, keep = false): ConnectWindow | undefined {
+export function openLinux(page: string, address?: string) {
     const { open, width, height } = load().window
-    const run = (command: string[], wait = false) => {
-        const proc = Bun.spawn(command, { detached: !wait, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
-        if (wait) return { exited: proc.exited }
-        proc.unref()
-        return undefined
-    }
-    const say = () => void console.log(`open ${page} in a browser`)
+    const run = (command: string[]) => Bun.spawn(command, { detached: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).unref()
+    const say = () => console.log(`open ${page} in a browser`)
     if (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) return say()
     if (open !== 'browser') {
         // says what to install when the libraries are missing
         if (buildApp && !existsSync(app)) spawnSync(buildApp[0]!, buildApp.slice(1), { stdio: 'inherit' })
-        if (existsSync(app)) return run(address ? [app, '--url', address, String(width), String(height)] : [app], keep)
+        if (existsSync(app)) return run(address ? [app, '--url', address, String(width), String(height)] : [app])
         const chromium = ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable', 'microsoft-edge', 'microsoft-edge-stable']
             .map(name => Bun.which(name)).find(Boolean)
         if (chromium) {
