@@ -1,7 +1,7 @@
 // runs the tunnel that puts the door on the internet, and learns its address.
 import { existsSync, readlinkSync } from 'node:fs'
 import { mkdir, rename, rm, chmod } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { devNull, homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { readStore, updateStore } from './password'
 
@@ -309,7 +309,8 @@ export function makeTunnel(options: TunnelOptions): Tunnel {
                 let cmd: string, args: string[], extra: Record<string, string> = {}
                 if (kind === 'quick') {
                     cmd = await cloudflaredPath()
-                    args = ['tunnel', '--no-autoupdate', '--url', doorUrl]
+                    // the rules in the user's own ~/.cloudflared/config.yml would win over --url
+                    args = ['--config', devNull, 'tunnel', '--no-autoupdate', '--url', doorUrl]
                     state.address = null
                 } else {
                     const token = options.token ?? readStore(home).token ?? ''
