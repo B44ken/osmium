@@ -7,46 +7,34 @@
 <meta name=description content="one quiet window for terminals, editors, web pages and coding agents.">
 <link rel=icon href=/icon.png>
 <style>
-/* colours, type and radii are the app's own, from core/client/shell/style.css */
-:root { color-scheme: dark; font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; color: #ffffffd9; background: #1d2126; }
-* { box-sizing: border-box; }
+:root { background: #1d2126; }
 /* the photo is as tall as the page and scrolls. the rest stays put, so the photo passes behind the glass */
-body { position: relative; min-height: 150vh; margin: 0; }
+body { position: relative; min-height: 150vh; }
 .photo, .shade { position: absolute; inset: 0; width: 100%; height: 100%; }
 .photo { object-fit: cover; }
 .shade { background: #0e121830; }
-main { position: sticky; top: 0; display: grid; grid-template-columns: 424px minmax(0, 900px); gap: 14px; align-content: center; justify-content: center; min-height: 100vh; padding: 40px; }
-/* osmium's window, in css. the page inside it is a capture with its clear background kept */
+main { position: sticky; top: 0; display: grid; grid-template-columns: minmax(0, 1000px); gap: 14px; align-content: center; justify-content: center; min-height: 100vh; padding: 40px; }
+/* osmium's window, in css. the page inside it is clear */
 .glass { border-radius: 13px; background: linear-gradient(#1f1f217a, #212123bf 55%, #232325f0) border-box; -webkit-backdrop-filter: blur(40px) saturate(1.7) brightness(.85); backdrop-filter: blur(40px) saturate(1.7) brightness(.85); box-shadow: 0 24px 64px #00000059; }
-.words { display: flex; flex-direction: column; padding: 8px; border: 1px solid #ffffff29; }
-.words > :not(.command) { margin: 0; padding-inline: 16px; }
-.words h1 { padding-top: 18px; font-size: 32px; line-height: 1.1; font-weight: 600; letter-spacing: -.02em; color: white; }
-.words > .what { margin-top: 12px; font-size: 17px; line-height: 1.5; color: white; }
-.words > :is(.hint, .small) { margin-top: 4px; font-size: 12.5px; }
-.words > .hint { margin: 12px 0 auto; padding-bottom: 24px; visibility: hidden; }
-main:has(.live) .hint { visibility: visible; }
-.command { display: flex; align-items: center; gap: 8px; margin-top: 20px; padding: 8px 8px 8px 12px; border-radius: 5px; background: #ffffff17; }
-code { flex: 1; min-width: 0; font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; color: white; white-space: nowrap; }
-button { flex-shrink: 0; min-width: 58px; padding: 5px 8px; font: inherit; font-size: 13px; line-height: 18px; color: white; border: 0; border-radius: 6px; background: #ffffff26; cursor: pointer; }
-button:hover { background: #ffffff40; }
-a { color: white; text-underline-offset: 3px; text-decoration-color: #ffffff73; }
-a:hover { text-decoration-color: white; }
-:is(a, button):focus-visible { outline: 2px solid #8ab4ff; outline-offset: 2px; border-radius: 6px; }
-.window { position: relative; overflow: hidden; }
-.window :is(picture, img) { display: block; width: 100%; height: auto; }
-/* the live one is laid out at the size the picture was taken at, and scaled to lie exactly over it */
-.window iframe { position: absolute; top: 0; left: 0; width: 800px; height: 500px; border: 0; opacity: 0; transform-origin: 0 0; }
+/* the text sits where the web tab will be, 6px in, so nothing moves when osmium takes over */
+.window { position: relative; height: min(620px, 100vh - 80px); min-height: 440px; padding: 6px; overflow: hidden; }
+.window::after { content: ""; position: absolute; inset: 0; border-radius: 12px; box-shadow: inset 0 0 0 1px #ffffff29; pointer-events: none; }
+.window .about { height: 100%; min-height: 0; }
+.window iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; opacity: 0; }
 .window.live iframe { opacity: 1; }
-.window.live img { visibility: hidden; }
+.window.live :is(.about, .about *), .window.live::after { visibility: hidden; }
+/* phones and tablets get a picture of a chat instead of the live window */
+.picture { overflow: hidden; }
+.picture :is(picture, img) { display: block; width: 100%; height: auto; }
+@media (min-width: 481px) and (pointer: fine) { .picture { display: none; } }
 /* too small to hold it all at once: now the photo stays put and the glass scrolls over it */
-@media (max-width: 1064px), (max-height: 600px) {
+@media (max-width: 480px), (pointer: coarse), (max-height: 520px) {
     body { min-height: 0; }
     .photo, .shade { position: fixed; height: 100lvh; }
     main { position: relative; padding-bottom: 30vh; }
 }
-@media (max-width: 1064px) { main { grid-template-columns: minmax(0, 640px); } }
-@media (max-width: 480px), (pointer: coarse) { .words > .hint { height: 24px; margin: 0; padding: 0; } }
-@media (max-width: 480px) { main { gap: 12px; padding: 12px 12px 30vh; } code { font-size: 11px; white-space: normal; } .command { gap: 4px; padding-left: 10px; } button { padding: 11px 8px; } }
+@media (max-width: 480px), (pointer: coarse) { .window { height: auto; min-height: 0; } }
+@media (max-width: 480px) { main { gap: 12px; padding: 12px 12px 30vh; } }
 @media (prefers-reduced-transparency: reduce) { .glass { background: #232325; } }
 </style>
 <body>
@@ -55,45 +43,27 @@ a:hover { text-decoration-color: white; }
     srcset="https://images.unsplash.com/photo-1620015092538-e33c665fc181?auto=format&amp;q=60&amp;w=1000 1000w, https://images.unsplash.com/photo-1620015092538-e33c665fc181?auto=format&amp;q=60&amp;w=1600 1600w, https://images.unsplash.com/photo-1620015092538-e33c665fc181?auto=format&amp;q=60&amp;w=2400 2400w, https://images.unsplash.com/photo-1620015092538-e33c665fc181?auto=format&amp;q=60&amp;w=3200 3200w" src="https://images.unsplash.com/photo-1620015092538-e33c665fc181?auto=format&amp;q=60&amp;w=1600" referrerpolicy=no-referrer alt="" onerror=this.remove()>
 <div class=shade></div>
 <main>
-<div class="words glass">
-<h1>osmium</h1>
-<p class=what>one quiet window for your terminals, files, web pages and coding agents.</p>
-<p class=hint>that window is live. click in it, then hold <span>opt</span> for its tabs.</p>
-<p class=small>apple silicon mac, macos&nbsp;26 or newer. linux, windows soon.</p>
-<p class=small>agents use your claude, chatgpt or opencode account. <a href=https://github.com/B44ken/osmium>github</a></p>
-<div class=command><code>curl -fsSL osm.boratto.ca/install | bash</code><button hidden>copy</button></div>
-</div>
-<div class="window glass"><picture><source media="(max-width: 480px)" srcset=/osmium-phone.webp width=732 height=1120><img src=/osmium.webp width=1800 height=1125 alt="a chat in osmium. asked to fix a bug, an agent starts two more, one for the fix and one for a test. they message it when they are done, and it says what changed."></picture></div>
+<div class="window glass"><!-- about.html --></div>
+<div class="picture glass"><picture><source media="(max-width: 480px)" srcset=/osmium-phone.webp width=732 height=1120><img src=/osmium.webp width=1800 height=1125 alt="a chat in osmium. asked to fix a bug, an agent starts two more, one for the fix and one for a test. they message it when they are done, and it says what changed."></picture></div>
 </main>
 <script>
-const button = document.querySelector('button'), code = button.previousElementSibling
-button.hidden = false
-button.setAttribute('aria-live', 'polite')
-button.onclick = async () => {
-    try { await navigator.clipboard.writeText(code.textContent); button.textContent = 'copied' }
-    catch { getSelection().selectAllChildren(code); button.textContent = 'selected' } // no clipboard here, so it is one key away
-    setTimeout(() => button.textContent = 'copy', 1500)
-}
-// the picture becomes osmium itself, on a pretend computer (site/demo.ts). phones and tablets keep the picture
+// the text becomes osmium itself, with that text in a web tab, on a pretend computer (site/demo.ts)
 if (matchMedia('(min-width: 481px) and (pointer: fine)').matches) addEventListener('load', () => setTimeout(() => {
     const pane = document.querySelector('.window'), live = document.createElement('iframe')
-    live.src = `/demo/${location.search}` // numbered when it is inside itself (site/demo.ts)
+    live.src = '/demo/'
     live.title = 'osmium, live demo'
     live.inert = true
-    // osmium focuses its message box as it starts. here the focus stays where it was until the visitor moves it
+    // osmium focuses its tab as it starts. here the focus stays where it was until the visitor moves it
     let held = document.activeElement
     const hold = () => { live.blur(); focus(); held.focus({ preventScroll: true }) }
     document.addEventListener('focusin', event => { if (event.target !== live) held = event.target })
     addEventListener('blur', hold)
-    new ResizeObserver(() => { live.style.transform = `scale(${pane.clientWidth / 800})` }).observe(pane)
     addEventListener('message', event => {
         if (event.source !== live.contentWindow || event.data !== 'painted') return
         hold()
         pane.classList.add('live')
-        live.contentWindow.postMessage('shown', location.origin)
         setTimeout(() => { hold(); removeEventListener('blur', hold); live.inert = false }, 300)
     })
-    if (!/Mac/.test(navigator.platform)) document.querySelector('.hint span').textContent = 'alt' // as the client decides it
     pane.append(live)
 }, 200))
 </script>

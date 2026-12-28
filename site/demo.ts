@@ -219,26 +219,24 @@ const terminal = (at: URLSearchParams) => new Socket(socket => {
 // the window
 let page: Socket | undefined
 const tell = (message: ShellMessage) => page?.say(JSON.stringify(message))
+const about: Saved = { id: 'about', type: 'web', path: `${location.origin}/about`, at: 0, label: 'about' }
 const term: Saved = { id: 'term', type: 'term', path: PROJECT, at: 1 }
-// this very page, with osmium in it, with this page in it. each is numbered, because browsers won't nest one address in itself for long
-const self: Saved = { id: 'page', type: 'web', path: `${location.origin}/?${(Number(location.search.slice(1)) || 0) + 1}`, at: 2, label: location.host }
-// it loads only once its tab is open, or it would never stop
-let opened = () => {}
-const open = new Promise<void>(resolve => { opened = resolve })
+let watch = () => {}
+const watched = new Promise<void>(resolve => { watch = resolve })
 const events = () => new Socket(socket => {
     page = socket
     socket.heard = text => {
         const { save, family } = JSON.parse(text) as ShellRequest
         // with its last tab closed the window is empty, which looks broken here
         if (save && !save.tabs.length) tell({ type: 'term', path: PROJECT, id: crypto.randomUUID() })
-        if (save?.tabs.some(tab => tab.id === save.current && tab.type === 'web')) opened()
+        if (save?.current === 'lark') watch()
         const chat = family && chats.get(family)
         if (!chat) return
         const above: Saved[] = []
         for (let up = chat.parent && chats.get(chat.parent); up; up = up.parent && chats.get(up.parent)) above.unshift(up.saved)
         tell({ id: chat.id, parent: chat.parent, above, family: [...chats.values()].filter(other => other.parent === chat.id).map(other => other.saved) })
     }
-    tell({ window: 'demo', layout: { current: 'lark', folded: [], tabs: [term, self, ...[...chats.values()].map(chat => chat.saved)] }, places: {}, running: [...chats.keys()] })
+    tell({ window: 'demo', layout: { current: 'about', folded: [], tabs: [about, term, ...[...chats.values()].map(chat => chat.saved)] }, places: {}, running: [...chats.keys()] })
 })
 
 // answers the editor's language client, so it doesn't wait for one
@@ -270,11 +268,7 @@ async function answer(path: string, init?: RequestInit): Promise<unknown> {
             chat?.show()
             return {}
         }
-        case '/framable': { // this page may show no site but its own (_headers)
-            const ok = new URL(JSON.parse(String(init?.body)).url).origin === location.origin
-            if (ok) await open
-            return { ok }
-        }
+        case '/framable': return { ok: new URL(JSON.parse(String(init?.body)).url).origin === location.origin } // it may show no other site (_headers)
         case '/quit': sessionStorage.quit = '1'; location.reload(); return null
         case '/usage': return {}
         default: return null
@@ -302,13 +296,10 @@ delete sessionStorage.quit
 delete sessionStorage.window
 if (still) finish()
 await import(['/app', 'shell.js'].join('/')) // built apart, as in pc.ts, and only now that it has something to talk to
-// the homepage shows this in place of its picture once there is something to see, and then the turn begins
-const seen = () => document.querySelector<HTMLIFrameElement>('.view.active iframe')?.contentDocument?.querySelector('.row')
+// the homepage shows this in place of its text once that text is here too
+const seen = () => document.querySelector<HTMLIFrameElement>('.view.active iframe')?.contentDocument?.querySelector('.about')
 while (!seen()) await new Promise(requestAnimationFrame)
 await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame)
-if (parent !== window) {
-    const shown = new Promise<void>(resolve => addEventListener('message', event => { if (event.source === parent && event.data === 'shown') resolve() }))
-    parent.postMessage('painted', location.origin)
-    if (!still) await shown
-}
-if (!still) await play()
+if (parent !== window) parent.postMessage('painted', location.origin)
+// the turn begins when its chat is first opened
+if (!still) { await watched; await play() }

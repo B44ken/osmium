@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang=en>
+<meta charset=utf-8>
+<title>about osmium</title>
+<meta name=viewport content="width=device-width, initial-scale=1">
+<link rel=icon href=/icon.png>
+<!-- what the web tab in the homepage's osmium shows. build.ts also puts everything from here on in the homepage itself, for until that runs -->
+<style>
+/* colours, type and radii are the app's own, from core/client/shell/style.css */
+:root { color-scheme: dark; font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; color: #ffffffd9; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+.about { display: flex; flex-direction: column; justify-content: center; width: 100%; max-width: 580px; min-height: 100vh; margin: auto; padding: 24px; }
+.about > * { margin: 0; }
+.about h1 { font-size: 44px; line-height: 1.1; font-weight: 600; letter-spacing: -.025em; color: white; }
+.about .what { margin-top: 14px; font-size: 19px; line-height: 1.5; color: white; text-wrap: balance; }
+.about .command { display: flex; align-items: center; gap: 8px; margin: 28px 0 20px; padding: 8px 8px 8px 14px; border-radius: 6px; background: #ffffff17; }
+.about code { flex: 1; min-width: 0; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; color: white; }
+.about button { flex-shrink: 0; min-width: 64px; padding: 5px 8px; font: inherit; font-size: 13px; line-height: 18px; color: white; border: 0; border-radius: 6px; background: #ffffff26; cursor: pointer; }
+.about button:hover { background: #ffffff40; }
+.about .small { font-size: 13px; line-height: 1.7; }
+.about .hint { margin-top: 28px; visibility: hidden; }
+.about.inside .hint { visibility: visible; }
+.about a { color: white; text-underline-offset: 3px; text-decoration-color: #ffffff73; }
+.about a:hover { text-decoration-color: white; }
+.about :is(a, button):focus-visible { outline: 2px solid #8ab4ff; outline-offset: 2px; border-radius: 6px; }
+@media (max-width: 480px) { .about { padding: 20px 14px; } .about h1 { font-size: 36px; } .about .what { font-size: 17px; } .about code { font-size: 11px; } .about .command { padding-left: 10px; } .about button { padding: 11px 8px; } }
+@media (max-width: 480px), (pointer: coarse) { .about .hint { display: none; } }
+</style>
+<article class=about>
+<h1>osmium</h1>
+<p class=what>one quiet window for your terminals, files, web pages and coding agents.</p>
+<div class=command><code>curl -fsSL osm.boratto.ca/install | bash</code><button hidden>copy</button></div>
+<p class=small>apple silicon mac, macos&nbsp;26 or newer. linux, windows soon.</p>
+<p class=small>agents use your claude, chatgpt or opencode account. <a href=https://github.com/B44ken/osmium target=_blank rel=noopener>github</a></p>
+<p class="small hint">this is a web tab in osmium. click here and hold <span>opt</span> for the others.</p>
+</article>
+<script>{
+    const about = document.querySelector('.about'), button = about.querySelector('button'), code = about.querySelector('code')
+    about.classList.toggle('inside', self !== top)
+    if (!/Mac/.test(navigator.platform)) about.querySelector('.hint span').textContent = 'alt' // as the client decides it
+    button.hidden = false
+    button.setAttribute('aria-live', 'polite')
+    button.onclick = async () => {
+        try { await navigator.clipboard.writeText(code.textContent); button.textContent = 'copied' }
+        catch { getSelection().selectAllChildren(code); button.textContent = 'selected' } // no clipboard here, so it is one key away
+        setTimeout(() => button.textContent = 'copy', 1500)
+    }
+}</script>
