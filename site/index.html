@@ -61,25 +61,16 @@ body:has(#mac:checked) :is(.linux, .windows):not(.mac), body:has(#linux:checked)
 <div class=command><code>curl -fsSL osm.boratto.ca/install | bash</code><button hidden>copy</button></div>
 <p>paste it into terminal. it downloads the code to <code>~/.local/share/osmium</code>, builds the app into <code>~/Applications</code> and adds the <code>osm</code> command. run it again to update. <a href=/install>read the script</a></p>
 </div>
-<p class=linux>osmium for linux is being built, and isn't ready yet. it will install with the same command as on a mac.</p>
-<div class=windows>
-<div class=command><code>irm osm.boratto.ca/install.ps1 | iex</code><button hidden>copy</button></div>
-<p>paste it into powershell. it downloads the code to <code>%LOCALAPPDATA%\osmium</code>, builds the app, and adds it to the start menu and the <code>osm</code> command to your path. run it again to update. <a href=/install.ps1>read the script</a></p>
-</div>
+<p class=linux>coming soon. it is still being built for linux.</p>
+<p class=windows>coming soon. it is still being tested on windows.</p>
 </section>
 
-<section class="mac windows" aria-labelledby=needs>
+<section class=mac aria-labelledby=needs>
 <h2 id=needs>you need</h2>
-<ul class=mac>
+<ul>
 <li>macos 26 or newer</li>
 <li>apple's command line tools: <code>xcode-select --install</code></li>
 <li><a href=https://nodejs.org>node</a> 22 or newer</li>
-<li>about 1.5 gb of space</li>
-</ul>
-<ul class=windows>
-<li>windows 10 or 11, 64-bit</li>
-<li>git: <code>winget install Git.Git</code></li>
-<li>node 22 or newer: <code>winget install OpenJS.NodeJS.LTS</code></li>
 <li>about 1.5 gb of space</li>
 </ul>
 <p>it also runs on <a href=https://bun.sh>bun</a>, which is installed for you if you don't have it.</p>

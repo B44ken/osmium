@@ -12,15 +12,11 @@ on a mac, in terminal:
 curl -fsSL osm.boratto.ca/install | bash
 ```
 
-on windows, in powershell:
+you need macos 26 or newer, apple's command line tools (`xcode-select --install`) and node 22 or newer. [bun](https://bun.sh) is installed for you if you don't have it.
 
-```powershell
-irm osm.boratto.ca/install.ps1 | iex
-```
+the code goes to `~/.local/share/osmium`; set `OSM_DIR` to put it somewhere else. run the same command again to update.
 
-you need node 22 or newer, and macos 26 with apple's command line tools (`xcode-select --install`) or 64-bit windows 10 or 11 with git. [bun](https://bun.sh) is installed for you if you don't have it.
-
-the code goes to `~/.local/share/osmium`, or `%LOCALAPPDATA%\osmium` on windows; set `OSM_DIR` to put it somewhere else. run the same command again to update.
+windows and linux are coming soon.
 
 ## use it
 **non-obivous shortcuts**
