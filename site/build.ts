@@ -20,22 +20,6 @@ const zlib: import('bun').BunPlugin = { name: 'zlib', setup(build) {
 } }
 const bash = await Bun.build({ entrypoints: [`${import.meta.dir}/demo-bash.ts`], target: 'browser', minify: true, plugins: [zlib] })
 await Bun.write(`${out}/app/bash.js`, bash.outputs[0]!)
-// its `bun`: the whole page is one script, since a frame with no origin of its own may fetch none
-const runner = await Bun.build({ entrypoints: [`${import.meta.dir}/demo-bun.ts`], target: 'browser', minify: true })
-await Bun.write(`${out}/sandbox/index.html`, `<!doctype html><meta charset=utf-8>
-<meta http-equiv=Content-Security-Policy content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:">
-<script>
-const code = ${JSON.stringify(await runner.outputs[0]!.text()).replaceAll('<', '\\u003c')}
-addEventListener('message', ({ source, data }) => {
-    // only ever with an origin that is nobody's
-    if (source !== parent || self.origin !== 'null') return
-    const worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
-    worker.onmessage = event => parent.postMessage(event.data, '*')
-    worker.onerror = event => parent.postMessage({ err: event.message + '\\n', code: 1 }, '*')
-    worker.postMessage(data)
-})
-parent.postMessage('ready', '*')
-</script>`)
 
 const agent = await Bun.file(`${core}/client/agent/index.html`).text()
 // the demo has the same pages under its own path, where _headers lets them reach nothing

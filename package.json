@@ -26,7 +26,6 @@
   "devDependencies": {
     "@types/bun": "^1.4.2",
     "pyright": "^1.1.410",
-    "sucrase": "3.35.1",
     "typescript": "^6.0.3",
     "typescript-language-server": "^5.3.0"
   },
