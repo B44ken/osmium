@@ -1,8 +1,8 @@
-// the sidebar's usage bars: claude's five-hour window and vercel's monthly pass
+// the sidebar's usage bars: claude's five-hour window
 import type { UsageValues } from '../../types'
 
-const order = ['claude', 'vercel'] as const
-const labels: Record<keyof UsageValues, string> = { claude: 'claude 5h', vercel: 'vercel monthly' }
+const order = ['claude'] as const
+const labels: Record<keyof UsageValues, string> = { claude: 'claude 5h' }
 const DAY = 24 * 60 * 60 * 1000
 
 export const percentText = (percent: number) => percent > 0 && percent < 1 ? '<1%' : `${Math.round(Math.max(0, percent))}%`

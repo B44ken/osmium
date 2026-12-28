@@ -36,7 +36,7 @@ export class Session {
 
     // wait is the minutes of quiet after which a looping agent is woken, 0 for never
     constructor(readonly id: string, readonly cwd: string, readonly chats: Chats, readonly name = 'agent', private wait = load().agent.loop, parent?: string,
-        private onUsage?: (usage: Usage) => void, private onTurn?: (session: Session) => void, private onSwitch?: (spec: string) => void, effort?: string) {
+        private onUsage?: (usage: Usage) => void, private onSwitch?: (spec: string) => void, effort?: string) {
         this.state = { id, name, title: '', cwd, spec: '', rows: [], buttonState: 'send', ask: null, askq: null, unseen: false, loop: false, models: null, queued: [], plan: [], context: null, commands: [] }
         this.parent = parent
         this.effort = effort
@@ -270,7 +270,6 @@ export class Session {
                 if (event.error) this.row('error', event.message ?? 'turn failed')
                 this.save()
                 this.deliver()
-                this.onTurn?.(this)
                 break
             }
         }

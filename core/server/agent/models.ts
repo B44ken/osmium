@@ -5,7 +5,6 @@ import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import type { ModelGroup } from "../../types"
 import { atomicWrite } from "../files"
-import { readKey } from "../usage"
 
 const CATALOG = "https://ai-gateway.vercel.sh/v1/models"
 const DAY = 24 * 60 * 60_000
@@ -15,7 +14,6 @@ const VERCEL = "opencode/vercel/"
 export type Options = {
     home?: string
     ids?: string[] | (() => string[])
-    env?: Record<string, string | undefined>
     fetch?: (input: string, init?: any) => Promise<{ ok: boolean, status: number, json(): Promise<any> }>
     now?: () => number
 }
@@ -59,7 +57,6 @@ export class Models {
     private fetching?: Promise<void>
     private home: string
     private listIds: () => string[]
-    private env: Record<string, string | undefined>
     private get: NonNullable<Options["fetch"]>
     private now: () => number
     private file: string
@@ -68,7 +65,6 @@ export class Models {
         this.home = options.home ?? homedir()
         const ids = options.ids
         this.listIds = typeof ids === "function" ? ids : () => ids ?? []
-        this.env = options.env ?? process.env
         this.get = options.fetch ?? ((input, init) => fetch(input, init))
         this.now = options.now ?? (() => Date.now())
         this.file = join(this.home, ".osm", "models.json")
@@ -80,14 +76,10 @@ export class Models {
         } catch {}
     }
 
-    private key() { return !!readKey(this.home, this.env) }
-
     groups(): { groups: ModelGroup[] } {
         const groups = new Map<string, { id: string, spec: string, name: string }[]>()
         for (const spec of this.listIds()) {
             const vercel = spec.startsWith(VERCEL)
-            // opencode cannot run these without the key either
-            if (vercel && !this.key()) continue
             const id = vercel ? spec.slice(VERCEL.length) : spec
             const group = vercel ? "token pass" : spec.split("/")[0]!
             groups.set(group, [...groups.get(group) ?? [], { id, spec, name: vercel && this.names[id] || human(id) }])

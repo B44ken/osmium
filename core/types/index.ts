@@ -38,7 +38,7 @@ export type Effort = { current: string; list: { value: string; name: string }[] 
 export type Models = { current: string; list: { value: string; name: string }[]; effort?: Effort }
 export type ModelGroup = { name: string; models: { spec: string; name: string }[] }
 export type UsageValue = { percent: number; resets: number; at: number }
-export type UsageValues = { claude?: UsageValue; vercel?: UsageValue }
+export type UsageValues = { claude?: UsageValue }
 
 export type Saved = { id: string; type: "term" | "edit" | "web" | "agent"; path: string; at: number; parent?: string; label?: string; name?: string; spec?: string }
 export type Layout = { current?: string; folded: string[]; tabs: Saved[] }

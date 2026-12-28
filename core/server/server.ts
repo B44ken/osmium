@@ -27,8 +27,7 @@ const saved = new Tabs(join(homedir(), '.osm', port === 7222 ? 'tabs.json' : `ta
 const term = termSocket(saved)
 const pages = new Set<any>()
 const tell = (page: any, message: ShellMessage) => page.send(JSON.stringify(message))
-const usage = new Usage({ pages: () => pages.size, send: message => { for (const page of pages) tell(page, message) } })
-usage.start()
+const usage = new Usage({ send: message => { for (const page of pages) tell(page, message) } })
 let queued: ShellMessage[] = []
 let quitting = false, stopping = false
 // with remote on, quitting closes everything and the supervisor starts a fresh server with no window, so this pc
@@ -263,7 +262,6 @@ const app = serveAgent({ port, extend,
     onSession: watch,
     usage: () => usage.snapshot(),
     onUsage: event => usage.record('claude', event.percent, event.resets),
-    onTurn: session => { if (/^opencode(\/|$)/.test(session.spec)) usage.turn() },
     // show agents that other agents start, without pulling the user away from their tab
     onSpawn: (session, parent, sender?: { id?: string }) => {
         const tab = { type: 'agent' as const, id: session.id, path: session.cwd, parent: parent?.id, name: session.name, spec: session.spec || undefined }

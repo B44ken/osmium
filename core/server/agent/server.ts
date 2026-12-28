@@ -20,7 +20,7 @@ export type Extend = (request: Request, url: URL, server: Bun.Server<any>) => Pr
 export const busy = (session: Session) => session.status !== 'exited'
     && (session.status === 'working' || session.state.loop || session.state.queued.length > 0 || !!session.state.ask || !!session.state.askq)
 
-export function serveAgent({ port, extend, home = homedir(), launch = launchAgent, onSpawn, onUsage, onTurn, onSession, loop, usage }: { port: number; extend: Extend; home?: string; launch?: typeof launchAgent; onSpawn?: (session: Session, parent?: { id: string }, sender?: { id: string }) => void; onUsage?: (usage: Usage) => void; onTurn?: (session: Session) => void; onSession?: (session: Session) => void; loop?: number; usage?: () => unknown }) {
+export function serveAgent({ port, extend, home = homedir(), launch = launchAgent, onSpawn, onUsage, onSession, loop, usage }: { port: number; extend: Extend; home?: string; launch?: typeof launchAgent; onSpawn?: (session: Session, parent?: { id: string }, sender?: { id: string }) => void; onUsage?: (usage: Usage) => void; onSession?: (session: Session) => void; loop?: number; usage?: () => unknown }) {
     const chats = new Chats(home)
     const modelList = new Models({ home, ids: () => load().agent.models ?? [] })
     const sessions = new Map<string, Promise<Session>>(), names = new Map<string, string>()
@@ -50,7 +50,7 @@ export function serveAgent({ port, extend, home = homedir(), launch = launchAgen
             for (const chat of await chats.agents(Date.now() - 7 * 24 * 60 * 60 * 1000)) taken.add(chat.name!)
             const name = saved?.name ?? names.get(id) ?? nameFor(id, taken)
             names.set(id, name)
-            const session: Session = new Session(id, cwd, chats, name, loop, parent ?? saved?.parent, onUsage, onTurn, next => {
+            const session: Session = new Session(id, cwd, chats, name, loop, parent ?? saved?.parent, onUsage, next => {
                 const clients = [...session.clients]
                 session.clients.clear()
                 void create(id, cwd, next, session.parent, session).then(fresh => {
