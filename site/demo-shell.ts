@@ -3,15 +3,18 @@ import type { Bash, IFileSystem } from 'just-bash/browser'
 import type { Entry } from '../core/types'
 import { files } from './demo-files'
 
-export const HOME = '/demo', PROJECT = `${HOME}/feeds`
+export const HOME = '/demo', PROJECT = `${HOME}/feeds`, SOURCE = `${HOME}/osmium`
 // what `osm` opens, which demo.ts shows as tabs
 export const tabs = { open(_type: 'agent' | 'term' | 'edit', _path: string) {} }
 type Result = { stdout: string; stderr: string; code: number }
 
 // built apart (build.ts) and fetched at the first use, so the page doesn't wait for it
 let loading: Promise<{ bash: Bash; fs: IFileSystem }> | undefined
-const load = () => loading ??= (import(['/app', 'bash.js'].join('/')) as Promise<typeof import('just-bash/browser')>).then(({ Bash, InMemoryFs, defineCommand, getCommandNames }) => {
-    const fs = new InMemoryFs(Object.fromEntries(Object.entries(files).map(([name, text]) => [`${PROJECT}/${name}`, text])))
+const load = () => loading ??= Promise.all([import(['/app', 'bash.js'].join('/')) as Promise<typeof import('just-bash/browser')>,
+    fetch('/app/source.json').then(r => r.json() as Promise<typeof files>).catch(() => ({})), // the shell works without it too
+]).then(([{ Bash, InMemoryFs, defineCommand, getCommandNames }, source]) => {
+    const at = (dir: string, files: Record<string, string>) => Object.entries(files).map(([name, text]) => [`${dir}/${name}`, text])
+    const fs = new InMemoryFs(Object.fromEntries([...at(PROJECT, files), ...at(SOURCE, source)]))
     fs.mkdirSync('/tmp')
     const osm = defineCommand('osm', async ([type, ...paths], { cwd }) => {
         if (type === 'agent' || type === 'term') tabs.open(type, cwd)

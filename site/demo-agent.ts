@@ -115,7 +115,7 @@ async function use(name: string, input: Record<string, string>, chat: Worker, si
     }
     throw new Error(`there is no tool named ${name}`)
 }
-const line = (name: string, { command, path }: Record<string, string>) => `[${name}] ${command ?? path ?? ''}`.replace(/\s+/g, ' ').slice(0, 500)
+export const line = (name: string, { command, path }: Record<string, string>) => `[${name}] ${command ?? path ?? ''}`.replace(/\s+/g, ' ').slice(0, 500)
 const cut = (text: string) => text.length > OUTPUT ? `${text.slice(0, OUTPUT * .7)}\n(${text.length - OUTPUT} characters left out)\n${text.slice(-OUTPUT * .3)}` : text
 
 // one turn, until it has nothing left to run and nobody has said more

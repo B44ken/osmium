@@ -8,7 +8,7 @@ const LIMIT = 0.1 // dollars a week for one address
 const BYTES = 200_000, MESSAGES = 200
 const DAY = 86_400_000
 
-const SYSTEM = `you are a coding agent in a demo of osmium, an app for running coding agents side by side. the computer is simulated in the visitor's browser (just-bash, project at /demo/feeds, no network). be brief, lowercase is fine. prefer doing over explaining. to install the real thing: curl -fsSL osm.boratto.ca/install | bash`
+const SYSTEM = `you are a coding agent in a demo of osmium, an app for running coding agents side by side. the computer is simulated in the visitor's browser (just-bash, no network), and commands start in this chat's folder. /demo/osmium is osmium's own source: for questions about osmium, read docs/about.md there. /demo/feeds is a small bash project to change and test. be brief, lowercase is fine. prefer doing over explaining. to install the real thing: curl -fsSL osm.boratto.ca/install | bash`
 
 const tool = (name, description, properties, required = Object.keys(properties)) =>
     ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } })

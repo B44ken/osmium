@@ -21,6 +21,12 @@ const zlib: import('bun').BunPlugin = { name: 'zlib', setup(build) {
 const bash = await Bun.build({ entrypoints: [`${import.meta.dir}/demo-bash.ts`], target: 'browser', minify: true, plugins: [zlib] })
 await Bun.write(`${out}/app/bash.js`, bash.outputs[0]!)
 
+// osmium's own source, for ~/osmium there: the text files of the last commit, so nothing that isn't in git
+const git = (...args: string[]) => Bun.spawnSync(['git', '-C', resolve(core, '..'), ...args]).stdout.toString()
+const names = git('grep', '-Il', '--full-name', '-e', '', 'HEAD', '--', ':!bun.lock').trim().split('\n').map(line => line.replace('HEAD:', ''))
+if (names.length < 50) throw new Error('git did not list the source')
+await Bun.write(`${out}/app/source.json`, JSON.stringify(Object.fromEntries(names.map(name => [name, git('show', `HEAD:${name}`)]))))
+
 const agent = await Bun.file(`${core}/client/agent/index.html`).text()
 // the demo has the same pages under its own path, where _headers lets them reach only this site
 for (const at of ['app', 'demo']) {

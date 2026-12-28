@@ -2,8 +2,9 @@
 import './trust'
 import type { PC } from '../core/client/shell/pc'
 import type { Command, PastChat, Row, Saved, Settings, ShellMessage, ShellRequest, State, TermMessage, Update } from '../core/types'
-import { MODEL, quota, reply, type Message, type Worker } from './demo-agent'
-import { HOME, PROJECT, disk, tabs, terminal } from './demo-shell'
+import { MODEL, line, quota, reply, type Message, type Worker } from './demo-agent'
+import { HOME, PROJECT, SOURCE, disk, tabs, terminal } from './demo-shell'
+import recorded from './demo-chat.json'
 
 const settings: Settings = { home: HOME, mono: 'Menlo', size: 14, sizes: { term: 15, edit: 14, agent: 14 }, sidebar: { width: 250, slidedelay: .12, slideduration: .06 } }
 const NAME = 'DeepSeek V4.1 Flash'
@@ -114,6 +115,21 @@ class Chat implements Worker {
     close() { this.sockets.clear(); this.viewing = false; this.queued = []; this.abort?.abort() }
 }
 
+// the first chat has a real exchange in it, word for word, which costs nothing until the visitor goes on with it
+let first: Chat | undefined, length = 0
+function opening() {
+    if (first?.rows.length === length) return first // untouched, so there is no need for another
+    const chat = first = new Chat(undefined, SOURCE), calls = new Map<string, Row>()
+    for (const message of chat.messages = structuredClone(recorded) as Message[]) {
+        if (message.role === 'tool') Object.assign(calls.get(message.tool_call_id)!, { output: message.content, status: 'completed' })
+        else if (message.content) chat.add(message.role, message.content)
+        if (message.role === 'assistant') for (const { id, function: { name, arguments: args } } of message.tool_calls ?? []) calls.set(id, chat.add('tool', line(name, JSON.parse(args))))
+    }
+    chat.title = 'what is osmium?'
+    length = chat.rows.length
+    return chat
+}
+
 // a tab opened from the about page would start at home, and the project is what there is to see. `osm` means the folder it is in
 const placed = new Set<string>()
 const folder = (at: URLSearchParams) => { const cwd = at.get('cwd'); return !cwd || cwd === HOME && !placed.has(at.get('id')!) ? PROJECT : cwd }
@@ -154,12 +170,12 @@ const events = () => new Socket(socket => {
         if (looking) { waiting.get(looking)?.(); waiting.delete(looking) }
         if (save.tabs.length) return
         // the last tab was closed, so the first ones come back. `family` adds tabs as they were saved, but shows and loads none
-        const chat = new Chat().saved
+        const chat = opening().saved
         tell({ id: '', above: [], family: [about, term, chat] })
         tell({ type: about.type, path: about.path, id: about.id })
         tell({ ...chat, background: true })
     }
-    const chat = new Chat().saved
+    const chat = opening().saved
     tell({ window: 'demo', layout: { current: about.id, folded: [], tabs: [about, term, chat] }, places: {}, running: [chat.id] })
     quota.tell()
 })
