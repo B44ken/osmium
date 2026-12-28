@@ -57,11 +57,16 @@ static gboolean closing(GtkWindow *w, gpointer data) {
 }
 
 // a page of another site keeps its keys to itself, so alt's are played to the shell as well
-static void forward(guint keyval, guint code, GdkModifierType state, gboolean down) {
+static void forward(GtkEventControllerKey *controller, guint keyval, guint code, GdkModifierType state, gboolean down) {
     static const struct { guint code; const char *name; } keys[] = { // where the key is, not what the layout types
         {64, "AltLeft"}, {108, "AltRight"}, {28, "KeyT"}, {25, "KeyW"}, {27, "KeyR"}, {24, "KeyQ"}, {34, "BracketLeft"}, {35, "BracketRight"}, {21, "Equal"}, {20, "Minus"},
     };
+    static guint32 at[G_N_ELEMENTS(held)];
     if (code >= G_N_ELEMENTS(held)) return;
+    // webkit sends a press the page did not use round again: the same time, maybe after the release
+    guint32 time = gtk_event_controller_get_current_event_time(GTK_EVENT_CONTROLLER(controller));
+    if (down && time == at[code]) return;
+    if (down) at[code] = time;
     gboolean again = down && held[code];
     held[code] = down;
     const char *name = NULL;
@@ -80,8 +85,8 @@ static void forward(guint keyval, guint code, GdkModifierType state, gboolean do
         "})()", down ? "keydown" : "keyup", name, is_alt ? "Alt" : "", alt ? "true" : "false", again ? "true" : "false");
     webkit_web_view_evaluate_javascript(web, script, -1, NULL, NULL, NULL, NULL, NULL);
 }
-static gboolean pressed(GtkEventControllerKey *c, guint keyval, guint code, GdkModifierType state, gpointer data) { forward(keyval, code, state, TRUE); return FALSE; }
-static void released(GtkEventControllerKey *c, guint keyval, guint code, GdkModifierType state, gpointer data) { forward(keyval, code, state, FALSE); }
+static gboolean pressed(GtkEventControllerKey *c, guint keyval, guint code, GdkModifierType state, gpointer data) { forward(c, keyval, code, state, TRUE); return FALSE; }
+static void released(GtkEventControllerKey *c, guint keyval, guint code, GdkModifierType state, gpointer data) { forward(c, keyval, code, state, FALSE); }
 
 static void browse(const char *uri) {
     if (uri && (g_str_has_prefix(uri, "http://") || g_str_has_prefix(uri, "https://"))) g_app_info_launch_default_for_uri(uri, NULL, NULL);
