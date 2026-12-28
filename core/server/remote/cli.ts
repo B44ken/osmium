@@ -1,4 +1,4 @@
-// the `osm remote` commands, except connect
+// the `osm remote` commands
 import { homedir } from 'node:os'
 import { load } from '../../config'
 import {
@@ -366,7 +366,7 @@ async function remoteCommand(io: Resolved, args: string[]) {
         io.out(`remote is ${store.enabled ? 'on (server not running)' : 'off'} (${config.tunnel ?? 'quick'})`)
         return 0
     }
-    io.err('usage: osm remote [on|off|name|token|password|devices|connect]')
+    io.err('usage: osm remote [on|off|name|token|password|devices]')
     return 1
 }
 

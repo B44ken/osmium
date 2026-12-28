@@ -87,7 +87,7 @@ curl localhost:7222/agents -d '{"action":"end_loop","name":"luna"}'             
 
 ## always on
 
-the server needs no window, and starts again if it crashes. `osm server always on` also starts it at login, `osm server always off` undoes that, and `osm server always` says which it is. `osm server stop` stops everything, remote on or not.
+the server needs no window, and starts again if it crashes. `osm server always on` also starts it at login, `osm server always off` undoes that, and `osm server always` says which it is. `osm quit` stops everything, remote on or not.
 
 an agent at work gets a tab by itself in the window you have open, and in the one on your phone. after an update osmium restarts the next time you open it, but not while there is a window, a terminal or a busy agent.
 
@@ -138,7 +138,7 @@ pages of other sites keep their touches to themselves, so there the top bar is t
 
 ## from another computer
 
-`osm remote connect user@host` opens a window on the osmium there, through ssh. add `--port` if it isn't on 7222. `osm remote connect https://address` needs no ssh.
+`osm connect user@host` opens a window on the osmium there, through ssh. add `--port` if it isn't on 7222. `osm connect https://address` needs no ssh.
 
 your own tunnel works too:
 
