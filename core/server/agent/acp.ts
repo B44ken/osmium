@@ -12,8 +12,6 @@ const agents: Record<string, { package: string, modes: Record<string, string> }>
     claude: { package: 'claude-agent-acp', modes: { auto: 'auto', bypass: 'bypassPermissions', ask: 'default' } },
     codex: { package: 'codex-acp', modes: { auto: 'agent', bypass: 'agent-full-access', ask: 'read-only' } },
     opencode: { package: '', modes: { auto: 'build', bypass: 'build', ask: 'build' } },
-    // the official cli, on your own account (`freebuff login`). its session modes are its models, so it has no permission modes
-    freebuff: { package: '', modes: { auto: '', bypass: '', ask: '' } },
 }
 // opencode has no permission modes; its rules come from config instead
 const opencodeRules: Record<string, object> = { auto: {}, bypass: { permission: 'allow' }, ask: { permission: { edit: 'ask', bash: 'ask' } } }
@@ -141,14 +139,12 @@ export function promptContent(text: string, images: Picture[]) {
 export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, io) => {
     const [provider, ...rest] = spec.split('/'), model = rest.join('/')   // opencode's own model ids contain slashes
     const agent = agents[provider!]
-    if (!agent) throw new Error(`unsupported agent: ${provider}; use claude/model, codex/model, opencode/model or freebuff/model`)
+    if (!agent) throw new Error(`unsupported agent: ${provider}; use claude/model, codex/model or opencode/model`)
     const mode = agent.modes[config.permissions]
     if (mode === undefined) throw new Error('agent.permissions must be auto, ask, or bypass')
     if (!existsSync(cwd)) throw new Error(`no such directory: ${cwd}`)
-    if (provider === 'freebuff' && !Bun.which('freebuff')) throw new Error('freebuff not found; install a build with --acp (see github.com/CodebuffAI/freebuff) and run `freebuff login`')
     const folder = (name: string) => dirname(fileURLToPath(import.meta.resolve(`${name}/package.json`)))
     const command = provider === 'opencode' ? [join(folder('opencode-ai'), 'bin/opencode.exe'), 'acp']   // named .exe on every platform
-        : provider === 'freebuff' ? ['freebuff', '--acp']
         : ['node', join(folder(`@agentclientprotocol/${agent.package}`), 'dist/index.js')]
     const env = provider === 'opencode' ? { OPENCODE_CONFIG_CONTENT: JSON.stringify(opencodeRules[config.permissions]) } : {}
     const proc = spawn(command[0]!, command.slice(1), { windowsHide: true, env: { ...process.env, ...env }, stdio: 'pipe', cwd })
@@ -235,8 +231,7 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
             const name = params.toolCall.title ?? 'tool', bypass = config.permissions === 'bypass'
             // claude asks about some calls even in bypass mode, and an agent nobody is watching would wait for good
             if (bypass) io.log('allowed, permissions are bypass:', name.slice(0, 300))
-            // freebuff has no mode of its own to set, and asks before every side effect
-            const allow = bypass || (provider === 'freebuff' && config.permissions === 'auto') || await io.ask({ t: 'ask', name, input: params.toolCall.rawInput }, signal)
+            const allow = bypass || await io.ask({ t: 'ask', name, input: params.toolCall.rawInput }, signal)
             if (allow === undefined) return { outcome: { outcome: 'cancelled' } }
             // approving a plan also picks the mode after it, and a plain yes would leave ours
             const option = (allow ? params.options.find(o => o.optionId === `exit-plan-${config.permissions}`) : undefined)
@@ -328,10 +323,8 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
         // each model publishes its own effort ladder, so this is redone whenever the model changes
         const models = choices(options.find(o => o.id === 'model'))
         // no model means the provider's default, and opencode/big-pickle is short for opencode/opencode/big-pickle
-        const setMode = (modeId: string) => remote.request(acp.methods.agent.session.setMode, { sessionId, modeId })
-        if (model && provider === 'freebuff') await setMode(model)
-        else if (model) await set('model', models.some(o => o.value === model) ? model : models.find(o => o.value.endsWith(`/${model}`))?.value ?? model)
-        if (mode) await set('mode', mode)
+        if (model) await set('model', models.some(o => o.value === model) ? model : models.find(o => o.value.endsWith(`/${model}`))?.value ?? model)
+        await set('mode', mode)
         const setEffort = async () => {
             const effort = options.find(o => o.category === 'thought_level')
             if (effort?.type !== 'select') return
@@ -359,11 +352,10 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
             died,
             say,
             model: async (value: string) => {
-                if (provider === 'freebuff') await setMode(value)
-                else await set('model', value)
+                await set('model', value)
                 // some models lack a permission mode and drop it; restore ours once it is offered again
                 const current = options.find(o => o.id === 'mode')
-                if (mode && current?.type === 'select' && current.currentValue !== mode && choices(current).some(o => o.value === mode)) await set('mode', mode)
+                if (current?.type === 'select' && current.currentValue !== mode && choices(current).some(o => o.value === mode)) await set('mode', mode)
                 await setEffort()
                 io.chat({ t: 'session', id: sessionId, spec: `${provider}/${value}` })
                 sendModels()

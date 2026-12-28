@@ -1,6 +1,6 @@
 # osmium
 
-osmium is a nice minimalist shell & editor & stuff. agents use your subscription (claude, codex, opencode or freebuff) through acp. currently, it supports mac and windows.
+osmium is a nice minimalist shell & editor & stuff. agents use your subscription (claude, codex or opencode) through acp. currently, it supports mac and windows.
 
 https://github.com/user-attachments/assets/45b2af43-8a52-429a-8e30-2b74f2397556
 
@@ -172,6 +172,5 @@ agent:
   model: 'codex/gpt-6-sol' # format is `provider/model`
   # opencode: 'opencode/deepseek-v4.1-flash-free'
   # opencode other providers: 'opencode/cloudflare-ai-gateway/anthropic/claude-opus-4.5'
-  # freebuff (your account via `freebuff login`): 'freebuff/deepseek/deepseek-v4.1-flash'
   loop: 10 # minutes of quiet before an agent is woken to continue, or 0 for never
 ```
