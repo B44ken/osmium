@@ -4,17 +4,25 @@ import type { Entry } from '../core/types'
 import { files } from './demo-files'
 
 export const HOME = '/demo', PROJECT = `${HOME}/feeds`
+// what `osm` opens, which demo.ts shows as tabs
+export const tabs = { open(_type: 'agent' | 'term' | 'edit', _path: string) {} }
 type Result = { stdout: string; stderr: string; code: number }
 
 // built apart (build.ts) and fetched at the first use, so the page doesn't wait for it
 let loading: Promise<{ bash: Bash; fs: IFileSystem }> | undefined
-const load = () => loading ??= (import(['/app', 'bash.js'].join('/')) as Promise<typeof import('just-bash/browser')>).then(({ Bash, InMemoryFs, getCommandNames }) => {
+const load = () => loading ??= (import(['/app', 'bash.js'].join('/')) as Promise<typeof import('just-bash/browser')>).then(({ Bash, InMemoryFs, defineCommand, getCommandNames }) => {
     const fs = new InMemoryFs(Object.fromEntries(Object.entries(files).map(([name, text]) => [`${PROJECT}/${name}`, text])))
     fs.mkdirSync('/tmp')
+    const osm = defineCommand('osm', async ([type, ...paths], { cwd }) => {
+        if (type === 'agent' || type === 'term') tabs.open(type, cwd)
+        else if (type === 'edit') for (const path of paths.length ? paths : ['untitled.txt']) tabs.open(type, fs.resolvePath(cwd, path))
+        else return { stdout: 'osmium\n  osm term\n  osm edit PATH...\n  osm agent\n', stderr: '', exitCode: 0 }
+        return { stdout: '', stderr: '', exitCode: 0 }
+    })
     // the left out ones need node, or html this page's policy would rewrite
     const commands = getCommandNames().filter(name => !['gzip', 'gunzip', 'zcat', 'html-to-markdown'].includes(name)) as any
     // defenseInDepth patches the page's own globals while a command runs
-    return { fs, bash: new Bash({ fs, cwd: PROJECT, env: { HOME }, commands, defenseInDepth: false }) }
+    return { fs, bash: new Bash({ fs, cwd: PROJECT, env: { HOME }, commands, customCommands: [osm], defenseInDepth: false }) }
 }, error => { loading = undefined; throw error })
 
 const put = async (path: string, text: string) => {

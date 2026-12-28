@@ -3,7 +3,7 @@ import './trust'
 import type { PC } from '../core/client/shell/pc'
 import type { Command, PastChat, Row, Saved, Settings, ShellMessage, ShellRequest, State, TermMessage, Update } from '../core/types'
 import { MODEL, quota, reply, type Message, type Worker } from './demo-agent'
-import { HOME, PROJECT, disk, terminal } from './demo-shell'
+import { HOME, PROJECT, disk, tabs, terminal } from './demo-shell'
 
 const settings: Settings = { home: HOME, mono: 'Menlo', size: 14, sizes: { term: 15, edit: 14, agent: 14 }, sidebar: { width: 250, slidedelay: .12, slideduration: .06 } }
 const NAME = 'DeepSeek V4.1 Flash'
@@ -114,8 +114,9 @@ class Chat implements Worker {
     close() { this.sockets.clear(); this.viewing = false; this.queued = []; this.abort?.abort() }
 }
 
-// a tab opened from the about page would start at home, and the project is what there is to see
-const folder = (at: URLSearchParams) => { const cwd = at.get('cwd'); return !cwd || cwd === HOME ? PROJECT : cwd }
+// a tab opened from the about page would start at home, and the project is what there is to see. `osm` means the folder it is in
+const placed = new Set<string>()
+const folder = (at: URLSearchParams) => { const cwd = at.get('cwd'); return !cwd || cwd === HOME && !placed.has(at.get('id')!) ? PROJECT : cwd }
 const session = (at: URLSearchParams) => new Socket(socket => {
     const id = at.get('id')!, chat = chats.get(id) ?? new Chat(id, folder(at))
     chat.sockets.add(socket)
@@ -141,6 +142,7 @@ const terminals = (at: URLSearchParams) => new Socket(socket => {
 let page: Socket | undefined
 const tell = (message: ShellMessage) => page?.say(JSON.stringify(message))
 quota.tell = () => tell({ usage: quota.usage })
+tabs.open = (type, path) => { const id = crypto.randomUUID(); placed.add(id); tell({ type, path, id }) }
 const about: Saved = { id: 'about', type: 'web', path: `${location.origin}/about`, at: 0, label: 'about' }
 const term: Saved = { id: 'term', type: 'term', path: PROJECT, at: 1 }
 const events = () => new Socket(socket => {
