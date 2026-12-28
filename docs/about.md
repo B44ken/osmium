@@ -632,7 +632,7 @@ osmium has no password, because only your own computer can reach it. for other d
 osm remote on
 ```
 
-the first time, it asks for a password of 10 characters or more. enter gives you a random one. to change it, run `osm remote register`.
+the first time, it asks for a password. enter gives you a random one. to change it, run `osm remote register`.
 
 the door is on port 7225 (three above osmium's own), also only on your own computer. the tunnel is what connects it to the outside.
 

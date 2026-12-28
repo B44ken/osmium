@@ -83,10 +83,10 @@ async function register(wanted?: string) {
     const held = name && await holder(name)
     let taken = held && !(key && publicKey(key) === held)
     if (taken && !wanted) name = taken = undefined // it has moved to another pc, and is only taken back when asked for
-    let password = await readSecret(taken ? `password of ${name}: ` : 'new password, 10 characters or more (enter gives you a random one): ')
+    let password = await readSecret(taken ? `password of ${name}: ` : 'new password (enter gives you a random one): ')
     const random = !password && !taken
     if (random) password = generatePassword()
-    if (password.length < 10) throw new Error('the password needs 10 characters or more')
+    if (!password) throw new Error('no password given')
     if (!random && !taken && password !== await readSecret('repeat password: ')) throw new Error('passwords did not match')
     const hash = await hashPassword(password), derived = name ? sitePassword(name, password) : ''
     const reply = await (name ? serverOr(() => claimName(home, name, derived, hash), { cmd: 'register', name, password: derived, hash }, 40_000)
