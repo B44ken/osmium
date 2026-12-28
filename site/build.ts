@@ -24,5 +24,5 @@ await Bun.write(`${out}/app/manifest.webmanifest`, JSON.stringify({ ...manifest,
 
 cpSync(`${core}/client/shell/icons`, `${out}/app`, { recursive: true })
 cpSync(`${core}/client/shell/icons/icon-192.png`, `${out}/icon.png`)
-const homepage = ['install', 'install.ps1', 'osmium.webp', 'agent.webp'].filter(file => existsSync(`${import.meta.dir}/${file}`))
+const homepage = ['install', 'install.ps1', 'osmium.webp', 'osmium-phone.webp'].filter(file => existsSync(`${import.meta.dir}/${file}`))
 for (const file of ['index.html', '_headers', ...homepage]) cpSync(`${import.meta.dir}/${file}`, `${out}/${file}`)

@@ -3,110 +3,66 @@
 <meta charset=utf-8>
 <title>osmium</title>
 <meta name=viewport content="width=device-width, initial-scale=1">
-<meta name=theme-color content="#303133">
-<meta name=description content="a minimalist window for terminals, editors, web pages and coding agents. for mac and windows.">
+<meta name=theme-color content="#1d2126">
+<meta name=description content="one quiet window for terminals, editors, web pages and coding agents.">
 <link rel=icon href=/icon.png>
 <style>
-/* the app's own colours and type, from core/shell/style.css */
-:root { color-scheme: dark; font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; color: #ffffffa6; background: #303133; }
+/* colours, type and radii are the app's own, from core/client/shell/style.css */
+:root { color-scheme: dark; font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; color: #ffffffd9; background: #1d2126; }
 * { box-sizing: border-box; }
-body { max-width: 760px; margin: 0 auto; padding: 72px 24px 64px; }
-header { display: flex; align-items: center; gap: 12px; }
-header img { width: 36px; height: 36px; border-radius: 8px; }
-h1 { margin: 0; font-size: 20px; font-weight: 600; color: white; }
-h2 { margin: 0; font-size: 15px; font-weight: 600; color: white; }
-p { margin: 12px 0 0; }
-a { color: white; text-underline-offset: 3px; text-decoration-color: #ffffff59; }
+/* the photo is as tall as the page and scrolls. the rest stays put, so the photo passes behind the glass */
+body { position: relative; min-height: 150vh; margin: 0; }
+.photo, .shade { position: absolute; inset: 0; width: 100%; height: 100%; }
+.photo { object-fit: cover; }
+.shade { background: #0e121880; }
+main { position: sticky; top: 0; display: grid; grid-template-columns: 400px minmax(0, 900px); gap: 14px; align-content: center; justify-content: center; min-height: 100vh; padding: 40px; }
+/* osmium's window, in css. the page inside it is a capture with its clear background kept */
+.glass { border-radius: 13px; background: linear-gradient(#1f1f217a, #212123bf 55%, #232325f0) border-box; -webkit-backdrop-filter: blur(40px) saturate(1.8) brightness(1.25); backdrop-filter: blur(40px) saturate(1.8) brightness(1.25); box-shadow: 0 24px 64px #00000059; }
+.words { display: flex; flex-direction: column; padding: 8px; border: 1px solid #ffffff29; }
+.words > :not(.command) { margin: 0; padding-inline: 16px; }
+.words h1 { padding-top: 18px; font-size: 32px; line-height: 1.1; font-weight: 600; letter-spacing: -.02em; color: white; }
+.words > .what { margin: 12px 0 auto; font-size: 17px; line-height: 1.5; color: white; }
+.words > .small { margin-top: 10px; font-size: 13px; }
+.words > .what + .small { padding-top: 24px; }
+.command { display: flex; align-items: center; gap: 8px; margin-top: 20px; padding: 8px 8px 8px 12px; border-radius: 5px; background: #ffffff17; }
+code { flex: 1; min-width: 0; font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; color: white; }
+button { flex-shrink: 0; min-width: 58px; padding: 5px 8px; font: inherit; font-size: 13px; line-height: 18px; color: white; border: 0; border-radius: 6px; background: #ffffff26; cursor: pointer; }
+button:hover { background: #ffffff40; }
+a { color: white; text-underline-offset: 3px; text-decoration-color: #ffffff73; }
 a:hover { text-decoration-color: white; }
-code, kbd { font: 13px/1.6 ui-monospace, Menlo, Consolas, monospace; color: #ffffffd9; }
-section { margin-top: 44px; }
-section + .picture { margin-top: 44px; }
-.picture { display: block; width: 100%; height: auto; margin-top: 32px; border-radius: 9px; outline: 1px solid #ffffff29; outline-offset: -1px; }
-.top { display: flex; align-items: center; justify-content: space-between; }
-fieldset { display: flex; gap: 2px; margin: 0; padding: 0; border: 0; }
-label { position: relative; padding: 3px 12px; border-radius: 6px; cursor: pointer; }
-label:hover { color: white; }
-label:has(:checked) { color: white; background: #ffffff1f; }
-label input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
-label:has(:focus-visible), button:focus-visible, a:focus-visible { outline: 2px solid #528bff; outline-offset: 1px; border-radius: 6px; }
-.command { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 10px 10px 10px 14px; border-radius: 8px; background: #ffffff0f; }
-.command code { flex: 1; min-width: 0; overflow-wrap: anywhere; color: white; }
-button { flex-shrink: 0; min-width: 72px; padding: 5px 10px; font: inherit; font-size: 13px; color: white; border: 0; border-radius: 6px; background: #ffffff1a; cursor: pointer; }
-button:hover { background: #ffffff2e; }
-li code { white-space: nowrap; }
-ul { margin: 12px 0 0; padding: 0; list-style: none; }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 24px; margin: 12px 0 0; }
-dd { margin: 0; }
-footer { margin-top: 44px; }
-/* one system at a time, picked by the radio buttons */
-body:has(#mac:checked) :is(.linux, .windows):not(.mac), body:has(#linux:checked) :is(.mac, .windows):not(.linux), body:has(#windows:checked) :is(.mac, .linux):not(.windows) { display: none; }
-@media (max-width: 480px) { body { padding: 40px 18px 48px; } section, footer { margin-top: 36px; } label { padding: 6px 14px; } button { min-width: 64px; padding: 9px 6px; } .command { gap: 8px; padding: 8px 8px 8px 12px; } .command code { font-size: 12px; } }
+:is(a, button):focus-visible { outline: 2px solid #8ab4ff; outline-offset: 2px; border-radius: 6px; }
+.window img { display: block; width: 100%; height: auto; }
+/* too small to hold it all at once: now the photo stays put and the glass scrolls over it */
+@media (max-width: 1040px), (max-height: 600px) {
+    body { min-height: 0; }
+    .photo, .shade { position: fixed; height: 100lvh; }
+    main { position: relative; padding-bottom: 30vh; }
+}
+@media (max-width: 1040px) { main { grid-template-columns: minmax(0, 640px); } }
+@media (max-width: 480px) { main { gap: 12px; padding: 12px 12px 30vh; } code { font-size: 11px; } .command { gap: 4px; padding-left: 10px; } button { padding: 11px 8px; } }
+@media (prefers-reduced-transparency: reduce) { .glass { background: #232325; } }
 </style>
 <body>
-<header><img src=/icon.png alt=""><h1>osmium</h1></header>
+<img class=photo src="https://images.unsplash.com/photo-1620015092538-e33c665fc181?w=1000" referrerpolicy=no-referrer alt="" onerror=this.remove()>
+<div class=shade></div>
 <main>
-<p>a minimalist window for terminals, editors, web pages and coding agents. the agents use your own claude, codex or opencode account, and can work together.</p>
-<img class=picture src=/osmium.webp width=2080 height=1120 alt="osmium with its sidebar open: a terminal, a file, two agents and the files of the folder. the terminal in front shows a chart of the day's tides.">
-
-<section aria-labelledby=install>
-<div class=top>
-<h2 id=install>install</h2>
-<fieldset aria-label="your system">
-<label><input type=radio name=system id=mac checked>mac</label>
-<label><input type=radio name=system id=linux>linux</label>
-<label><input type=radio name=system id=windows>windows</label>
-</fieldset>
-</div>
-<div class=mac>
+<div class="words glass">
+<h1>osmium</h1>
+<p class=what>one quiet window for your terminals, files, web pages and coding agents.</p>
+<p class=small>agents run on your own claude, chatgpt or opencode account. <a href=https://github.com/B44ken/osmium>github</a></p>
+<p class=small>needs macos 26, apple's command line tools and node&nbsp;22. linux and windows are coming soon.</p>
 <div class=command><code>curl -fsSL osm.boratto.ca/install | bash</code><button hidden>copy</button></div>
-<p>paste it into terminal. it downloads the code to <code>~/.local/share/osmium</code>, builds the app into <code>~/Applications</code> and adds the <code>osm</code> command. run it again to update. <a href=/install>read the script</a></p>
 </div>
-<p class=linux>coming soon. it is still being built for linux.</p>
-<p class=windows>coming soon. it is still being tested on windows.</p>
-</section>
-
-<section class=mac aria-labelledby=needs>
-<h2 id=needs>you need</h2>
-<ul>
-<li>macos 26 or newer</li>
-<li>apple's command line tools: <code>xcode-select --install</code></li>
-<li><a href=https://nodejs.org>node</a> 22 or newer</li>
-<li>about 1.5 gb of space</li>
-</ul>
-<p>it also runs on <a href=https://bun.sh>bun</a>, which is installed for you if you don't have it.</p>
-</section>
-
-<img class=picture src=/agent.webp width=2080 height=1120 loading=lazy alt="an agent's chat: asked to fix a bug, it read the code, edited two files, ran the tests and said what it changed.">
-
-<section aria-labelledby=keys>
-<h2 id=keys>keys</h2>
-<dl>
-<dt><kbd><span class=mac>opt</span><span class="linux windows">alt</span></kbd><dd>hold to see your tabs
-<dt><kbd><span class=mac>opt</span><span class="linux windows">alt</span> t</kbd><dd>new tab, then <kbd>t</kbd> terminal, <kbd>a</kbd> agent, <kbd>w</kbd> web or <kbd>e</kbd> editor
-<dt><kbd><span class=mac>opt</span><span class="linux windows">alt</span> [</kbd> <kbd>]</kbd><dd>switch tabs
-<dt><kbd><span class=mac>opt</span><span class="linux windows">alt</span> w</kbd><dd>close a tab
-<dt><kbd><span class=mac>opt</span><span class="linux windows">alt</span> m</kbd><dd>pick an agent's model
-<dt><kbd><span class=mac>opt</span><span class="linux windows">alt</span> q</kbd><dd>quit. your tabs come back next time
-</dl>
-</section>
+<picture class="window glass"><source media="(max-width: 480px)" srcset=/osmium-phone.webp width=732 height=1120><img src=/osmium.webp width=1800 height=1125 alt="a chat in osmium. asked to fix a bug, an agent starts two more, one for the fix and one for a test. they message it when they are done, and it says what changed."></picture>
 </main>
-
-<footer>
-<p><a href=https://github.com/B44ken/osmium>github</a></p>
-<p>to reach a pc that has a name here, go to <code>/remote/NAME</code></p>
-</footer>
 <script>
-const system = /windows/i.test(navigator.userAgent) ? 'windows' : /linux(?!; android)/i.test(navigator.userAgent) ? 'linux' : 'mac'
-document.getElementById(system).checked = true
-for (const button of document.querySelectorAll('.command button')) {
-    const code = button.previousElementSibling
-    button.hidden = false
-    button.setAttribute('aria-live', 'polite')
-    button.onclick = async () => {
-        try { await navigator.clipboard.writeText(code.textContent); button.textContent = 'copied' }
-        catch { getSelection().selectAllChildren(code); button.textContent = 'selected' } // no clipboard here, so it is one key away
-        setTimeout(() => button.textContent = 'copy', 1500)
-    }
+const button = document.querySelector('button'), code = button.previousElementSibling
+button.hidden = false
+button.setAttribute('aria-live', 'polite')
+button.onclick = async () => {
+    try { await navigator.clipboard.writeText(code.textContent); button.textContent = 'copied' }
+    catch { getSelection().selectAllChildren(code); button.textContent = 'selected' } // no clipboard here, so it is one key away
+    setTimeout(() => button.textContent = 'copy', 1500)
 }
 </script>
 </html>
