@@ -476,7 +476,33 @@ it only answers on your own computer. other websites can't use it, see [security
 
 ## usage limits
 
-being added now. this part is written once it has landed.
+osmium can show how much of a plan or a budget is gone. any limit you list in `~/.osm/osm.yaml` gets a bar under the `+` in the sidebar, and one in the model picker. none are listed to begin with.
+
+the key is the bar's label. the value is a shell command that prints how much is used:
+
+```yaml
+usage:
+  claude 5h: >-
+    claude -p /usage --output-format stream-json --verbose --safe-mode --no-session-persistence |
+    jq -r '.usage_report.rate_limits.limits[]? | select(.kind == "session") | "\(.percent) \(.resets_at // "")"'
+  vercel $20: >-
+    curl -sf https://ai-gateway.vercel.sh/v1/credits -H "Authorization: Bearer $AI_GATEWAY_API_KEY" |
+    jq '100 - 100 * (.balance | tonumber) / 20'
+```
+
+the first is the five hour limit of a claude plan, from claude code. put `weekly_all` in place of `session` for the week's. the second is how much of $20 of vercel credit is gone, with the key from your own shell. both need `jq`, which comes with macos.
+
+why commands: osmium then needs no key of yours, and doesn't have to know any provider. anything you can ask from a terminal can be a bar.
+
+**what a command prints.** a percentage, and if you like, when the limit resets: `42`, or `42 2027-01-01T00:00:00Z`. the time can also be epoch seconds or milliseconds. `42%` and `42.5` work too. only the last line counts.
+
+**how it runs.** in your home folder, in the shell your terminal tabs use, with its startup files read. so what works in a terminal tab works here. commands run when you open osmium, every 5 minutes while a window or a phone has it open, and again soon after a limit resets. with nothing open they don't run. one that takes over 20 seconds is stopped.
+
+**what you see.** the bar is blue, orange from 80% and red from 95%. beside it are the percentage and when it resets. a phone shows the same bars.
+
+**when a command fails,** its bar keeps the last value until the limit resets, and then goes away. one that never gave a value has no bar. `~/.osm/log.txt` says which failed and why, but not what it printed, since that could hold a secret.
+
+a change to the list shows within half a minute, or at once after a reload. scripts can read the values from `localhost:7222/usage`.
 
 ## the osm command
 
@@ -534,6 +560,7 @@ settings are in `~/.osm/osm.yaml`. put in only what you want to change; the rest
 | `agent.effort` | not set | how much a new chat thinks: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` or `ultra`. not set means the model's own default |
 | `agent.loop` | `10` | minutes of quiet before an agent is woken, `0` for never |
 | `agent.models` | see below | what the model picker lists |
+| `usage` | none | your [usage limits](#usage-limits): a label and a command for each bar |
 | `remote.tunnel` | `'quick'` | `'quick'`, `'cloudflare'`, `'tailscale'` or `'none'`, see [tunnels](#tunnels) |
 | `remote.host` | `''` | your address, for `cloudflare`. with `none` it is only what osmium shows you |
 
@@ -552,7 +579,7 @@ agent:
     - claude/haiku
 ```
 
-**when a change counts.** the font and the sidebar: when the window is reloaded or opened again. an agent's settings: for agents started after the change. the list of models: the next time you open the picker. remote: the next `osm remote on`.
+**when a change counts.** the font and the sidebar: when the window is reloaded or opened again. an agent's settings: for agents started after the change. the list of models: the next time you open the picker. usage limits: within half a minute. remote: the next `osm remote on`.
 
 `opt -` and `opt +` write the new size into this file. that rewrites the whole file, and **comments in it are lost**.
 
@@ -731,6 +758,7 @@ osmium has no analytics, no account and no update check. this is what it does se
 | the remote traffic itself | cloudflare or tailscale | while remote is on |
 | a lookup of the tunnel's address | cloudflare's and google's dns | at `osm remote on` with a tunnel, if your own dns doesn't know it yet |
 | the tunnel's address, and the key that proves the name is yours | osm.boratto.ca | while remote is on, if you claimed a name |
+| whatever your usage commands ask | wherever you point them | every 5 minutes while osmium is open, if you listed any |
 | the pages you open | the sites themselves | in web tabs. osmium asks each page once more, to see if it can be shown in a tab |
 | a request for the step decoder | jsdelivr | when you open a step file. the file itself is not sent |
 
@@ -755,6 +783,8 @@ being changed now. this part is written once that has landed.
 **an agent can't find a program that works in my terminal.** the server has the PATH it was started with. on a mac, run the install command again from that terminal, then quit and reopen. from source, open osmium once with `osm quit` and `osm term` from it.
 
 **the first agent takes a while.** it is downloading opencode. the chat says so.
+
+**a usage limit has no bar, or an old number.** run its command in a terminal tab. it has to end with a line that is a percentage. the log has a line that starts with `usage:` for each failure.
 
 **`opt` shortcuts do nothing on a web page.** the page has the keyboard. move the mouse to the left edge of the window.
 
