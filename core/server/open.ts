@@ -49,9 +49,19 @@ const waitDown = async () => {
     }
 }
 
+// opened from the dock or at login, osmium would miss what the shell's own files set, such as api keys. what is already set wins
+export const shellEnv = (shell = process.env.SHELL): Record<string, string> => {
+    if (!shell || process.platform === 'win32') return {}
+    try {
+        const mark = '__osmium_env__'
+        const out = execFileSync(shell, ['-ilc', `printf ${mark}; env -0`], { cwd: homedir(), timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 16 << 20, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+        return Object.fromEntries(out.slice(out.lastIndexOf(mark) + mark.length).split('\0').filter(line => line.indexOf('=') > 0).map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]))
+    } catch { return {} }
+}
+
 const spawnServer = () => {
     const log = openSync(join(root, 'log.txt'), 'a')
-    Bun.spawn([process.execPath, join(import.meta.dir, 'daemon.ts')], { cwd: homedir(), env: { ...process.env }, detached: true, windowsHide: true, stdin: 'ignore', stdout: log, stderr: log }).unref()
+    Bun.spawn([process.execPath, join(import.meta.dir, 'daemon.ts')], { cwd: homedir(), env: { ...shellEnv(), ...process.env }, detached: true, windowsHide: true, stdin: 'ignore', stdout: log, stderr: log }).unref()
     closeSync(log)
 }
 
