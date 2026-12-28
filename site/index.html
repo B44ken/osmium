@@ -7,17 +7,18 @@
 <meta name=description content="one quiet window for terminals, editors, web pages and coding agents.">
 <link rel=icon href=/icon.png>
 <style>
-:root { background: #1d2126; }
+:root { background: #1d2126; scrollbar-width: none; }
+::-webkit-scrollbar { display: none; }
 /* the photo is as tall as the page and scrolls. the rest stays put, so the photo passes behind the glass */
 body { position: relative; min-height: 150vh; }
 .photo, .shade { position: absolute; inset: 0; width: 100%; height: 100%; }
 .photo { object-fit: cover; }
 .shade { background: #0e121830; }
-main { position: sticky; top: 0; display: grid; grid-template-columns: minmax(0, 1000px); gap: 14px; align-content: center; justify-content: center; min-height: 100vh; padding: 40px; }
+main { position: sticky; top: 0; display: grid; grid-template-columns: minmax(0, 1200px); gap: 14px; align-content: center; justify-content: center; min-height: 100vh; padding: 40px; }
 /* osmium's window, in css. the page inside it is clear */
 .glass { border-radius: 13px; background: linear-gradient(#1f1f217a, #212123bf 55%, #232325f0) border-box; -webkit-backdrop-filter: blur(40px) saturate(1.7) brightness(.85); backdrop-filter: blur(40px) saturate(1.7) brightness(.85); box-shadow: 0 24px 64px #00000059; }
 /* the text sits where the web tab will be, 6px in, so nothing moves when osmium takes over */
-.window { position: relative; height: min(620px, 100vh - 80px); min-height: 440px; padding: 6px; overflow: hidden; }
+.window { position: relative; height: min(740px, 100vh - 80px); min-height: 440px; padding: 6px; overflow: hidden; }
 .window::after { content: ""; position: absolute; inset: 0; border-radius: 12px; box-shadow: inset 0 0 0 1px #ffffff29; pointer-events: none; }
 .window .about { height: 100%; min-height: 0; }
 .window iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; opacity: 0; }
