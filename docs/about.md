@@ -777,11 +777,13 @@ opencode is a program of its own, and may do more by itself. osmium turns its au
 
 ## the demo on the homepage
 
-the window on [osm.boratto.ca](https://osm.boratto.ca) is osmium itself, with a real agent, on a pretend computer inside the page. it needs a mouse and some room; phones and tablets get a picture instead.
+[osm.boratto.ca](https://osm.boratto.ca) is a small desktop. the window on it is osmium itself, with a real agent, on a pretend computer inside the page. it has the keyboard as soon as it has loaded, so the shortcuts work without a click. drag its edges or corners to resize it. it needs a mouse and some room; phones and tablets get a picture instead.
 
-it starts with three tabs: a page about osmium, a terminal and an agent. closing the last tab brings those three back.
+it starts with three tabs: a page about osmium, a terminal and an agent. closing the last tab brings those three back. the agent's chat is a recorded one, about osmium itself. it costs nothing until you go on with it.
 
-**the computer** is [just-bash](https://www.npmjs.com/package/just-bash), a shell written in javascript, with a small project in `~/feeds`. the terminal, the editor and the agent share its files. they are only in the page's memory, so a reload starts over. `osm agent`, `osm term` and `osm edit` open tabs, as in the real one. it has no network, and nothing in it touches your computer.
+**the computer** is [just-bash](https://www.npmjs.com/package/just-bash), a shell written in javascript, with a small project in `~/feeds` and osmium's own source in `~/osmium`. the terminal, the editor and the agent share its files. they are only in the page's memory, so a reload starts over. `osm agent`, `osm term` and `osm edit` open tabs, as in the real one. commands there have no network, and can't touch your computer.
+
+**your own computer** can be there too. type `osm remote connect NAME` in the demo's terminal, with the [name](#names) of a computer that has remote on. its osmium opens in a second window, and asks for its password. that one is real, not a demo. one window shows at a time, and the dock at the bottom switches between them. only you can open one: the demo's agent can't.
 
 **the agent** is deepseek v4.1 flash, the only model there. it can run commands, and write and edit files, all in the page. it can't start other agents, take pictures or loop.
 
