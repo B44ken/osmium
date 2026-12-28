@@ -1,0 +1,93 @@
+#!/bin/bash
+# installs or updates osmium on a mac: curl -fsSL osm.boratto.ca/install | bash
+# no sudo, and safe to run again. this takes the place of site/install once there is a release to download
+
+say() { printf '%s\n' "$*"; }
+die() { printf '\n%s\n' "$*" >&2; exit 1; }
+
+# all in functions, called by the last line, so a download that is cut off runs nothing
+main() {
+  set -euo pipefail
+  # OSM_RELEASE is another place to download from, to try a release before it is out
+  release="${OSM_RELEASE:-https://github.com/B44ken/osmium/releases/latest/download}"
+  bin="$HOME/.local/bin/osm"
+  app="$HOME/Applications/Osmium.app"
+
+  # look at everything first, so a problem leaves nothing half done
+  case "$(uname -s)" in
+    Darwin) ;;
+    Linux) die "osmium for linux is not ready yet. see https://osm.boratto.ca" ;;
+    *) die "this script is for macs. for windows, see https://osm.boratto.ca" ;;
+  esac
+  macos=$(sw_vers -productVersion)
+  [ "${macos%%.*}" -ge 26 ] || die "osmium needs macos 26 or newer, and this is $macos."
+  [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || die "osmium needs a mac with apple silicon for now."
+
+  # an osm that is already here: an installed one is replaced, and anyone else's is left alone
+  source=
+  if [ -L "$bin" ]; then
+    old=$(readlink "$bin")
+    case "$old" in
+      */Osmium.app/Contents/MacOS/osm) ;;
+      "$HOME/.local/share/osmium/core/cmd/osm.ts") source="$HOME/.local/share/osmium" ;;
+      */core/cmd/osm.ts) die "osm already runs from the source in ${old%/core/cmd/osm.ts}. to install the release instead, run this, then try again:
+  rm '$bin'" ;;
+      *) die "$bin is already a link to $old. move it away, then try again." ;;
+    esac
+  elif [ -e "$bin" ]; then
+    die "$bin already exists and isn't osmium's. move it away, then try again."
+  fi
+
+  # beside the installed app, so the new one takes its place in one step
+  mkdir -p "$HOME/Applications" "$HOME/.local/bin"
+  new=$(mktemp -d "$HOME/Applications/.osmium.XXXXXX")
+  trap 'rm -rf "$new"' EXIT
+  file=osmium-darwin-arm64.tar.gz
+  say "downloading osmium"
+  for name in "$file" "$file.sha256"; do
+    curl -fL --progress-bar "$release/$name" -o "$new/$name" || die "could not download $release/$name"
+  done
+  (cd "$new" && shasum -a 256 -c "$file.sha256" >/dev/null 2>&1) || die "the download is damaged: its checksum is wrong. nothing was changed; try again."
+  # -m: the files are as new as this install, which is how a running osmium learns that it is out of date
+  tar -xzmf "$new/$file" -C "$new"
+
+  # finder starts apps with a bare PATH, so the app notes this terminal's, to find what you have installed
+  case ":$PATH:" in *":$HOME/.local/bin:"*) path="$PATH" ;; *) path="$HOME/.local/bin:$PATH" ;; esac
+  plutil -insert OsmiumPath -string "$path" "$new/Osmium.app/Contents/Info.plist"
+  codesign -f -s - "$new/Osmium.app" 2>/dev/null
+  "$new/Osmium.app/Contents/MacOS/osm" help >/dev/null || die "the new osmium does not run on this mac. nothing was changed."
+
+  if [ -e "$app" ]; then say "replacing $app"; mv "$app" "$new/old"; else say "installing $app"; fi
+  mv "$new/Osmium.app" "$app"
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
+  ln -sfn "$app/Contents/MacOS/osm" "$bin"
+
+  say ""
+  say "done. open osmium from ~/Applications, or run: osm term"
+  if [ -e "$new/old" ]; then say "if osmium is open now, quit it with opt+q and open it again."; fi
+  if [ -n "$source" ]; then say "osmium no longer uses $source, so you can delete that folder."; fi
+  case ":$PATH:" in
+    *":$HOME/.local/bin:"*)
+      first=$(command -v osm || true)
+      [ "$first" = "$bin" ] || say "but $first comes before $bin on your PATH, so \`osm\` runs that one."
+      ;;
+    *)
+      line='export PATH="$HOME/.local/bin:$PATH"'
+      case "${SHELL:-}" in
+        */zsh) profile="${ZDOTDIR:-$HOME}/.zshrc" ;;
+        */bash) profile="$HOME/.bash_profile" ;;
+        *) profile= ;;
+      esac
+      if [ -z "$profile" ]; then say "to use \`osm\`, add ~/.local/bin to your PATH."
+      else
+        if ! grep -qsF "$line" "$profile"; then
+          printf '\n# osmium\n%s\n' "$line" >> "$profile"
+          say "added ~/.local/bin to your PATH in $profile"
+        fi
+        say "open a new terminal before using \`osm\`."
+      fi
+      ;;
+  esac
+}
+
+main

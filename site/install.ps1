@@ -60,7 +60,7 @@ function Install-Osmium {
     $link = "$([Environment]::GetFolderPath('Programs'))\Osmium.lnk"
     if (Test-Path $link) { "replacing osmium in the start menu ($link)" } else { 'building the app and adding it to the start menu' }
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir\platform\win\build.ps1"
-    Check "the app did not build. see $dir\log.txt"
+    Check "the app did not build. see ~\.osm\log.txt"
 
     # osm.cmd is in the folder itself. read PATH unexpanded, so other entries like %USERPROFILE%\bin stay as they are
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
