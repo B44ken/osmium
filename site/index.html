@@ -49,7 +49,9 @@ a:hover { text-decoration-color: white; }
 @media (prefers-reduced-transparency: reduce) { .glass { background: #232325; } }
 </style>
 <body>
-<img class=photo src="https://images.unsplash.com/photo-1620015092538-e33c665fc181?w=1000" referrerpolicy=no-referrer alt="" onerror=this.remove()>
+<!-- the browser picks the size by itself. the photo covers one and a half screens, or one when it stays put, and is 4:3 -->
+<img class=photo fetchpriority=high sizes="(max-width: 1064px) max(100vw, 134vh), (max-height: 600px) max(100vw, 134vh), max(100vw, 200vh)"
+    srcset="https://images.unsplash.com/photo-1620015092538-e33c665fc181?auto=format&amp;q=60&amp;w=1000 1000w, https://images.unsplash.com/photo-1620015092538-e33c665fc181?auto=format&amp;q=60&amp;w=1600 1600w, https://images.unsplash.com/photo-1620015092538-e33c665fc181?auto=format&amp;q=60&amp;w=2400 2400w, https://images.unsplash.com/photo-1620015092538-e33c665fc181?auto=format&amp;q=60&amp;w=3200 3200w" src="https://images.unsplash.com/photo-1620015092538-e33c665fc181?auto=format&amp;q=60&amp;w=1600" referrerpolicy=no-referrer alt="" onerror=this.remove()>
 <div class=shade></div>
 <main>
 <div class="words glass">
