@@ -15,8 +15,10 @@ bun=$(command -v bun) || { echo "osmium: bun is not on PATH" >&2; exit 1; }
 
 # built beside the old one, which stays as it is if this fails
 mkdir -p build
-cc -O2 -Wall -Wno-unused-parameter osmium.c -o build/osmium.new \
-    "-DBUN=\"$bun\"" "-DOSM=\"$root/core/cmd/osm.ts\"" "-DBUN_PATH=\"$PATH\"" $(pkg-config --cflags --libs $libs)
+cc -O2 -Wall -Wno-unused-parameter osmium.c -o build/osmium.new $(pkg-config --cflags --libs $libs)
+# desktop launchers may start apps with a bare PATH, so this notes the one of your terminal
+printf '#!/bin/sh\nPATH="%s" exec "%s" "%s/core/cmd/osm.ts" "$@"\n' "$PATH" "$bun" "$root" > build/osm
+chmod +x build/osm
 mv build/osmium.new build/osmium
 # without its sandbox webkit dies on start, so no window is better than that one
 if ! build/osmium --sandbox 2>/dev/null; then

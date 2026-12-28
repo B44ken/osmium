@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+// the one way in: the commands, and the parts of osmium that run as processes of their own
 import { always, connect, open, start, stop } from '../server/open'
 
 const help = `osmium\n  osm term\n  osm edit PATH...\n  osm web URL|PATH (including step, stp, glb)\n  osm agent\n  osm quit\n  osm server always [on|off]\n  osm remote [on|off|token]\n  osm remote password\n  osm remote name NAME\n  osm remote devices [rm N]\n  osm connect TARGET [--port PORT]`
@@ -32,7 +33,17 @@ if (sub === 'connect') {
   catch (error) { console.log(String((error as Error).message ?? error)); process.exit(1) }
   process.exit(0)
 }
-if (!sub || !['term', 'edit', 'web', 'agent'].includes(sub)) console.log(help), process.exit(0)
-
-await open(sub, rest)
-process.exit(0)
+// not in the help either: what osmium starts by itself. each runs until it is done
+const parts: Record<string, () => Promise<unknown>> = {
+  daemon: () => import('../server/daemon').then(({ daemon }) => daemon()),
+  serve: () => import('../server/server'),
+  // by path, as claude's exports leave its program out
+  'acp-claude': () => import('../../node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js'),
+  'acp-codex': () => import('../../node_modules/@agentclientprotocol/codex-acp/dist/index.js'),
+}
+if (sub && Object.hasOwn(parts, sub)) await parts[sub]!()
+else {
+  if (sub && ['term', 'edit', 'web', 'agent'].includes(sub)) await open(sub, rest)
+  else console.log(help)
+  process.exit(0)
+}

@@ -4,6 +4,7 @@ import { readdir } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { load } from '../config'
+import { bundle, root } from '../paths'
 import type { Entry, Saved, Settings, ShellMessage, ShellRequest } from '../types'
 import { serveAgent, busy, surviveErrors, type Extend, type Handler } from './agent/server'
 import type { Session } from './agent/session'
@@ -141,11 +142,8 @@ const events: Handler = {
     },
 }
 
-const bundle = async () => {
-    const built = await Bun.build({ entrypoints: [`${import.meta.dir}/../client/shell/client.ts`], target: 'browser' })
-    return { js: await built.outputs.find(o => o.path.endsWith('.js'))!.text(), css: await built.outputs.find(o => o.path.endsWith('.css'))!.text() }
-}
 let built: ReturnType<typeof bundle> | undefined
+const shell = () => built ??= bundle('core/client/shell/client.ts')
 
 const page = shellPage('<link rel=manifest href=/manifest.webmanifest crossorigin=use-credentials><link rel=stylesheet href=/shell.css>', '/shell.js')
 const ours = { 'content-security-policy': "frame-ancestors 'self'", 'cache-control': 'no-store' }
@@ -186,11 +184,11 @@ const extend: Extend = async (request, url, server) => {
         return await file.exists() ? new Response(file) : new Response('not found', { status: 404 })
     }
     const post = request.method === 'POST', asset = install[path]
-    if (asset) return new Response(Bun.file(join(import.meta.dir, '../client/shell', asset[0])), { headers: { ...ours, 'content-type': asset[1] } })
+    if (asset) return new Response(Bun.file(join(root, 'core/client/shell', asset[0])), { headers: { ...ours, 'content-type': asset[1] } })
     switch (path) {
         case '/': return new Response(page, { headers: { ...ours, 'content-type': 'text/html' } })
-        case '/shell.js': return new Response((await (built ??= bundle())).js, { headers: { ...ours, 'content-type': 'text/javascript' } })
-        case '/shell.css': return new Response((await (built ??= bundle())).css, { headers: { ...ours, 'content-type': 'text/css' } })
+        case '/shell.js': return new Response((await shell()).js, { headers: { ...ours, 'content-type': 'text/javascript' } })
+        case '/shell.css': return new Response((await shell()).css, { headers: { ...ours, 'content-type': 'text/css' } })
         case '/shell.json': {
             const { font, window } = load()
             return Response.json({ home: homedir(), mono: font.mono, size: font.size, sizes: font.sizes, sidebar: window.sidebar } satisfies Settings)

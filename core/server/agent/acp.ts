@@ -1,17 +1,18 @@
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { Readable, Writable } from 'node:stream'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import * as acp from '@agentclientprotocol/sdk'
 import { z } from 'zod'
+import { osm } from '../../paths'
 import type { Effort, Question } from '../../types'
+import { program } from '../programs'
 import type { Backend, Io, Picture, Start } from './proto'
 
-const agents: Record<string, { package: string, modes: Record<string, string> }> = {
-    claude: { package: 'claude-agent-acp', modes: { auto: 'auto', bypass: 'bypassPermissions', ask: 'default' } },
-    codex: { package: 'codex-acp', modes: { auto: 'agent', bypass: 'agent-full-access', ask: 'read-only' } },
-    opencode: { package: '', modes: { auto: 'build', bypass: 'build', ask: 'build' } },
+// claude and codex speak acp through an adapter, a part of osm.ts, which finds the agent's own program in env
+const agents: Record<string, { env?: string, modes: Record<string, string> }> = {
+    claude: { env: 'CLAUDE_CODE_EXECUTABLE', modes: { auto: 'auto', bypass: 'bypassPermissions', ask: 'default' } },
+    codex: { env: 'CODEX_PATH', modes: { auto: 'agent', bypass: 'agent-full-access', ask: 'read-only' } },
+    opencode: { modes: { auto: 'build', bypass: 'build', ask: 'build' } },
 }
 // opencode has no permission modes; its rules come from config instead
 const opencodeRules: Record<string, object> = { auto: {}, bypass: { permission: 'allow' }, ask: { permission: { edit: 'ask', bash: 'ask' } } }
@@ -143,10 +144,9 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
     const mode = agent.modes[config.permissions]
     if (mode === undefined) throw new Error('agent.permissions must be auto, ask, or bypass')
     if (!existsSync(cwd)) throw new Error(`no such directory: ${cwd}`)
-    const folder = (name: string) => dirname(fileURLToPath(import.meta.resolve(`${name}/package.json`)))
-    const command = provider === 'opencode' ? [join(folder('opencode-ai'), 'bin/opencode.exe'), 'acp']   // named .exe on every platform
-        : ['node', join(folder(`@agentclientprotocol/${agent.package}`), 'dist/index.js')]
-    const env = provider === 'opencode' ? { OPENCODE_CONFIG_CONTENT: JSON.stringify(opencodeRules[config.permissions]) } : {}
+    const path = agent.env && process.env[agent.env] || await program(provider!, text => io.chat({ t: 'note', id: 'download', text }))
+    const command = agent.env ? osm(`acp-${provider}`) : [path, 'acp']
+    const env = agent.env ? { [agent.env]: path } : { OPENCODE_CONFIG_CONTENT: JSON.stringify(opencodeRules[config.permissions]) }
     const proc = spawn(command[0]!, command.slice(1), { windowsHide: true, env: { ...process.env, ...env }, stdio: 'pipe', cwd })
     proc.stderr.setEncoding('utf8').on('data', stderr)
     proc.stdin.on('error', () => {})   // a dead adapter is reported by its exit

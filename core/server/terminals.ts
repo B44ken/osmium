@@ -1,12 +1,12 @@
 // the shells behind the terminal tabs: each runs on with no page, and replays its screen to the one that comes back
 import { statSync } from 'node:fs'
-import { delimiter, resolve } from 'node:path'
+import { delimiter } from 'node:path'
 import { homedir } from 'node:os'
+import { bin } from '../paths'
 import type { TermMessage } from '../types'
 import type { Handler } from './agent/server'
 import type { Tabs } from './tabs'
 
-const root = resolve(import.meta.dir, '../..')
 const windows = process.platform === 'win32'
 
 // report the shell's cwd on every prompt (osc 9;9) so the sidebar can list its files
@@ -63,7 +63,7 @@ const startTerm = (id: string, cwd: string, cols: number, rows: number) => {
             // a folder can be deleted while its tab is kept
             cwd: statSync(cwd, { throwIfNoEntry: false })?.isDirectory() ? cwd : homedir(),
             // an app started from finder has no LANG. not every linux has made en_US
-            env: { ...(windows ? {} : { LANG: process.platform === 'linux' ? 'C.UTF-8' : 'en_US.UTF-8' }), ...process.env, OSM: '1', TERM: 'xterm-256color', COLORTERM: 'truecolor', [pathKey]: process.env[pathKey] + delimiter + root },
+            env: { ...(windows ? {} : { LANG: process.platform === 'linux' ? 'C.UTF-8' : 'en_US.UTF-8' }), ...process.env, OSM: '1', TERM: 'xterm-256color', COLORTERM: 'truecolor', [pathKey]: process.env[pathKey] + delimiter + bin },
             terminal: { cols, rows, data(_: unknown, bytes: Uint8Array) {
                 if (term.ended) return
                 append(term, bytes)

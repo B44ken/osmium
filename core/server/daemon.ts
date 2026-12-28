@@ -1,12 +1,12 @@
-// keeps server.ts alive: a clean exit ends the supervisor, a crash is tried again after a growing wait,
+// `osm daemon` keeps server.ts alive: a clean exit ends the supervisor, a crash is tried again after a growing wait,
 // and a server that exits with RELAUNCH is started again at once
 import { createHash } from 'node:crypto'
 import { mkdirSync, unlinkSync } from 'node:fs'
 import { createServer, connect, type Server } from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { osm } from '../paths'
 
-const server = join(import.meta.dir, 'server.ts')
 const MIN = 1000, MAX = 60_000, UP = 60_000
 export const RELAUNCH = 75
 
@@ -64,7 +64,7 @@ export async function listenControl(port: number, home: string, stop: () => void
     return { close: () => new Promise<void>(resolve => { try { held.close(() => resolve()) } catch { resolve() } }) }
 }
 
-export async function supervise(script = server, {
+export async function supervise(command = osm('serve'), {
     env = process.env, sleep = undefined as ((ms: number) => Promise<void>) | undefined,
     onServer = (_: ReturnType<typeof Bun.spawn>) => {}, stdout = 'inherit' as any, stderr = 'inherit' as any,
     control = { stopping: false } as Control,
@@ -84,7 +84,7 @@ export async function supervise(script = server, {
     for (;;) {
         if (control.stopping) return 0
         const started = Date.now()
-        const proc = Bun.spawn([process.execPath, script], { cwd: homedir(), env, stdin: 'ignore', stdout, stderr })
+        const proc = Bun.spawn(command, { cwd: homedir(), env, stdin: 'ignore', stdout, stderr })
         control.proc = proc
         onServer(proc)
         // a signal to the supervisor goes to the server, which stops cleanly and ends us too
@@ -103,7 +103,7 @@ export async function supervise(script = server, {
     }
 }
 
-if (import.meta.main) {
+export async function daemon() {
     const port = Number(process.env.OSM_PORT) || 7222, home = homedir()
     const control: Control = { stopping: false }
     const stop = () => {
@@ -125,7 +125,7 @@ if (import.meta.main) {
         await Bun.sleep(200)
     }
     let code = 0
-    try { code = await supervise(server, { control }) }
+    try { code = await supervise(undefined, { control }) }
     finally { await held.close() }
     process.exit(code)
 }

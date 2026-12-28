@@ -1,7 +1,7 @@
 # builds platform\win\build\Osmium.exe and adds it to the start menu, so windows search finds it
 $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
-$out = "$PSScriptRoot\build"; $root = (Get-Item "$PSScriptRoot\..\..").FullName
+$out = "$PSScriptRoot\build"
 try {
     New-Item -ItemType Directory -Force $out | Out-Null
 
@@ -63,6 +63,7 @@ try {
     $shortcut.TargetPath = "$out\Osmium.exe"; $shortcut.WorkingDirectory = $env:USERPROFILE; $shortcut.Description = 'terminal, editor and agents'; $shortcut.Save()
     "built $out\Osmium.exe"
 } catch {
-    Add-Content -Path "$root\log.txt" -Value "build failed: $_"
+    New-Item -ItemType Directory -Force "$env:USERPROFILE\.osm" | Out-Null
+    Add-Content -Path "$env:USERPROFILE\.osm\log.txt" -Value "build failed: $_"
     exit 1
 }

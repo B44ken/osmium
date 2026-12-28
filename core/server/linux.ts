@@ -2,11 +2,10 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 import { load } from '../config'
+import { app, buildApp, log, osm } from '../paths'
 import type { ConnectWindow, Registry } from './open'
-
-const root = resolve(import.meta.dir, '../..')
 
 // the window of platform/linux, else a chromium's app window, else the default browser
 export function openLinux(page: string, address?: string, keep = false): ConnectWindow | undefined {
@@ -20,9 +19,8 @@ export function openLinux(page: string, address?: string, keep = false): Connect
     const say = () => void console.log(`open ${page} in a browser`)
     if (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) return say()
     if (open !== 'browser') {
-        const app = join(root, 'platform/linux/build/osmium')
         // says what to install when the libraries are missing
-        if (!existsSync(app)) spawnSync('sh', [join(root, 'platform/linux/build.sh')], { stdio: 'inherit' })
+        if (buildApp && !existsSync(app)) spawnSync(buildApp[0]!, buildApp.slice(1), { stdio: 'inherit' })
         if (existsSync(app)) return run(address ? [app, '--url', address, String(width), String(height)] : [app], keep)
         const chromium = ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable', 'microsoft-edge', 'microsoft-edge-stable']
             .map(name => Bun.which(name)).find(Boolean)
@@ -46,16 +44,16 @@ export const systemd: Registry = {
         // on a desktop, wait for the session, which has the display that terminals pass on to what they run
         let target = 'default.target'
         try { systemctl('is-active', 'graphical-session.target'); target = 'graphical-session.target' } catch {}
-        const log = percent(join(root, 'log.txt'))
         mkdirSync(dirname(unit()), { recursive: true })
+        mkdirSync(dirname(log), { recursive: true })
         writeFileSync(unit(), `[Unit]
 Description=osmium server${target === 'default.target' ? '' : `\nAfter=${target}`}
 
 [Service]
-ExecStart=${[process.execPath, join(root, 'core/server/daemon.ts')].map(arg => quote(arg).replaceAll('$', '$$$$')).join(' ')}
+ExecStart=${osm('daemon').map(arg => quote(arg).replaceAll('$', '$$$$')).join(' ')}
 Environment=${quote(`PATH=${process.env.PATH ?? ''}`)}
-StandardOutput=append:${log}
-StandardError=append:${log}
+StandardOutput=append:${percent(log)}
+StandardError=append:${percent(log)}
 # what was started in a terminal and meant to outlive it is left alone, as on a mac
 KillMode=process
 

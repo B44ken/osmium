@@ -100,7 +100,7 @@ static class Osmium
         using (var process = Process.Start(start))
         {
             string line = process.StandardOutput.ReadLine();
-            if (line == null || !line.StartsWith("http")) throw new Exception("The osmium server did not start. See " + Path.Combine(root, "log.txt"));
+            if (line == null || !line.StartsWith("http")) throw new Exception("The osmium server did not start. See " + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".osm", "log.txt"));
             return line.Split(' ');
         }
     }

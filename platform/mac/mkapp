@@ -1,5 +1,6 @@
 #!/bin/sh
-# builds the window and installs it: mkapp [APP]. `osm` runs this too, when the window's source has changed
+# builds the window and installs it: mkapp [APP [OSM]]. `osm` runs this too, when the window's source has changed.
+# OSM is the compiled osmium to put inside; without it the app runs this source
 set -e
 cd "$(dirname "$0")"
 APP="${1:-$HOME/Applications/Osmium.app}"
@@ -8,8 +9,13 @@ NEW="$APP.new"
 rm -rf "$NEW"
 trap 'rm -rf "$NEW"' EXIT
 mkdir -p "$NEW/Contents/MacOS"
-# whole paths: the window finds this repo through its own source file
-swiftc -O -swift-version 6 -target "$(uname -m)-apple-macosx26.0" "$PWD/main.swift" "$PWD/window.swift" -o "$NEW/Contents/MacOS/Osmium"
+swiftc -O -swift-version 6 -target "${ARCH:-$(uname -m)}-apple-macosx26.0" main.swift window.swift -o "$NEW/Contents/MacOS/Osmium"
+if [ -n "$2" ]; then cp "$2" "$NEW/Contents/MacOS/osm"
+else
+  root=$(cd ../.. && pwd) bun=$(command -v bun)
+  printf '#!/bin/sh\nexec "%s" "%s/core/cmd/osm.ts" "$@"\n' "$bun" "$root" > "$NEW/Contents/MacOS/osm"
+  chmod +x "$NEW/Contents/MacOS/osm"
+fi
 
 cat > "$NEW/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -41,10 +47,11 @@ cat > "$NEW/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
-plutil -insert OsmiumBunExecutable -string "$(command -v bun)" "$NEW/Contents/Info.plist"
-# finder starts apps with a bare PATH, which would leave the server without node
-plutil -insert OsmiumPath -string "$PATH" "$NEW/Contents/Info.plist"
-codesign -f -s - "$NEW" 2>/dev/null
+# finder starts apps with a bare PATH, which would leave the server without what your terminal has. site/install notes a release's
+[ -n "$2" ] || plutil -insert OsmiumPath -string "$PATH" "$NEW/Contents/Info.plist"
+codesign -f -s - "$NEW/Contents/MacOS/osm" "$NEW" 2>/dev/null
+# a release is only packed
+[ -z "$2" ] || { rm -rf "$APP"; mv "$NEW" "$APP"; exit; }
 
 rm -rf "$APP"
 mv "$NEW" "$APP"

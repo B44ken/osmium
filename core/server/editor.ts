@@ -2,21 +2,18 @@
 import { spawn, ChildProcess } from "node:child_process"
 import { StreamMessageReader, StreamMessageWriter } from "vscode-jsonrpc/node"
 import { load } from '../config'
+import { bun, bundle } from '../paths'
+import { program } from './programs'
 
-const bin = `${import.meta.dir}/../../node_modules/.bin`
 // keyed by lsp language id, which is what client.ts sends and what it puts in textDocument/didOpen
-const tsls = `${bin}/typescript-language-server`
-const servers: Record<string, string[]> = {
-  typescript: [tsls, '--stdio'], typescriptreact: [tsls, '--stdio'],
-  javascript: [tsls, '--stdio'], javascriptreact: [tsls, '--stdio'],
-  python: [`${bin}/pyright-langserver`, '--stdio'],
-  c: ['clangd'], cpp: ['clangd'],
-  yaml: [`${bin}/yaml-language-server`, '--stdio'],
+const tsls = 'typescript-language-server'
+const servers: Record<string, string> = {
+  typescript: tsls, typescriptreact: tsls, javascript: tsls, javascriptreact: tsls,
+  python: 'pyright', c: 'clangd', cpp: 'clangd', yaml: 'yaml-language-server',
 }
 
 // rebuilt per request (~20ms) so a tab never opens a stale bundle
-const clientJS = async () =>
-  (await Bun.build({ entrypoints: [`${import.meta.dir}/../client/editor/client.ts`], target: "browser" })).outputs[0].text()
+const clientJS = async () => (await bundle('core/client/editor/client.ts')).js
 
 // read per request so a newly opened editor tab picks up the current opt+/opt- size, and send
 // only the font — a static yaml import would inline the api keys into the served bundle
@@ -29,7 +26,7 @@ export const editPage = (script: string, inline = '') => `<!doctype html><meta c
 <style>html,body{margin:0;height:100%;color-scheme:dark}.cm-editor{height:100vh}.cm-scroller{font-family:ui-monospace,Menlo,monospace}</style>
 <body>${inline}<script type=module src=${script}></script>`
 
-type Sock = Bun.ServerWebSocket<{ lang: string; proc?: ChildProcess; writer?: StreamMessageWriter }>
+type Sock = Bun.ServerWebSocket<{ lang: string; closed?: boolean; proc?: ChildProcess; writer?: Promise<StreamMessageWriter | undefined> }>
 
 export const editor = {
   async fetch(req: Request, server: Bun.Server<any>): Promise<Response | 'upgraded'> {
@@ -53,19 +50,25 @@ export const editor = {
   },
   websocket: {
     open(ws: Sock) {
-      if (!servers[ws.data.lang]) return ws.close(1008, `no lsp for ${ws.data.lang}`)
-      const [cmd, ...args] = servers[ws.data.lang]
-      const env = { ...process.env }
-      if (cmd === 'clangd') env.CPATH = [env.CPATH, '/opt/homebrew/include'].filter(Boolean).join(':')
-      const proc = spawn(cmd, args, { env, windowsHide: true, stdio: ["pipe", "pipe", "inherit"] })
-      // terminals live in this process too, so a language server that is missing or dies must not take it down
-      proc.on('error', error => { console.error(`could not start ${cmd}:`, error.message); ws.close(1011, 'lsp failed') })
-      proc.on('exit', () => ws.close(1011, 'lsp exited'))
-      new StreamMessageReader(proc.stdout!).listen(msg => ws.send(JSON.stringify(msg)))
-      ws.data.proc = proc
-      ws.data.writer = new StreamMessageWriter(proc.stdin!)
+      const name = servers[ws.data.lang]
+      if (!name) return ws.close(1008, `no lsp for ${ws.data.lang}`)
+      // the page writes at once, and on first use the server is still being downloaded
+      ws.data.writer = editor.start(ws, name).catch(error => { console.error(`could not start ${name}:`, error.message); ws.close(1011, 'lsp failed'); return undefined })
     },
-    message(ws: Sock, raw: string | Buffer) { ws.data.writer?.write(JSON.parse(raw.toString())).catch(() => {}) },
-    close(ws: Sock) { ws.data.proc?.kill() },
+    message(ws: Sock, raw: string | Buffer) { const text = raw.toString(); void ws.data.writer?.then(writer => writer?.write(JSON.parse(text))).catch(() => {}) },
+    close(ws: Sock) { ws.data.closed = true; ws.data.proc?.kill() },
+  },
+  async start(ws: Sock, name: string) {
+    const { command, env } = name === 'clangd'
+      ? { command: [name], env: { CPATH: [process.env.CPATH, '/opt/homebrew/include'].filter(Boolean).join(':') } }
+      : bun(await program(name, console.log), '--stdio')
+    if (ws.data.closed) return
+    const proc = spawn(command[0]!, command.slice(1), { env: { ...process.env, ...env }, windowsHide: true, stdio: ["pipe", "pipe", "inherit"] })
+    // terminals live in this process too, so a language server that is missing or dies must not take it down
+    proc.on('error', error => { console.error(`could not start ${name}:`, error.message); ws.close(1011, 'lsp failed') })
+    proc.on('exit', () => ws.close(1011, 'lsp exited'))
+    new StreamMessageReader(proc.stdout!).listen(msg => ws.send(JSON.stringify(msg)))
+    ws.data.proc = proc
+    return new StreamMessageWriter(proc.stdin!)
   },
 }

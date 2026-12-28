@@ -25,7 +25,7 @@ class Osmium: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegat
             let line = out.split(separator: "\n").last { $0.hasPrefix("http") }?.split(separator: " ") ?? []
             guard ok, line.count == 3, let url = URL(string: String(line[0])), let width = Double(line[1]), let height = Double(line[2]) else {
                 self.told = true   // there is no server to quit
-                self.alert("the osmium server did not start", "see \(root.appending(path: "log.txt").path)")
+                self.alert("the osmium server did not start", "see ~/.osm/log.txt")
                 return NSApp.terminate(nil)
             }
             self.open(url, CGSize(width: width, height: height))
@@ -123,12 +123,15 @@ class Osmium: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegat
         alert.runModal()
     }
 
-    // finder starts apps with a bare PATH, so the build notes where bun and node are
+    // osm is beside this program: the whole of osmium in a release, else a script mkapp wrote that runs the source
     func osm(_ args: [String], done: @escaping @MainActor (Bool, String) -> Void = { _, _ in }) {
         let process = Process(), out = Pipe()
-        process.executableURL = URL(filePath: Bundle.main.object(forInfoDictionaryKey: "OsmiumBunExecutable") as! String)
-        process.environment = ProcessInfo.processInfo.environment.merging(["PATH": Bundle.main.object(forInfoDictionaryKey: "OsmiumPath") as! String]) { $1 }
-        process.arguments = [root.appending(path: "core/cmd/osm.ts").path] + args
+        process.executableURL = Bundle.main.url(forAuxiliaryExecutable: "osm")
+        // finder starts apps with a bare PATH, so whatever installed this noted the one of its terminal
+        if let path = Bundle.main.object(forInfoDictionaryKey: "OsmiumPath") as? String {
+            process.environment = ProcessInfo.processInfo.environment.merging(["PATH": path]) { $1 }
+        }
+        process.arguments = args
         process.standardOutput = out
         process.terminationHandler = { process in
             let text = String(decoding: out.fileHandleForReading.availableData, as: UTF8.self), ok = process.terminationStatus == 0
@@ -137,8 +140,6 @@ class Osmium: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegat
         do { try process.run() } catch { done(false, "") }
     }
 }
-
-private let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
 final class GlassWindow: NSWindow {
     override var canBecomeKey: Bool { true }

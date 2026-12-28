@@ -1,16 +1,16 @@
 // `osm`: make sure the server is up, then hand the tab to an open window or start one.
 import { execFileSync } from 'node:child_process'
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs'
 import { connect as connectSocket } from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { load } from '../config'
+import { app, appChanged, buildApp, changed, log, mtime, osm, root } from '../paths'
 import { controlAddress } from './daemon'
 import { openLinux, systemd } from './linux'
 
 const port = () => Number(process.env.OSM_PORT) || 7222
 const base = () => `http://127.0.0.1:${port()}`
-const root = resolve(import.meta.dir, '../..')
 
 const health = async () => {
     try {
@@ -28,17 +28,6 @@ const health = async () => {
 }
 const up = async () => (await health()).state === 'up'
 
-const mtime = (path: string) => { try { return statSync(path).mtimeMs } catch { return 0 } }
-const latest = (dir: string): number => {
-    let at = 0
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        if (entry.isDirectory()) { if (entry.name !== 'tests') at = Math.max(at, latest(join(dir, entry.name))) }
-        else at = Math.max(at, mtime(join(dir, entry.name)))
-    }
-    return at
-}
-const stale = (started: number) => Math.max(latest(join(root, 'core')), mtime(join(root, 'package.json')), mtime(join(root, 'bun.lock'))) > started
-
 const waitDown = async () => {
     for (let i = 0; i < 200; i++) {
         try {
@@ -50,21 +39,22 @@ const waitDown = async () => {
 }
 
 const spawnServer = () => {
-    const log = openSync(join(root, 'log.txt'), 'a')
-    Bun.spawn([process.execPath, join(import.meta.dir, 'daemon.ts')], { cwd: homedir(), env: { ...process.env }, detached: true, windowsHide: true, stdin: 'ignore', stdout: log, stderr: log }).unref()
-    closeSync(log)
+    mkdirSync(dirname(log), { recursive: true })
+    const out = openSync(log, 'a')
+    Bun.spawn(osm('daemon'), { cwd: homedir(), env: { ...process.env }, detached: true, windowsHide: true, stdin: 'ignore', stdout: out, stderr: out }).unref()
+    closeSync(out)
 }
 
 async function waitUp() {
     for (let i = 0; i < 100; i++) { if (await up()) return; await Bun.sleep(100) }
-    throw new Error(`osmium did not start; see ${join(root, 'log.txt')}`)
+    throw new Error(`osmium did not start; see ${log}`)
 }
 
 export async function ensureServer() {
     const status = await health()
     if (status.state === 'quitting') { await waitDown(); spawnServer(); return waitUp() }
     if (status.state === 'up') {
-        if (!stale(status.started)) return
+        if (changed() <= status.started) return
         // never cut off an agent in the middle of something, or a live terminal
         if (status.busy > 0 || status.terminals > 0) return
         const windows = await fetch(`${base()}/windows`, { signal: AbortSignal.timeout(1000) }).then(r => r.json()).catch(() => 1) as number   // unsure means leave it alone
@@ -82,8 +72,7 @@ function openWindow(address?: string, keep = false): ConnectWindow | undefined {
     const { open, width, height } = load().window
     if (process.platform === 'linux') return openLinux(address ?? `http://localhost:${port()}/`, address, keep)
     if (process.platform === 'darwin') {
-        const app = join(homedir(), 'Applications/Osmium.app')
-        if (open !== 'browser' && !existsSync(app)) execFileSync('sh', [join(root, 'platform/mac/mkapp')], { stdio: 'inherit' })
+        if (open !== 'browser' && buildApp && !existsSync(app)) execFileSync(buildApp[0]!, buildApp.slice(1), { stdio: 'inherit' })
         const page = address ?? `http://localhost:${port()}/`
         // -n: a window on another computer is an app of its own, and -W waits for that one to end
         const args = open === 'browser' ? [page] : [...(address ? ['-n'] : []), ...(keep ? ['-W'] : []), '-a', app, ...(address ? ['--args', '--url', address, String(width), String(height)] : [])]
@@ -94,7 +83,6 @@ function openWindow(address?: string, keep = false): ConnectWindow | undefined {
         Bun.spawn(['rundll32.exe', 'url.dll,FileProtocolHandler', address ?? `http://localhost:${port()}/`], { detached: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).unref()
         return undefined
     }
-    const app = join(root, 'platform/win/build/Osmium.exe')   // built by platform/win/build.ps1
     if (existsSync(app)) {
         const proc = Bun.spawn(address ? [app, '--url', address, String(width), String(height)] : [app], { detached: !keep, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
         if (keep) return { exited: proc.exited }
@@ -197,7 +185,7 @@ const launchd: Registry = {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>com.brad.osmium.server</string>
-  <key>ProgramArguments</key><array>${[process.execPath, join(root, 'core/cmd/osm.ts'), 'start'].map(text).join('')}</array>
+  <key>ProgramArguments</key><array>${osm('start').map(text).join('')}</array>
   <key>EnvironmentVariables</key><dict><key>PATH</key>${text(process.env.PATH ?? '')}</dict>
   <key>RunAtLoad</key><true/>
   <key>AbandonProcessGroup</key><true/>
@@ -215,7 +203,7 @@ const runBuild = (script: string) => {
     })
 }
 
-export function always(mode?: string, registry: Registry = process.platform === 'win32' ? windowsRegistry : process.platform === 'linux' ? systemd : launchd, exe = join(root, 'platform/win/build/Osmium.exe'), build: (script: string) => void = runBuild): boolean {
+export function always(mode?: string, registry: Registry = process.platform === 'win32' ? windowsRegistry : process.platform === 'linux' ? systemd : launchd, exe = app, build: (script: string) => void = runBuild): boolean {
     if (mode === 'on' && (registry === launchd || registry === systemd)) { registry.set('Osmium', ''); return true }
     if (mode === 'on') {
         const win = dirname(exe)
@@ -233,14 +221,9 @@ export function always(mode?: string, registry: Registry = process.platform === 
 // rebuild a changed native window in the background; it replaces itself from the next open
 function rebuild() {
     if (process.env.OSM_PORT) return   // a second server is not the installed app's
-    const mac = join(root, 'platform/mac'), win = join(root, 'platform/win'), linux = join(root, 'platform/linux')
-    const [sources, built, build] = process.platform === 'darwin'
-        ? [['main.swift', 'window.swift', 'mkapp'].map(file => join(mac, file)), join(homedir(), 'Applications/Osmium.app/Contents/MacOS/Osmium'), ['sh', join(mac, 'mkapp')]]
-        : process.platform === 'linux' ? [['osmium.c', 'build.sh'].map(file => join(linux, file)), join(linux, 'build/osmium'), ['sh', join(linux, 'build.sh')]]
-        : [['Osmium.cs', 'build.ps1'].map(file => join(win, file)), join(win, 'build/Osmium.exe'), ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(win, 'build.ps1')]]
-    if (Math.max(...sources.map(mtime)) <= mtime(built)) return
+    if (!buildApp || !appChanged()) return
     try {
-        Bun.spawn(build,
+        Bun.spawn(buildApp,
             { cwd: root, detached: true, windowsHide: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).unref()
     } catch {}
 }

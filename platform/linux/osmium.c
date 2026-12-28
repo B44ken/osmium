@@ -1,4 +1,4 @@
-// the linux app: one window around the page, as platform/win/Osmium.cs is on windows. built by build.sh, which defines BUN, OSM and BUN_PATH.
+// the linux app: one window around the page, as platform/win/Osmium.cs is on windows. built by build.sh.
 #include <gtk/gtk.h>
 #include <webkit/webkit.h>
 #include <libsoup/soup.h>
@@ -13,16 +13,15 @@ static int width = 900, height = 600;
 static gboolean told;               // the server is already quitting
 static gboolean held[256];          // keys down, to tell a repeat
 
-// desktop launchers may start apps without bun on PATH, so the build notes where bun and node are
+// osm is beside this program: the whole of osmium in a release, else a script build.sh wrote that runs the source
 static GSubprocess *osm(GSubprocessFlags flags, const char *command, GFile **files, int count) {
     g_autoptr(GPtrArray) args = g_ptr_array_new_with_free_func(g_free);
-    g_ptr_array_add(args, g_strdup(BUN));
-    g_ptr_array_add(args, g_strdup(OSM));
+    g_autofree char *self = g_file_read_link("/proc/self/exe", NULL), *folder = g_path_get_dirname(self ? self : ".");
+    g_ptr_array_add(args, g_build_filename(folder, "osm", NULL));
     g_ptr_array_add(args, g_strdup(command));
     for (int i = 0; i < count; i++) if (g_file_peek_path(files[i])) g_ptr_array_add(args, g_strdup(g_file_peek_path(files[i])));
     g_ptr_array_add(args, NULL);
     g_autoptr(GSubprocessLauncher) launcher = g_subprocess_launcher_new(flags);
-    g_subprocess_launcher_setenv(launcher, "PATH", BUN_PATH, TRUE);
     g_subprocess_launcher_set_cwd(launcher, g_get_home_dir());
     return g_subprocess_launcher_spawnv(launcher, (const char *const *)args->pdata, NULL);
 }
@@ -172,7 +171,7 @@ static void create(GtkApplication *app) {
 static void failed(GtkApplication *app) {
     GtkWindow *alert = GTK_WINDOW(gtk_application_window_new(app));
     gtk_window_set_title(alert, "Osmium");
-    g_autofree char *text = g_strdup_printf("The osmium server did not start. See log.txt beside %s", OSM);
+    const char *text = "The osmium server did not start. See ~/.osm/log.txt";
     GtkWidget *label = gtk_label_new(text);
     gtk_label_set_wrap(GTK_LABEL(label), TRUE);
     gtk_label_set_selectable(GTK_LABEL(label), TRUE);
