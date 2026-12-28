@@ -14,8 +14,11 @@ const agents: Record<string, { env?: string, modes: Record<string, string> }> = 
     codex: { env: 'CODEX_PATH', modes: { auto: 'agent', bypass: 'agent-full-access', ask: 'read-only' } },
     opencode: { modes: { auto: 'build', bypass: 'build', ask: 'build' } },
 }
-// opencode has no permission modes; its rules come from config instead
-const opencodeRules: Record<string, object> = { auto: {}, bypass: { permission: 'allow' }, ask: { permission: { edit: 'ask', bash: 'ask' } } }
+// opencode has no permission modes; its rules come from config instead, which outranks the user's own.
+// denying execute turns code mode off, so mcp tools such as ours are called by name and show as themselves
+const rule = (action: string, effect: string) => ({ action, resource: '*', effect })
+const rules = (...list: object[]) => ({ permissions: [...list, rule('execute', 'deny')] })
+export const opencodeRules: Record<string, object> = { auto: rules(), bypass: rules(rule('*', 'allow')), ask: rules(rule('edit', 'ask'), rule('shell', 'ask')) }
 export const ladder = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
 // a picked level stays across model switches: the same level when the new model has it, else the nearest one it does
 export function nearestEffort(values: string[], wanted: string, fallback?: string) {
@@ -35,7 +38,9 @@ export async function elicit(params: acp.CreateElicitationRequest, io: Io, signa
     turnActive: () => boolean = () => true): Promise<acp.CreateElicitationResponse> {
     if (!acp.CreateElicitationRequest.isForm(params)) throw new Error('unsupported elicitation mode')
     const properties = Object.entries(params.requestedSchema.properties ?? {})
-    const questions: Question[] = properties.map(([id, field]) => {
+    // opencode puts the typed answer to a question in a second field, KEY_custom. here it is one question that also takes text
+    const custom = (id: string) => properties.some(([other]) => other === `${id}_custom`) ? `${id}_custom` : undefined
+    const questions: Question[] = properties.filter(([id]) => !(id.endsWith('_custom') && custom(id.slice(0, -7)))).map(([id, field]) => {
         let options: Question['options'] = []
         if (acp.ElicitationPropertySchema.isString(field)) {
             options = field.oneOf?.map(o => ({ label: o.title, value: o.const, description: o.description ?? undefined }))
@@ -47,8 +52,10 @@ export async function elicit(params: acp.CreateElicitationRequest, io: Io, signa
         } else if (acp.ElicitationPropertySchema.isBoolean(field)) {
             options = [{ label: 'yes', value: 'true' }, { label: 'no', value: 'false' }]
         }
-        return { id, question: String(field.title ?? id), header: field.description ? String(field.description) : undefined, options,
-            multiSelect: field.type === 'array', required: params.requestedSchema.required?.includes(id) ?? false }
+        // opencode's title is the short header and its description the question
+        const [question, header] = provider === 'opencode' && field.description ? [field.description, field.title] : [field.title ?? id, field.description]
+        return { id, question: String(question), header: header ? String(header) : undefined, options,
+            multiSelect: field.type === 'array', required: params.requestedSchema.required?.includes(id) ?? false, ...(custom(id) ? { freeform: true } : {}) }
     })
     const answers = await io.ask({ t: 'askq', title: `${provider}: ${params.message}`, questions }, signal)
     const asyncQuestion = ((params._meta as { codex?: { delivery?: string } } | undefined)?.codex)?.delivery === 'async'
@@ -70,12 +77,15 @@ export async function elicit(params: acp.CreateElicitationRequest, io: Io, signa
     }
     if (answers === undefined) return { action: 'cancel' }
     if (answers === null) return { action: 'decline' }
-    const content = Object.fromEntries(properties.filter(([id]) => answers[id]?.length).map(([id, field]) => {
+    const content = Object.fromEntries(properties.filter(([id]) => answers[id]?.length).flatMap(([id, field]) => {
         const answer = answers[id]!
-        const values = typeof answer === 'string' ? [answer] : answer
+        let values = typeof answer === 'string' ? [answer] : answer
+        const other = custom(id), options = questions.find(q => q.id === id)?.options
+        const typed = other ? values.filter(value => !options?.some(o => o.value === value)) : []
+        values = values.filter(value => !typed.includes(value))
         const value = field.type === 'array' ? values : field.type === 'boolean' ? values[0] === 'true'
             : field.type === 'number' || field.type === 'integer' ? Number(values[0]) : values[0]
-        return [id, value]
+        return [...values.length ? [[id, value]] : [], ...typed.length ? [[other!, typed.join(', ')]] : []]
     }))
     z.fromJSONSchema(params.requestedSchema as z.core.JSONSchema.JSONSchema).parse(content)
     return { action: 'accept', content }
@@ -145,8 +155,10 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
     if (mode === undefined) throw new Error('agent.permissions must be auto, ask, or bypass')
     if (!existsSync(cwd)) throw new Error(`no such directory: ${cwd}`)
     const path = agent.env && process.env[agent.env] || await program(provider!, text => io.chat({ t: 'note', id: 'download', text }))
+    // opencode's acp runs a private server of its own, which ends when this closes its input
     const command = agent.env ? osm(`acp-${provider}`) : [path, 'acp']
-    const env = agent.env ? { [agent.env]: path } : { OPENCODE_CONFIG_CONTENT: JSON.stringify(opencodeRules[config.permissions]) }
+    // the opencode that runs here is the user's own or the pinned one, and neither is osmium's to update
+    const env = agent.env ? { [agent.env]: path } : { OPENCODE_CONFIG_CONTENT: JSON.stringify(opencodeRules[config.permissions]), OPENCODE_DISABLE_AUTOUPDATE: '1' }
     const proc = spawn(command[0]!, command.slice(1), { windowsHide: true, env: { ...process.env, ...env }, stdio: 'pipe', cwd })
     proc.stderr.setEncoding('utf8').on('data', stderr)
     proc.stdin.on('error', () => {})   // a dead adapter is reported by its exit
@@ -160,6 +172,7 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
     })
     const shutdown = async () => {
         closing = true
+        clearTimeout(quiet)
         proc.stdin.end()
         // opencode ignores a polite kill while it sets itself up on its first run, which takes half a minute
         const ask = setTimeout(() => proc.kill(), 3000), force = setTimeout(() => proc.kill('SIGKILL'), 4000) // under a quit's 8s
@@ -169,12 +182,26 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
         connection.close()
     }
     let prompts = 0, detached = false
-    let promptError: unknown
     let unprompted = false   // claude starts turns by itself, such as when a background command finishes; no prompt reports their end
     let compacting = ''   // the call for compacting a chat left idle, which claude also starts by itself. nothing but the call reports its end
     const calls = new Map<string, { id: string, name: string }>(), tool = toolEvents(provider!, calls)
+    // opencode wakes a session by itself too, when a background job finishes, and nothing marks that turn's end
+    // ponytail: ten quiet seconds with no tool running count as the end; use a real one once its acp sends it
+    let quiet: ReturnType<typeof setTimeout> | undefined
+    const running = new Set<string>()
+    const settle = () => {
+        clearTimeout(quiet)
+        if (provider !== 'opencode' || !unprompted || prompts || running.size) return
+        quiet = setTimeout(() => { unprompted = false; io.chat({ t: 'end', error: false }) }, 10_000)
+    }
     const connection = acp.client({ name: 'osmium' })
         .onNotification(acp.methods.client.session.update, ({ params: { update } }) => {
+            // of opencode's own subagents only the tool calls belong in this chat: their words and context are theirs
+            if (update._meta?.['opencode/child-session'] && !update.sessionUpdate.startsWith('tool_call')) return
+            if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
+                if (update.status === 'completed' || update.status === 'failed') running.delete(update.toolCallId)
+                else running.add(update.toolCallId)
+            }
             const meta = update._meta?.codex as CodexMeta | undefined
             if (meta?.threadStatus) {
                 const type = meta.threadStatus.type
@@ -221,6 +248,7 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
                 case 'session_info_update': if (update.title) io.chat({ t: 'title', text: update.title }); break
                 case 'available_commands_update': io.chat({ t: 'commands', commands: update.availableCommands.map(({ name, description }) => ({ name, description })) }); break
             }
+            settle()
         })
         .onNotification('quota/status_update', (params: unknown) => params, ({ params }) => {
             if (provider !== 'claude') return
@@ -264,33 +292,17 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
     const steerFailed = (error: unknown) => Object.assign(new Error(error instanceof Error ? error.message : String(error)), { steer: true })
     const once = async (params: acp.PromptRequest) => {
         prompts++; unprompted = false
+        clearTimeout(quiet)
         // cleared before end goes out: its handler sends the next queued message, which must be a prompt and not a steer
         const result = await orDied(remote.request(acp.methods.agent.session.prompt, params)).finally(() => { prompts-- })
+        running.clear()   // updates of a child still at work stop here, so its calls never report an end
         io.chat({ t: 'end', error: result.stopReason !== 'end_turn' && result.stopReason !== 'cancelled', message: result.stopReason })
-        void quota()
-    }
-    // opencode has no steering request: a second prompt joins the running turn, and both end together
-    const counted = async (params: acp.PromptRequest) => {
-        prompts++; unprompted = false
-        let result: { stopReason: string } | undefined, failure: unknown
-        try { result = await orDied(remote.request(acp.methods.agent.session.prompt, params)) }
-        catch (error) { failure = error }
-        prompts--
-        if (failure) {
-            if (prompts) { promptError ??= failure; return }
-            const error = promptError ?? failure; promptError = undefined
-            throw error
-        }
-        if (prompts) return
-        if (promptError) { const error = promptError; promptError = undefined; throw error }
-        io.chat({ t: 'end', error: result!.stopReason !== 'end_turn' && result!.stopReason !== 'cancelled', message: result!.stopReason })
         void quota()
     }
     const say = async (text: string, images: Picture[] = [], steer = false) => {
         if (images.length && !takesImages) throw new Error(`${provider} cannot take images, so the message was not sent`)
         const params: acp.PromptRequest = { sessionId, prompt: promptContent(text, images) }
         if (steer && (prompts || detached)) {
-            if (provider === 'opencode') { await counted(params); return }
             const request = { ...params, _meta: { steering: { idleBehavior: 'promptRequired' } } } as acp.PromptRequest
             let result: { outcome: string }
             try { result = await orDied(remote.request<{ outcome: string }>('_session/steering', request)) }
@@ -300,7 +312,7 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
             if (result.outcome === 'promptRequired') throw steerFailed(new Error('the turn had ended'))
             throw steerFailed(new Error('could not deliver the answer'))
         }
-        return provider === 'opencode' ? counted(params) : once(params)
+        return once(params)
     }
     const setup = async (): Promise<Backend> => {
         const { agentCapabilities } = await remote.request(acp.methods.agent.initialize, {
