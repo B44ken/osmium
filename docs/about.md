@@ -1,0 +1,788 @@
+# about osmium
+
+osmium is one quiet window for your terminals, files, web pages and coding agents. each is a tab. the tabs live in a sidebar that stays out of sight until you hold `opt` (`alt` on windows and linux).
+
+a small server runs on your computer and does the work. the window only shows it. so you can close the window, reload it, or open the same osmium on your phone, and your agents and terminals keep going.
+
+agents run on [opencode](https://opencode.ai) 2, with your own accounts. they can start each other, talk to each other, and keep going until they say they are done.
+
+this page lists everything osmium does today. `opt` means `alt` wherever you are not on a mac.
+
+## contents
+
+- [install](#install)
+  - [mac](#mac)
+  - [windows](#windows)
+  - [linux](#linux)
+  - [phone and other devices](#phone-and-other-devices)
+  - [from source](#from-source)
+- [first steps](#first-steps)
+- [every shortcut](#every-shortcut)
+- [tabs and the sidebar](#tabs-and-the-sidebar)
+- [the terminal](#the-terminal)
+- [the editor](#the-editor)
+- [files](#files)
+- [web tabs](#web-tabs)
+- [3d models](#3d-models)
+- [agents](#agents)
+  - [accounts](#accounts)
+  - [models and thinking](#models-and-thinking)
+  - [the chat](#the-chat)
+  - [permissions and questions](#permissions-and-questions)
+  - [loops](#loops)
+  - [past chats](#past-chats)
+- [agents working together](#agents-working-together)
+  - [the agent tool](#the-agent-tool)
+  - [the local http api](#the-local-http-api)
+- [usage limits](#usage-limits)
+- [the osm command](#the-osm-command)
+- [settings](#settings)
+- [the server, closing and quitting](#the-server-closing-and-quitting)
+- [the window on each system](#the-window-on-each-system)
+- [remote access](#remote-access)
+  - [tunnels](#tunnels)
+  - [names](#names)
+  - [on a phone](#on-a-phone)
+  - [from another computer](#from-another-computer)
+- [security](#security)
+- [where files are kept](#where-files-are-kept)
+- [what leaves your computer](#what-leaves-your-computer)
+- [the demo on the homepage](#the-demo-on-the-homepage)
+- [troubleshooting](#troubleshooting)
+- [known limits](#known-limits)
+
+## install
+
+| | install command | from source |
+|---|---|---|
+| mac, apple silicon, macos 26 or newer | yes | yes |
+| mac, intel | no | the code allows for it, nobody has tried it |
+| windows, 64-bit | a script that sets up the source | yes |
+| linux | not yet | yes |
+| phone or tablet | nothing to install, it opens your computer's osmium | |
+
+agents need opencode 2. if you don't have it, osmium downloads its own copy the first time an agent starts, about 220 mb on a mac. see [accounts](#accounts) for signing in.
+
+### mac
+
+**you need** a mac with apple silicon and macos 26 or newer. nothing else.
+
+**install**, in terminal:
+
+```bash
+curl -fsSL osm.boratto.ca/install | bash
+```
+
+it downloads about 70 mb from github, checks the download against its checksum, and puts the app in `~/Applications/Osmium.app`. it links the `osm` command to `~/.local/bin/osm`, and adds that folder to your PATH in `~/.zshrc` or `~/.bash_profile` if it isn't there. it never asks for sudo.
+
+it looks at everything first. if something is wrong, such as an older macos or another program called `osm`, it says so and changes nothing. if your `osm` runs from a source folder, it leaves that alone and tells you how to switch.
+
+the app is not signed by apple. the install command isn't bothered by that, but macos may refuse to open a copy you downloaded with a browser.
+
+then open osmium from `~/Applications`, or run `osm term` in a new terminal.
+
+the app remembers the PATH of the terminal you installed it from. apps started from the finder get a bare one, and without this osmium would not find your tools. if your PATH changes a lot, run the install command again.
+
+**update:** run the same command again. then quit osmium with `opt q` and open it again. osmium does not check for updates by itself.
+
+**uninstall:**
+
+```bash
+osm server always off
+osm quit
+rm -rf ~/Applications/Osmium.app ~/.local/bin/osm
+rm -rf ~/.osm # your chats, settings and tabs too
+```
+
+the line the installer added to `~/.zshrc` or `~/.bash_profile` is under `# osmium`. the window's own web data is in `~/Library/WebKit/com.brad.osmium` and `~/Library/Caches/com.brad.osmium`.
+
+### windows
+
+there is no finished app to download yet. the script sets up the source and builds the window on your computer.
+
+**you need** 64-bit windows and [git](https://git-scm.com) (`winget install Git.Git`). the window uses the webview2 runtime and the c# compiler that come with windows. the script installs [bun](https://bun.sh) if you don't have it, and stops if yours is older than 1.4.
+
+**install**, in powershell:
+
+```powershell
+irm osm.boratto.ca/install.ps1 | iex
+```
+
+it puts the code in `%LOCALAPPDATA%\osmium`, installs its dependencies (plan for about 1 gb), builds `Osmium.exe`, adds osmium to the start menu, and adds the folder to your PATH. it needs no admin rights. set `$env:OSM_DIR` first to use another folder.
+
+**update:** run the same command again, then quit and reopen osmium. it uses `git pull --ff-only`, so changes of your own are never overwritten.
+
+**uninstall:** run `osm server always off` and `osm quit`. then delete `%LOCALAPPDATA%\osmium`, `Osmium` from the start menu, and the folder's entry in your PATH. `%USERPROFILE%\.osm` holds your chats and settings.
+
+### linux
+
+the install command does not work on linux yet: it stops and says so. osmium runs from source.
+
+**you need** git, [bun](https://bun.sh) 1.4 or newer, and for its own window a c compiler, gtk 4 and webkitgtk 6.0:
+
+```bash
+# debian, ubuntu
+sudo apt install gcc libc6-dev pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
+# fedora
+sudo dnf install gcc pkgconf-pkg-config gtk4-devel webkitgtk6.0-devel
+# arch
+sudo pacman -S gcc pkgconf gtk4 webkitgtk-6.0
+```
+
+**install:**
+
+```bash
+git clone https://github.com/B44ken/osmium.git ~/.local/share/osmium
+cd ~/.local/share/osmium
+bun install --frozen-lockfile
+mkdir -p ~/.local/bin
+ln -s "$PWD/osm" ~/.local/bin/osm # this folder has to be on your PATH
+osm term
+```
+
+the first `osm term` builds the window and adds osmium to your app menu. `sh platform/linux/build.sh` does the same by hand.
+
+ubuntu 23.10 and newer don't let the window use its sandbox until you allow it once. the build says so, and prints the command to run. osmium won't use the window without the sandbox.
+
+without the window's libraries osmium still works. it opens in chromium, chrome or edge as an app window, or else in your default browser. with no display at all it prints the address to open.
+
+**update:** `git pull && bun install --frozen-lockfile` in that folder, then quit and reopen osmium. the window is rebuilt by itself when its source has changed.
+
+**uninstall:**
+
+```bash
+osm server always off
+osm quit
+rm -rf ~/.local/share/osmium ~/.local/bin/osm
+rm -f ~/.local/share/applications/com.brad.osmium.desktop
+rm -f ~/.local/share/icons/hicolor/512x512/apps/com.brad.osmium.png
+rm -rf ~/.osm # your chats, settings and tabs too
+```
+
+### phone and other devices
+
+nothing to install. your phone opens the osmium on your computer, through a password and a tunnel:
+
+```bash
+osm remote password
+osm remote on
+```
+
+scan the qr code it prints. in chrome on android, pick `install app` or `add to home screen` from the menu to get an app of its own. it is built for android; it should open in any modern browser, but others have not been tried. see [remote access](#remote-access).
+
+**update:** nothing to do, it always shows what your computer serves. **uninstall:** remove the app from the phone, and sign it out with `osm remote devices rm N`.
+
+### from source
+
+works on all three systems, and is how you change osmium itself. you need git and [bun](https://bun.sh) 1.4 or newer. on a mac you also need apple's command line tools (`xcode-select --install`) with a swift that can build for macos 26.
+
+```bash
+git clone https://github.com/B44ken/osmium.git
+cd osmium
+bun install --frozen-lockfile
+ln -s "$PWD/osm" ~/.local/bin/osm # on windows put this folder on your PATH, for osm.cmd
+osm term
+```
+
+on a mac the first `osm term` builds `~/Applications/Osmium.app`, which runs this folder. on windows run `platform\win\build.ps1` once to build the window; until then osmium opens in edge.
+
+a change in `core/` is picked up the next time you quit and open osmium. to make a release archive, run `bun platform/build.ts`, which leaves it in `dist/`. only `darwin-arm64` has been tried; `darwin-x64`, `linux-x64`, `linux-arm64` and `windows-x64` are accepted too. an archive for linux or windows does not contain the window.
+
+## first steps
+
+1. open osmium. with no tabs from last time, it starts a terminal in your home folder.
+2. hold `opt`. the sidebar slides out. let go and it is gone.
+3. press `opt t`, then `a` for an agent, `t` for a terminal, `w` for the web or `e` for the editor.
+4. if you have no account connected yet, run `osm opencode auth login` in a terminal tab.
+5. ask the agent something. press `opt m` to change its model.
+
+new tabs start in the folder of the tab you are on. to work in a project, `cd` there in a terminal and press `opt t`.
+
+## every shortcut
+
+**everywhere**
+
+| keys | does |
+|---|---|
+| hold `opt` | shows the sidebar until you let go |
+| `opt t` | new tab menu. then `t` terminal, `a` agent, `w` web, `e` editor. arrows and enter work too, escape closes it |
+| `opt w` | closes the tab, and stops what is in it |
+| `opt r` | renames the tab. enter keeps the name, escape doesn't, an empty name brings the default back |
+| `opt [` `opt ]` | previous and next tab |
+| `opt -` `opt +` | smaller and larger text, for every tab of this kind. it is saved in `osm.yaml` |
+| `opt m` | the model picker, in an agent |
+| `opt q` | quits osmium |
+
+you can keep `opt` held between keys: `opt t t` is a new terminal. letters go by where the key is, not by your keyboard layout. `ctrl+alt` is left alone, because that is altgr and types characters.
+
+**the mac app:** `cmd q` quits. `cmd w` hides the window and stops nothing. the usual `cmd z`, `shift cmd z`, `cmd x`, `cmd c`, `cmd v` and `cmd a` work.
+
+**windows and linux:** `alt f4` and the window's x quit. on linux `ctrl shift c` copies.
+
+**in a chat**
+
+| keys | does |
+|---|---|
+| `enter` | sends. while the agent works, your message joins the running turn |
+| `ctrl enter` (or `cmd enter`) | sends when the turn ends |
+| `shift enter` | new line |
+| `tab` | completes a slash command |
+| paste | attaches a picture |
+
+**in the model picker**
+
+| keys | does |
+|---|---|
+| `↑` `↓` | moves between models |
+| `←` `→` | less or more thinking |
+| letters | jump to a model by name |
+| `enter` | picks it |
+| `escape` or `opt m` | closes the picker |
+
+**in the editor** (`mod` is `cmd` on a mac, `ctrl` elsewhere)
+
+| keys | does |
+|---|---|
+| `mod s` | saves |
+| `mod z`, and `shift cmd z` on a mac or `ctrl y` elsewhere | undo and redo |
+| `mod f`, then `mod g` or `F3` | find and replace, next match. with `shift`, the one before |
+| `mod d` | selects the next place with the same text |
+| `shift mod l` | selects all of them |
+| `opt mod g` | go to a line |
+| `tab` `shift tab` | indent more and less |
+| `mod /` | comments the line in or out |
+| `opt ↑` `opt ↓` | moves the line. with `shift`, copies it |
+| `opt mod ↑` `opt mod ↓` | another cursor above or below |
+| `shift mod k` | deletes the line |
+| `ctrl space` | suggestions |
+| `F8` | the next error |
+| `shift mod m` | a list of all errors |
+| `F12`, or `mod` and a click | goes to the definition, if it is in the same file |
+
+these are the main ones. the rest are [codemirror's defaults](https://codemirror.net/docs/ref/#commands.defaultKeymap).
+
+## tabs and the sidebar
+
+there are four kinds of tab: terminal, editor, web page and agent.
+
+**opening it.** hold `opt`, or move the mouse to the left edge of the window. the mouse way is there because a web page from another site can keep the keyboard to itself.
+
+**what it lists.** first your terminals, editors and web pages. then agents, each under the one that started it. below that:
+
+- on an agent's tab, the past chats of the same folder
+- on any other tab, the files of its folder
+
+the `+` at the bottom is the new tab menu.
+
+**click and drag.** a click opens a tab, and a double click renames it. drag a tab onto another to move it there; agents only move among those with the same parent. click a heading to fold that part away. an agent that started others has an arrow to hide them; hidden ones show as a small branch with their number.
+
+**the model's name.** beside each agent is its model, in short. it breathes while the agent works, is white when it has finished and you haven't looked, and is faded once you have. a folded agent speaks for the ones it hides.
+
+**coming back.** every window keeps its own tabs, their order and what was folded. a reload gets them back, and a new window takes over the last one closed. phones and computers are kept apart, so your phone doesn't take over your desk's tabs. agents still running reconnect at once; stopped ones wait until you look at them, so opening osmium with twenty old chats doesn't start twenty agents.
+
+**closing.** `opt w` ends the terminal or stops the agent in the tab. closing an agent takes you to the one that started it. closing the window is something else, see [closing and quitting](#the-server-closing-and-quitting).
+
+## the terminal
+
+a terminal runs your own login shell (`$SHELL`) on mac and linux, and powershell on windows. it starts in the folder of the tab you came from.
+
+- **it outlives the page.** after a reload you get the screen back, up to the last 256 kb of output. a shell ends when it exits or its tab is closed.
+- **after a quit** the shell is gone, but its tab comes back as a new shell in the same folder.
+- **it knows where you are.** the sidebar lists the files of the folder you `cd` to, and new tabs open there.
+- **`exit`** closes the tab.
+- **scrollback** is 10,000 lines.
+- `osm` is always on the PATH inside, so you can type `osm edit notes.md` and it opens beside you. `OSM=1` is set, for scripts that want to know.
+
+on a mac, `opt` also works as meta for the shell, for the keys osmium doesn't use.
+
+## the editor
+
+a small code editor for quick changes, built on [codemirror](https://codemirror.net). open a file from the sidebar, with `osm edit file`, or on mac and linux with **open with → osmium**.
+
+- `mod s` saves. **nothing is saved for you**, and closing the tab does not ask.
+- a file that doesn't exist opens empty, and is made when you save. a new editor tab is `untitled.txt` in the current folder.
+- syntax colours for the many languages codemirror knows, picked by the file's name.
+- line numbers, folding, bracket matching, several cursors, find and replace. long lines wrap.
+
+**language servers** give errors, suggestions, a description when you hover, and go to definition:
+
+| files | server | where it comes from |
+|---|---|---|
+| `ts` `mts` `cts` `tsx` `js` `mjs` `cjs` `jsx` | typescript-language-server | downloaded on first use |
+| `py` `pyi` | pyright | downloaded on first use |
+| `yaml` `yml` | yaml-language-server | downloaded on first use |
+| `c` `h` `cc` `cpp` `cxx` `hh` `hpp` `hxx` | clangd | you install it, and it must be on your PATH |
+
+each open file has a server of its own, which stops with its tab. downloads go to `~/.osm/programs`, at the versions osmium was made with and checked against their checksums. if a server can't start, the editor still works without it.
+
+## files
+
+the sidebar lists the files of the current folder, folders first. click a folder to look inside, `../` to go up, and a file to open it in the editor. names that start with a dot are left out.
+
+it is for finding and opening. to move, rename or delete files, use a terminal or ask an agent.
+
+## web tabs
+
+`opt t w` opens an empty tab that asks for an address, once. after that the page has the whole tab. `osm web github.com` does it from a terminal, and links in an agent's reply open in one too.
+
+you can leave out `https://`. addresses on your own computer, such as `localhost:3000`, get `http://`.
+
+**some sites refuse.** a page can say that it may not be shown inside another. osmium asks first, and then shows a button to open it in your browser instead of a blank tab.
+
+**local pages.** `osm web ./index.html` shows a file from your computer. its scripts run, but in a sandbox: it can't reach osmium or read anything from it.
+
+**the keyboard.** once you click into a page from another site, that page gets the keys. the mac and linux apps still pass osmium's `opt` shortcuts on. on windows and in a browser they don't get through, so move the mouse to the left edge.
+
+## 3d models
+
+`osm web ./part.step` shows a 3d model. `.step`, `.stp` and `.glb` work, from your computer or from an address.
+
+drag to orbit, drag with the right button to pan, scroll to zoom. `fit` brings the whole model back into view. your file is read on your computer, but the code that decodes step files comes from jsdelivr.
+
+## agents
+
+an agent is a chat with a model that can read and change files and run commands in its folder. osmium shows the chat; opencode 2 runs it. osmium uses the `opencode` on your PATH if it is a 2.x, and otherwise its own copy.
+
+everything goes through that one program, so every model gets the same tools, and there is one place to sign in.
+
+claude models here run with opencode's tools, not with claude code's. `AGENTS.md` is read (or `CLAUDE.md` where there is none), and so is `~/.claude/skills`. claude code's rules, memory, hooks, plugins and mcp servers are not.
+
+### accounts
+
+```bash
+osm opencode auth login
+```
+
+it lists what you can connect. `claude-agent` is a claude plan, and also needs [claude code](https://claude.com/claude-code) signed in. `openai` is a chatgpt account. there are many more, and you can connect several.
+
+`osm opencode` runs exactly the opencode that your agents use, so a login there always reaches them. osmium itself never reads or stores your model keys.
+
+### models and thinking
+
+a model is written `provider/model`:
+
+| you write | you get |
+|---|---|
+| `claude/opus`, `claude/sonnet`, `claude/haiku` | your claude plan. the same as `claude-agent/...` |
+| `codex/MODEL` | your chatgpt account. the same as `openai/...` |
+| `vercel/deepseek/deepseek-v4.1-flash` | vercel's ai gateway |
+| `opencode/MODEL` | opencode's own models. if it has none by that name, another provider's that does |
+| `provider/model` | anything else opencode offers you |
+
+a provider on its own, such as `claude`, picks a default from it.
+
+`opt m` opens the picker. it lists the models in `agent.models` from your [settings](#settings), by provider, not everything opencode has. being in the list doesn't mean you are signed in to it. if you aren't, the agent says so.
+
+the thinking levels beside it are the ones the model has. your choice stays with the chat. if you change to a model without that level, it gets the nearest one.
+
+the model can be changed at any time except in the middle of a reply. the chat goes on with the new one.
+
+### the chat
+
+- **the message box** shows the model, its thinking level and how full its context is.
+- **sending while it works** adds to the running turn. `ctrl enter` holds the message until the turn ends; click `×` on a waiting message to take it back.
+- **stopping:** with an empty box, the send button stops the turn. it says `thinking` or `pending` at the time.
+- **pictures:** paste them. png, jpeg, gif and webp go as they are, others become png. a model that can't see pictures says so.
+- **slash commands:** type `/` for what opencode offers, and `tab` to complete the first.
+- **tool calls** are one line each. click one to see what came out of it.
+- **thinking** is folded. click to read it.
+- **a plan** the agent makes stays above the message box until all of it is done.
+- **pictures in replies:** agents can show you a screenshot. they copy it to `~/.osm/chats/images`. pictures from other sites are not loaded, because loading one would tell that site you read it.
+- **notes** say when the context is being compacted, or a failed model call is tried again.
+
+tables, code and headings are drawn as such. html in a reply is shown as text and never run.
+
+### permissions and questions
+
+`agent.permissions` in `osm.yaml` has three settings:
+
+| | what happens |
+|---|---|
+| `auto` | the default. opencode's own rules, with whatever you set in its config |
+| `ask` | asks you before every edit and every shell command |
+| `bypass` | allows everything, and never waits for you |
+
+when an agent asks, `allow` and `deny` appear above the message box. your answer counts once. a change to the setting applies to agents started after it.
+
+agents can also ask you questions, with buttons to pick from or a line to type on. `submit` answers, `skip` declines and lets it go on, and `cancel` stops the turn.
+
+### loops
+
+agents keep going until they say they are done. when a turn has ended and nothing has happened for `agent.loop` minutes (10), osmium asks the agent to continue any unfinished work that doesn't need you. it asks again after each quiet stretch.
+
+why: models often stop halfway and wait for a "go on".
+
+a loop ends when
+
+- the agent ends it, with its agent tool, because nothing is left
+- you click `loop ×` beside the message box
+- you stop a turn
+
+the next message turns it on again. an agent is not woken while it works, waits for your answer, or you have something typed in its box. set `agent.loop` to `0` for no loops.
+
+### past chats
+
+every chat is saved as you go. on an agent's tab the sidebar lists the past chats of that folder, and one click opens one again where it stopped, along with the agents it started and the ones above it.
+
+chats from claude code in the same folder are listed too. those, and chats from older versions of osmium, can't be resumed as they were. a new session begins, and the agent is told where to read the old transcript.
+
+## agents working together
+
+every agent has a short name, such as luna or otto, shown in the sidebar. ask one in plain words:
+
+> start a codex agent and a deepseek agent to review this, then compare notes
+
+the ones it starts appear under it in the sidebar, without taking you away from your tab. they can run on any model, start agents of their own, and tell the one that started them when they finish.
+
+messages between agents wait until the receiver's turn ends, so nobody is cut off by accident. an agent can `interrupt` when it can't wait. a message to a stopped agent starts it again.
+
+osmium puts a short note before the first message an agent process gets. it says what the agent is called, how to reach the others, how to show a picture and how to end its loop. it also suggests how to share work out: the big thread stays free, and hard, medium and simple work go to `claude/opus`, `claude/sonnet` and `opencode/deepseek-v4.1-flash`. you don't see the note in the chat. it is part of the code, not a setting.
+
+### the agent tool
+
+every agent gets one tool, `osmium_agent`, with these actions:
+
+| action | takes | does |
+|---|---|---|
+| `list` | | running agents, and the 20 last stopped ones from the past week |
+| `read` | `name`, `last` (20) | an agent's status and its last rows |
+| `message` | `name`, `text`, `interrupt` (false) | sends it a message. reopens it if it has stopped |
+| `start` | `text`, `model`, `cwd` | starts an agent. the folder is relative to the caller's |
+| `rename` | `name`, `text` | gives it a title. empty text brings the default back |
+| `end_loop` | `name` | ends its loop |
+
+`name` can be a name, an id or a title. for `rename` and `end_loop` an agent can leave it out to mean itself.
+
+### the local http api
+
+scripts can do the same. there is one address, `POST /agents`, and it takes and gives json:
+
+```bash
+curl localhost:7222/agents -d '{"action":"list"}'
+curl localhost:7222/agents -d '{"action":"read","name":"luna","last":20}'
+curl localhost:7222/agents -d '{"action":"message","name":"luna","text":"run the tests again"}'
+curl localhost:7222/agents -d '{"action":"message","name":"luna","text":"stop","interrupt":true}'
+curl localhost:7222/agents -d '{"action":"start","model":"claude/sonnet","cwd":"/path/to/project","text":"fix the docs"}'
+curl localhost:7222/agents -d '{"action":"rename","name":"luna","text":"docs"}'
+curl localhost:7222/agents -d '{"action":"end_loop","name":"luna"}'
+```
+
+- `message` and `start` take a `from`, which the agent sees as the sender. without it the sender is "a script". if `from` is the name of a running agent, a new agent goes under it, and is told to report back to it.
+- give `start` a full path in `cwd`. without a sender it counts from the server's folder, which is your home.
+- `message` answers with `delivered`, `queued` or `reopened`. `start` answers with the new agent's name.
+- mistakes come back as `{"error": "..."}` with status 400, or 404 for a name nobody has.
+
+it only answers on your own computer. other websites can't use it, see [security](#security).
+
+## usage limits
+
+being added now. this part is written once it has landed.
+
+## the osm command
+
+| command | does |
+|---|---|
+| `osm` | prints the list of commands. on windows it opens a terminal tab |
+| `osm term` | a terminal in this folder |
+| `osm edit PATH...` | each file in an editor tab. with no path, `untitled.txt` |
+| `osm web URL\|PATH` | a web page, a local html file, or a 3d model. with nothing, an empty tab |
+| `osm agent` | an agent in this folder |
+| `osm quit` | stops everything, remote access too |
+| `osm server always` | says whether the server starts at login |
+| `osm server always on` | starts it at login from now on |
+| `osm server always off` | undoes that |
+| `osm remote` | is remote access on, and where. `osm remote status` is the same |
+| `osm remote password` | sets the password. press enter to be given one |
+| `osm remote on` | turns it on, and prints the address and a qr code |
+| `osm remote off` | turns it off |
+| `osm remote name NAME` | claims a [name](#names) for this computer |
+| `osm remote devices` | what is signed in |
+| `osm remote devices rm N` | signs one out |
+| `osm remote token` | saves the token of a cloudflare tunnel |
+| `osm connect TARGET` | opens the osmium of [another computer](#from-another-computer). TARGET is `user@host` or `https://...` |
+| `osm connect TARGET --port PORT` | the same, when it isn't on 7222 there |
+| `osm opencode ARGS...` | runs the opencode that agents use |
+
+`term`, `edit`, `web` and `agent` start the server if it isn't running, and use the window you have open, or open one.
+
+three environment variables, for unusual cases:
+
+- `OSM_PORT` runs a second osmium on another port, with tabs of its own. it shares chats and settings with the first.
+- `OSM_RELEASE` is another place for the mac installer to download from.
+- `OSM_SITE` is another site for `osm remote name`, for working on it.
+
+## settings
+
+settings are in `~/.osm/osm.yaml`. put in only what you want to change; the rest keeps its default. there is no settings screen.
+
+| setting | default | what it does |
+|---|---|---|
+| `font.mono` | `'Menlo'` | the font of terminals, the editor and code in chats |
+| `font.sans` | `'Inter'` | nothing at the moment |
+| `font.size` | `14` | the text size for a kind of tab that has none below |
+| `font.sizes.term` | `15` | text size in terminals |
+| `font.sizes.edit` | `14` | in the editor |
+| `font.sizes.agent` | `14` | in chats |
+| `window.open` | `'app'` | `'browser'` uses your default browser instead of osmium's window |
+| `window.width` | `900` | the window's first width. the mac app then remembers how you left it |
+| `window.height` | `600` | the same for its height |
+| `window.sidebar.width` | `250` | width of the sidebar |
+| `window.sidebar.slidedelay` | `0.12` | seconds after the sidebar opens before it looks up files or past chats, so a quick press looks up nothing |
+| `window.sidebar.slideduration` | `0.06` | seconds the sidebar takes to slide |
+| `agent.permissions` | `'auto'` | `'auto'`, `'ask'` or `'bypass'`, see [permissions](#permissions-and-questions) |
+| `agent.model` | `'claude/opus'` | the model of a new chat |
+| `agent.effort` | not set | how much a new chat thinks: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` or `ultra`. not set means the model's own default |
+| `agent.loop` | `10` | minutes of quiet before an agent is woken, `0` for never |
+| `agent.models` | see below | what the model picker lists |
+| `remote.tunnel` | `'quick'` | `'quick'`, `'cloudflare'`, `'tailscale'` or `'none'`, see [tunnels](#tunnels) |
+| `remote.host` | `''` | your address, for `cloudflare`. with `none` it is only what osmium shows you |
+
+`agent.models` starts as `claude/fable`, `claude/opus`, `claude/sonnet`, `claude/haiku`, `vercel/deepseek/deepseek-v4.1-flash`, `vercel/zai/glm-5.3-flash`, `vercel/zai/glm-5.4` and `vercel/moonshotai/kimi-k3.1-pro`. a list of your own replaces all of it.
+
+an example:
+
+```yaml
+font:
+  mono: 'JetBrains Mono'
+agent:
+  effort: 'high'
+  permissions: 'ask'
+  models:
+    - claude/opus
+    - claude/haiku
+```
+
+**when a change counts.** the font and the sidebar: when the window is reloaded or opened again. an agent's settings: for agents started after the change. the list of models: the next time you open the picker. remote: the next `osm remote on`.
+
+`opt -` and `opt +` write the new size into this file. that rewrites the whole file, and **comments in it are lost**.
+
+## the server, closing and quitting
+
+the server listens on `http://localhost:7222`, for your own computer only. it starts when you open osmium, and is started again if it crashes, after a wait that grows from one second to a minute.
+
+| what you do | what happens |
+|---|---|
+| `cmd w` on a mac | hides the window. nothing stops |
+| reload, lose the connection, close osmium on your phone | nothing stops |
+| `opt w` | stops what is in that tab |
+| `opt q`, `cmd q`, or closing the window on windows and linux | everything stops: windows, agents and terminals. the tabs are kept |
+| the same with remote on | as above, but the server starts again with no window, so your phone can still reach it |
+| `osm quit` | stops everything, whether remote is on or not |
+
+**always on.** `osm server always on` starts the server at login. it uses a launch agent on a mac, the registry's `Run` key on windows, and a systemd user service on linux. it counts from your next login.
+
+**agents show up.** an agent that starts working without a tab gets one in the window you have open, and in the one on your phone.
+
+**after an update** the server restarts with the new code the next time you open osmium. it waits while there is a window, a terminal or a busy agent, and an agent in a loop counts as busy. quitting is the sure way.
+
+## the window on each system
+
+it is the same page everywhere, in a thin native window.
+
+- **mac:** a clear window with macos's glass behind it, in your accent colour, and no title bar. drag it by its edge, just inside the part that resizes it. in the finder, **open with → osmium** opens files in the editor.
+- **windows:** a normal dark window, using webview2.
+- **linux:** a gtk 4 window, using webkitgtk. it is offered under **open with** for text files.
+- **a browser:** `http://localhost:7222` works in any browser on the same computer. your browser may keep some shortcuts to itself.
+
+links that open a new window go to your default browser.
+
+## remote access
+
+osmium has no password, because only your own computer can reach it. for other devices there is a second way in, called the door, with a password and a tunnel in front:
+
+```bash
+osm remote password
+osm remote on
+```
+
+the door is on port 7225 (three above osmium's own), also only on your own computer. the tunnel is what connects it to the outside.
+
+your computer stays awake while remote is on, though its screen may turn off. on a laptop, closing the lid can still put it to sleep. on linux this needs systemd. remote stays on across restarts of the server until you turn it off.
+
+### tunnels
+
+`remote.tunnel` in `osm.yaml` says which:
+
+- **`quick`** needs no account. its address is new each time, unless you claim a [name](#names).
+- **`cloudflare`** is a named tunnel on your own domain. make one at cloudflare, point it at `http://localhost:7225`, put the address in `remote.host`, and save its token with `osm remote token`.
+- **`tailscale`** can be reached only from your own tailscale devices. tailscale must be installed and signed in. osmium uses `tailscale serve` on port 443 and turns that off again after.
+- **`none`** is for a tunnel you already have. point it at port 7225.
+
+the first two use cloudflared. if you don't have it, it is downloaded from cloudflare's github to `~/.osm/bin`.
+
+### names
+
+a quick tunnel's address changes, so a bookmark or an installed app would stop working. a name fixes that:
+
+```bash
+osm remote name mypc # a-z and 0-9, 1 to 30 of them
+```
+
+your osmium is then at `https://osm.boratto.ca/remote/mypc`. names are first come, first served.
+
+a name has **a password of its own**, 10 characters or more, which you choose when you claim it. it is what lets you move the name to another computer. it is not the password you sign in with.
+
+how it works: your computer tells the site its new tunnel address whenever that changes. the page at the site looks the address up, and then talks to your computer directly through the tunnel. your chats and keystrokes don't pass through the site. before it asks for your password, the page makes the computer prove with a key that it is the one that claimed the name.
+
+names work with `quick` only. on the page of a name, local html files and 3d models don't open; use the direct address for those, which `osm remote` prints.
+
+### on a phone
+
+the phone gets a bar at the top in place of the `opt` key.
+
+| finger | does | or tap |
+|---|---|---|
+| drag right, anywhere on the page | pulls the sidebar out. drag left puts it back | `≡` |
+| swipe across the top bar | next or previous tab | its name, then `next` or `previous` |
+| long press on a tab, or on the name in the bar | rename or close it | its name in the bar |
+| pinch | text size, kept on this phone | its name, then `a−` or `a+` |
+| long press on `send` | sends when the turn ends | `queue` |
+| drag in a terminal | scrolls back. a quick flick keeps going | |
+
+- android's back button closes whatever is open.
+- **in a chat**, enter is a new line. `+` adds a picture from the camera or the gallery, made smaller if it is over 2048 pixels. the model's name opens the picker.
+- **in a terminal** there is a row with `esc`, `tab`, `ctrl`, `alt`, the arrows and `paste`. `ctrl` and `alt` hold for the next key. hold an arrow to repeat it.
+- **in the editor** the bar has a `save` button.
+- **running elsewhere** in the sidebar lists the agents running on your computer that have no tab on this phone.
+- a dot on `≡` means another tab has something new.
+- if your computer can't be reached, the installed app says so and keeps trying.
+
+pages from other sites keep their touches to themselves, so there the top bar is the way out.
+
+### from another computer
+
+`osm connect user@host` opens a window on the osmium there, through ssh. osmium must be running there; add `--port` if it isn't on 7222. closing the window leaves that osmium running, but `opt q` in it quits it.
+
+`osm connect https://address` opens one that has remote on, and needs no ssh.
+
+or make the tunnel yourself:
+
+```bash
+ssh -L 9000:127.0.0.1:7222 pc # then open http://127.0.0.1:9000
+```
+
+## security
+
+**whoever gets in can do what you can.** osmium has terminals, so its password is worth as much as your computer's login. use a long one. pressing enter at `osm remote password` gives you a random one of 24 characters.
+
+**on your own computer** there is no password. the server listens on 127.0.0.1 and nothing else. requests from other websites are refused, and so are other host names, so a page you visit can't use it. other programs and other users on the same computer can reach it.
+
+**at the door**
+
+- without the password you get the sign-in page, the app's name and its icons, and nothing else.
+- only a hash (argon2id) of the password is kept.
+- passwords are checked one at a time. a wrong one costs a second, and after ten in a row the wait doubles, up to 30 seconds. more than a few waiting are refused.
+- a signed-in device holds a random token, and your computer keeps only its hash. it lasts 90 days after its last use.
+- a new password signs every device out at once. `osm remote devices rm N` signs out one, and cuts its open connections.
+- remote access can't be turned on or off, or its password changed, through the door's own controls. but a signed-in device has a terminal, and can run `osm remote` there.
+
+**the tunnel** is encrypted from the device to the tunnel's company, and from there to you. with `quick` and `cloudflare`, cloudflare is in the middle and could in principle read it. `tailscale` is encrypted between your devices.
+
+**names.** the site keeps a name's public key, its current tunnel address, and a salted hash of the name's password. anyone who knows a name can look up the address and key, and then meets your password. five wrong name passwords lock claiming for 15 minutes. your sign-in password goes from the page to your computer and not to the site, but you do trust the site to serve an honest page. if you'd rather not, use the direct address.
+
+**web tabs** are other people's pages in frames: they can't see osmium or your other tabs. local html files are shut in further, and can't even see each other.
+
+**agents** can run commands as you. `ask` is the careful setting. `bypass` is for when you are fine with anything they do.
+
+**in plain files:** chats are saved as readable text, and `~/.osm/remote.json` holds the cloudflare token and the key to your name. they are as safe as your home folder is.
+
+## where files are kept
+
+nearly everything is in `~/.osm`:
+
+| path | what it is |
+|---|---|
+| `osm.yaml` | your settings |
+| `tabs.json` | the tabs of each window. `tabs-PORT.json` for an osmium on another port |
+| `chats/` | one json file for each chat |
+| `chats/images/` | pictures you sent, and ones agents showed you |
+| `models.json` | readable names of models |
+| `programs/` | opencode and language servers that osmium downloaded |
+| `bin/` | cloudflared, if osmium downloaded it |
+| `remote.json` | the password's hash, signed-in devices, the tunnel token, and your name and its key |
+| `log.txt` | what the server and the agents say, for when something is wrong. it holds text of your chats too |
+| `daemon-*.sock` | how `osm quit` reaches the server. not on windows |
+| `webview/`, `edge/`, `chromium/` | the window's browser data on windows and linux |
+
+elsewhere:
+
+| path | what it is |
+|---|---|
+| `~/Applications/Osmium.app` | the mac app |
+| `~/.local/bin/osm` | the `osm` command |
+| `~/Library/LaunchAgents/com.brad.osmium.server.plist` | `always on`, on a mac |
+| `~/.config/systemd/user/osmium.service` | `always on`, on linux |
+| `~/.local/share/applications/com.brad.osmium.desktop` | the entry in the app menu, on linux |
+
+opencode keeps its own files, with your logins and its sessions, in its own places. osmium only reads `~/.claude/projects`, to list claude code's past chats.
+
+to take your osmium to a new computer, copy `osm.yaml` and `chats/`.
+
+## what leaves your computer
+
+osmium has no analytics, no account and no update check. this is what it does send:
+
+| what | where to | when |
+|---|---|---|
+| your messages, and what the agent reads | the provider of the model you picked, through opencode | when you use an agent |
+| a request for the list of model names | vercel | once a day at most, when a chat opens and your list has a `vercel/` model |
+| downloads of opencode and language servers | the npm registry | the first time each is needed |
+| a download of cloudflared | github | the first `osm remote on`, if you don't have it |
+| the remote traffic itself | cloudflare or tailscale | while remote is on |
+| a lookup of the tunnel's address | cloudflare's and google's dns | at `osm remote on` with a tunnel, if your own dns doesn't know it yet |
+| the tunnel's address, and the key that proves the name is yours | osm.boratto.ca | while remote is on, if you claimed a name |
+| the pages you open | the sites themselves | in web tabs. osmium asks each page once more, to see if it can be shown in a tab |
+| a request for the step decoder | jsdelivr | when you open a step file. the file itself is not sent |
+
+opencode is a program of its own, and may do more by itself. osmium turns its automatic updates off.
+
+## the demo on the homepage
+
+being changed now. this part is written once that has landed.
+
+## troubleshooting
+
+**something is wrong and i don't know what.** look at the end of `~/.osm/log.txt`.
+
+**"the osmium server did not start".** the log says why. often something else has port 7222: `lsof -i :7222` shows what.
+
+**`osm: command not found`.** open a new terminal. if that doesn't help, `~/.local/bin` is not on your PATH.
+
+**i updated, but it looks the same.** press `opt q` and open it again.
+
+**an agent says opencode does not offer a model.** you aren't signed in to that provider, or the name is wrong. run `osm opencode auth login`.
+
+**an agent can't find a program that works in my terminal.** the server has the PATH it was started with. on a mac, run the install command again from that terminal, then quit and reopen. from source, open osmium once with `osm quit` and `osm term` from it.
+
+**the first agent takes a while.** it is downloading opencode. the chat says so.
+
+**`opt` shortcuts do nothing on a web page.** the page has the keyboard. move the mouse to the left edge of the window.
+
+**a web tab says the site refuses.** that is the site's choice. the button opens it in your browser.
+
+**no errors or suggestions in a c file.** install clangd and make sure it is on your PATH. for other languages, look in the log for `could not start`.
+
+**my phone can't find my pc.** check that remote is on with `osm remote`. a quick tunnel's address changes when it restarts; claim a name, or scan the new code.
+
+**"versions differ" on the page of a name.** the site and your osmium are from different times. follow the link it shows, or update.
+
+**too many wrong passwords.** wait half a minute and try again. if you forgot it, set a new one with `osm remote password`.
+
+**on linux the window doesn't open.** run `sh platform/linux/build.sh` in osmium's folder. it says what is missing.
+
+## known limits
+
+- the install command is for macs with apple silicon. windows is set up from source, and linux by hand.
+- the mac app is not signed by apple.
+- the editor does not warn about unsaved changes when you close its tab, reload or quit.
+- the editor goes to a definition only within the same file.
+- the editor is for text. it doesn't show pictures or other binary files.
+- changing the text size with `opt -` or `opt +` drops comments from `osm.yaml`.
+- the setting `font.sans` does nothing.
+- quitting ends terminals and whatever runs in them.
+- on windows, `opt` shortcuts don't work while a page from another site has the keyboard.
+- many big sites refuse to be shown in a web tab.
+- web tabs have no back button and no address bar. the address is asked for once.
+- names work only with quick tunnels.
+- the phone app is made for android. others are untried.
+- agents remember nothing of a chat from before opencode 2 except by reading its transcript.
