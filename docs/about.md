@@ -536,7 +536,7 @@ a change to the list shows within half a minute, or at once after a reload.
 | `osm remote on` | turns it on, and prints the address and a qr code. asks for a password if there is none yet |
 | `osm remote off` | turns it off |
 | `osm remote register NAME` | gives this computer a [name](#names), and sets the password. again to change the password |
-| `osm remote register` | only sets the password |
+| `osm remote register` | changes the password, for the name too if there is one |
 | `osm remote connect TARGET` | opens the osmium of [another computer](#from-another-computer). TARGET is its name or `https://...` |
 | `osm opencode ARGS...` | runs the opencode that agents use |
 
@@ -632,7 +632,7 @@ osmium has no password, because only your own computer can reach it. for other d
 osm remote on
 ```
 
-the first time, it asks for a password of 10 characters or more. enter gives you a random one. to change it, run `osm remote register`, with your [name](#names) if you have one.
+the first time, it asks for a password of 10 characters or more. enter gives you a random one. to change it, run `osm remote register`.
 
 the door is on port 7225 (three above osmium's own), also only on your own computer. the tunnel is what connects it to the outside.
 
@@ -659,7 +659,7 @@ osm remote register mypc # a-z and 0-9, 1 to 30 of them
 
 your osmium is then at `https://osm.boratto.ca/remote/mypc`. names are first come, first served.
 
-it asks for a password, which becomes the one you sign in with too. on another computer, the same command and that password move the name there. on this one, it changes the password.
+it asks for a password, which becomes the one you sign in with too. on another computer, the same command and that password move the name there. on this one, `osm remote register` changes it.
 
 a name registered by an older osmium had a password of its own. register it again on its computer, and there is one for both.
 
@@ -710,7 +710,7 @@ this opens a window on the osmium there, which must have remote on. closing the 
 - only a hash (argon2id) of the password is kept.
 - passwords are checked one at a time. a wrong one costs a second, and after ten in a row the wait doubles, up to 30 seconds. more than a few waiting are refused.
 - a signed-in device holds a random token, and your computer keeps only its hash. it lasts 90 days after its last use.
-- a new password signs every device out at once, and cuts open connections. if you lose your phone, run `osm remote register`, with your name if you have one.
+- a new password signs every device out at once, and cuts open connections. if you lose your phone, run `osm remote register`.
 - remote access can't be turned on or off, or its password changed, through the door's own controls. but a signed-in device has a terminal, and can run `osm remote` there.
 
 **the tunnel** is encrypted from the device to the tunnel's company, and from there to you. with `quick` and `cloudflare`, cloudflare is in the middle and could in principle read it. `tailscale` is encrypted between your devices.
@@ -819,7 +819,7 @@ each request first sets aside the most it could cost, and corrects that when the
 
 **"versions differ" on the page of a name.** the site and your osmium are from different times. follow the link it shows, or update.
 
-**too many wrong passwords.** wait half a minute and try again. if you forgot it, set a new one with `osm remote register`, with your name if you have one.
+**too many wrong passwords.** wait half a minute and try again. if you forgot it, set a new one with `osm remote register`.
 
 **on linux the window doesn't open.** from source, run `sh platform/linux/build.sh` in osmium's folder. otherwise run the install command again. both say what is missing.
 

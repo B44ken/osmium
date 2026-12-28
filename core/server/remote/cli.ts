@@ -77,9 +77,12 @@ async function serverOr(local: () => Promise<unknown>, body: object, timeout = 5
 }
 
 // one password for everything: it signs in, and with a name it is also what moves the name to another pc
-async function register(name?: string) {
-    const { key, name: old, password: before } = readStore(home), held = name && await holder(name)
-    const taken = held && !(key && publicKey(key) === held)
+async function register(wanted?: string) {
+    const { key, name: mine, password: before } = readStore(home)
+    let name = wanted ?? mine
+    const held = name && await holder(name)
+    let taken = held && !(key && publicKey(key) === held)
+    if (taken && !wanted) name = taken = undefined // it has moved to another pc, and is only taken back when asked for
     let password = await readSecret(taken ? `password of ${name}: ` : 'new password, 10 characters or more (enter gives you a random one): ')
     const random = !password && !taken
     if (random) password = generatePassword()
@@ -94,7 +97,7 @@ async function register(name?: string) {
         console.log(`this pc is now ${name}`)
         printName()
         if (reply?.siteError) console.log(`the site did not take the address: ${reply.siteError}`)
-    } else if (old) console.log(`the name ${old} keeps its old password; \`osm remote register ${old}\` changes both`)
+    }
 }
 
 async function dohAddress(host: string) {
