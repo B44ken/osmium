@@ -1,4 +1,4 @@
-// the picker's model list: claude's three, and the user's Vercel Token Pass ids with names from the gateway catalog
+// the picker's model list: agent.models in osm.yaml, each written PROVIDER/MODEL. vercel's get their names from the gateway catalog
 import { readFileSync } from "node:fs"
 import { mkdir } from "node:fs/promises"
 import { homedir } from "node:os"
@@ -10,11 +10,8 @@ import { readKey } from "../usage"
 const CATALOG = "https://ai-gateway.vercel.sh/v1/models"
 const DAY = 24 * 60 * 60_000
 
-export const claude = [
-    { spec: "claude/opus", name: "Opus" },
-    { spec: "claude/sonnet", name: "Sonnet" },
-    { spec: "claude/haiku", name: "Haiku" },
-]
+const VERCEL = "opencode/vercel/"
+
 export type Options = {
     home?: string
     ids?: string[] | (() => string[])
@@ -86,14 +83,17 @@ export class Models {
     private key() { return !!readKey(this.home, this.env) }
 
     groups(): { groups: ModelGroup[] } {
-        const groups: ModelGroup[] = [{ name: "claude", models: claude }]
-        const ids = this.listIds()
-        if (this.key() && ids.length) {
-            if (this.now() - this.at > DAY) void this.refresh()
-            const entries = ids.map(id => ({ id, spec: `opencode/vercel/${id}`, name: this.names[id] ?? human(id) }))
-            groups.push({ name: "token pass", models: distinct(entries).map(({ spec, name }) => ({ spec, name })) })
+        const groups = new Map<string, { id: string, spec: string, name: string }[]>()
+        for (const spec of this.listIds()) {
+            const vercel = spec.startsWith(VERCEL)
+            // opencode cannot run these without the key either
+            if (vercel && !this.key()) continue
+            const id = vercel ? spec.slice(VERCEL.length) : spec
+            const group = vercel ? "token pass" : spec.split("/")[0]!
+            groups.set(group, [...groups.get(group) ?? [], { id, spec, name: vercel && this.names[id] || human(id) }])
         }
-        return { groups }
+        if (groups.has("token pass") && this.now() - this.at > DAY) void this.refresh()
+        return { groups: [...groups].map(([name, entries]) => ({ name, models: distinct(entries).map(({ spec, name }) => ({ spec, name })) })) }
     }
 
     async refresh(): Promise<void> {
