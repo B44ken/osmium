@@ -5,7 +5,7 @@ import { indentWithTab } from "@codemirror/commands"
 import { LanguageDescription } from "@codemirror/language"
 import { languages } from "@codemirror/language-data"
 import { oneDark } from "@codemirror/theme-one-dark"
-import { languageServerWithTransport, WebSocketTransport } from "codemirror-languageserver"
+import { LanguageServerClient, languageServerWithTransport, WebSocketTransport } from "codemirror-languageserver"
 import { ask, dial } from "../shell/pc"
 
 // injected per request by server/editor.ts, or asked for by the hosted page — only the font, so keys never reach the browser
@@ -48,6 +48,14 @@ const language = LanguageDescription.matchFilename(languages, path.slice(path.la
     // preserve existing aliases absent from the registry, such as .pyi
     ?? (id ? LanguageDescription.matchLanguageName(languages, id, false) : null)
 const lang = await language?.load()
+
+// the client shows errors but never says that it can, and typescript's server then sends none
+const client = LanguageServerClient.prototype as any, params = client.getInitializeParams
+client.getInitializeParams = function () {
+    const asked = params.call(this)
+    asked.capabilities.textDocument.publishDiagnostics = {}
+    return asked
+}
 
 // an extension with no server gets no socket at all — opening one only to be closed 1008 leaves a
 // half-wired client that then writes didOpen into a dead socket
