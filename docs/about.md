@@ -265,7 +265,7 @@ these are the main ones. the rest are [codemirror's defaults](https://codemirror
 
 there are four kinds of tab: terminal, editor, web page and agent.
 
-**opening it.** hold `opt`, or move the mouse to the left edge of the window. the mouse way is there because a web page from another site can keep the keyboard to itself.
+**opening it.** hold `opt`, or move the mouse to the left edge of the window (the last 12 pixels). the mouse way is there because a web page from another site can keep the keyboard to itself.
 
 **what it lists.** first your terminals, editors and web pages. then agents, each under the one that started it. below that:
 
@@ -764,7 +764,19 @@ opencode is a program of its own, and may do more by itself. osmium turns its au
 
 ## the demo on the homepage
 
-being changed now. this part is written once that has landed.
+the window on [osm.boratto.ca](https://osm.boratto.ca) is osmium itself, with a real agent, on a pretend computer inside the page. it needs a mouse and some room; phones and tablets get a picture instead.
+
+it starts with three tabs: a page about osmium, a terminal and an agent. closing the last tab brings those three back.
+
+**the computer** is [just-bash](https://www.npmjs.com/package/just-bash), a shell written in javascript, with a small project in `~/feeds`. the terminal, the editor and the agent share its files. they are only in the page's memory, so a reload starts over. `osm agent`, `osm term` and `osm edit` open tabs, as in the real one. it has no network, and nothing in it touches your computer.
+
+**the agent** is deepseek v4.1 flash, the only model there. it can run commands, and write and edit files, all in the page. it can't start other agents, take pictures or loop.
+
+**the quota** is 10 cents a week for each ip address, shown as a bar in the sidebar and the model picker. what counts is the price the model is billed at. an ipv6 address counts by its first half (its /64), since one connection has all of that. it starts over on monday at 00:00 utc. there is no limit on all visitors together.
+
+each request first sets aside the most it could cost, and corrects that when the real price is known. so the agent can stop a little before the bar is full.
+
+**where it goes.** your messages, and what the agent read or ran, go through a cloudflare worker on the site to vercel's ai gateway, and from there to a company that runs the deepseek model. the worker holds the key, and passes on only the text of the chat, not your address. it stores the ip address (or its first half) and what it spent that week, and not the chat. rows of past weeks are deleted the next time someone uses the agent.
 
 ## troubleshooting
 
@@ -782,7 +794,7 @@ being changed now. this part is written once that has landed.
 
 **the first agent takes a while.** it is downloading opencode. the chat says so.
 
-**a usage limit has no bar, or an old number.** run its command in a terminal tab. it has to end with a line that is a percentage. the log has a line that starts with `usage:` for each failure.
+**a usage limit has no bar, or an old number.** run its command in a terminal tab. its last line has to have a percentage in it. the log has a line that starts with `usage:` for each failure.
 
 **`opt` shortcuts do nothing on a web page.** the page has the keyboard. move the mouse to the left edge of the window.
 
