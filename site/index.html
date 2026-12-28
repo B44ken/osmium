@@ -45,6 +45,7 @@ a:hover { text-decoration-color: white; }
     main { position: relative; padding-bottom: 30vh; }
 }
 @media (max-width: 1064px) { main { grid-template-columns: minmax(0, 640px); } }
+@media (max-width: 480px), (pointer: coarse) { .words > .hint { height: 24px; margin: 0; padding: 0; } }
 @media (max-width: 480px) { main { gap: 12px; padding: 12px 12px 30vh; } code { font-size: 11px; white-space: normal; } .command { gap: 4px; padding-left: 10px; } button { padding: 11px 8px; } }
 @media (prefers-reduced-transparency: reduce) { .glass { background: #232325; } }
 </style>
