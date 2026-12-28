@@ -165,9 +165,11 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
     const shutdown = async () => {
         closing = true
         proc.stdin.end()
-        const timer = setTimeout(() => proc.kill(), 3000)
+        // opencode ignores a polite kill while it sets itself up on its first run, which takes half a minute
+        const ask = setTimeout(() => proc.kill(), 3000), force = setTimeout(() => proc.kill('SIGKILL'), 4000) // under a quit's 8s
         await exited
-        clearTimeout(timer)
+        clearTimeout(ask)
+        clearTimeout(force)
         connection.close()
     }
     let prompts = 0, detached = false

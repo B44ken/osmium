@@ -42,7 +42,8 @@ const quit = (stop = false) => {
     // pages close their windows when the server says it is quitting
     for (const page of pages) { try { tell(page, { quit: true }) } catch {} }
     stopAllTerms(1012, 'server stopping')
-    const shutdown = async () => { try { await remote.stop() } catch {}; await app.stop() }
+    // nothing holds a quit up for long: what has not stopped by then is left behind
+    const shutdown = () => Promise.race([Promise.allSettled([remote.stop(), app.stop()]), Bun.sleep(8000)])
     setTimeout(() => void shutdown().finally(() => {
         const { enabled, password } = readStore(homedir())
         process.exit(!stopping && enabled && password ? RELAUNCH : 0)
