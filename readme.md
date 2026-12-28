@@ -20,7 +20,7 @@ installing this way on windows and linux is coming soon.
 
 **agents**
 
-osmium uses the `opencode` on your PATH if it is 2.x, and otherwise downloads its own the first time an agent starts. connect your accounts to it with `opencode auth login` (`claude-agent` for a claude plan, which also needs [claude code](https://claude.com/claude-code) signed in, and `openai` for chatgpt). a model is written `claude/opus`, `codex/...` (or `openai/...`), `vercel/...`, or opencode's own `provider/model`. claude models here run with opencode's tools and settings: `CLAUDE.md`, claude code's skills, hooks, memory and mcp servers are not loaded, `AGENTS.md` is.
+osmium uses the `opencode` on your PATH if it is 2.x, and otherwise downloads its own the first time an agent starts. connect your accounts to it with `opencode auth login` (`claude-agent` for a claude plan, which also needs [claude code](https://claude.com/claude-code) signed in, and `openai` for chatgpt). a model is written `claude/opus`, `codex/...` (or `openai/...`), `vercel/...`, or opencode's own `provider/model`. claude models here run with opencode's tools: it reads `AGENTS.md` (or `CLAUDE.md` where there is none) and `~/.claude/skills`, but claude code's rules, memory, hooks, plugins and mcp servers are not loaded.
 
 ## use it
 **non-obivous shortcuts**
