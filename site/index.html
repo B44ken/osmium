@@ -20,7 +20,8 @@ a { color: white; text-underline-offset: 3px; text-decoration-color: #ffffff59; 
 a:hover { text-decoration-color: white; }
 code, kbd { font: 13px/1.6 ui-monospace, Menlo, Consolas, monospace; color: #ffffffd9; }
 section { margin-top: 44px; }
-.picture { display: block; width: 100%; height: auto; margin-top: 32px; border-radius: 12px; outline: 1px solid #ffffff29; outline-offset: -1px; }
+section + .picture { margin-top: 44px; }
+.picture { display: block; width: 100%; height: auto; margin-top: 32px; border-radius: 9px; outline: 1px solid #ffffff29; outline-offset: -1px; }
 .top { display: flex; align-items: center; justify-content: space-between; }
 fieldset { display: flex; gap: 2px; margin: 0; padding: 0; border: 0; }
 label { position: relative; padding: 3px 12px; border-radius: 6px; cursor: pointer; }
@@ -37,21 +38,22 @@ ul { margin: 12px 0 0; padding: 0; list-style: none; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 24px; margin: 12px 0 0; }
 dd { margin: 0; }
 footer { margin-top: 44px; }
-/* one system at a time, picked by the two radio buttons */
-body:has(#mac:checked) .windows, body:has(#windows:checked) .mac { display: none; }
+/* one system at a time, picked by the radio buttons */
+body:has(#mac:checked) :is(.linux, .windows):not(.mac), body:has(#linux:checked) :is(.mac, .windows):not(.linux), body:has(#windows:checked) :is(.mac, .linux):not(.windows) { display: none; }
 @media (max-width: 480px) { body { padding: 40px 18px 48px; } section, footer { margin-top: 36px; } label { padding: 6px 14px; } button { min-width: 64px; padding: 9px 6px; } .command { gap: 8px; padding: 8px 8px 8px 12px; } .command code { font-size: 12px; } }
 </style>
 <body>
 <header><img src=/icon.png alt=""><h1>osmium</h1></header>
 <main>
 <p>a minimalist window for terminals, editors, web pages and coding agents. the agents use your own claude, codex or opencode account, and can work together.</p>
-<img class=picture src=/osmium.webp width=2200 height=1280 alt="osmium with its sidebar open: a terminal, a file and two agents. the agent in front has fixed a bug and run the tests.">
+<img class=picture src=/osmium.webp width=2080 height=1120 alt="osmium with its sidebar open: a terminal, a file, two agents and the files of the folder. the terminal in front shows a chart of the day's tides.">
 
 <section aria-labelledby=install>
 <div class=top>
 <h2 id=install>install</h2>
 <fieldset aria-label="your system">
 <label><input type=radio name=system id=mac checked>mac</label>
+<label><input type=radio name=system id=linux>linux</label>
 <label><input type=radio name=system id=windows>windows</label>
 </fieldset>
 </div>
@@ -59,13 +61,14 @@ body:has(#mac:checked) .windows, body:has(#windows:checked) .mac { display: none
 <div class=command><code>curl -fsSL osm.boratto.ca/install | bash</code><button hidden>copy</button></div>
 <p>paste it into terminal. it downloads the code to <code>~/.local/share/osmium</code>, builds the app into <code>~/Applications</code> and adds the <code>osm</code> command. run it again to update. <a href=/install>read the script</a></p>
 </div>
+<p class=linux>osmium for linux is being built, and isn't ready yet. it will install with the same command as on a mac.</p>
 <div class=windows>
 <div class=command><code>irm osm.boratto.ca/install.ps1 | iex</code><button hidden>copy</button></div>
 <p>paste it into powershell. it downloads the code to <code>%LOCALAPPDATA%\osmium</code>, builds the app, and adds it to the start menu and the <code>osm</code> command to your path. run it again to update. <a href=/install.ps1>read the script</a></p>
 </div>
 </section>
 
-<section aria-labelledby=needs>
+<section class="mac windows" aria-labelledby=needs>
 <h2 id=needs>you need</h2>
 <ul class=mac>
 <li>macos 26 or newer</li>
@@ -82,15 +85,17 @@ body:has(#mac:checked) .windows, body:has(#windows:checked) .mac { display: none
 <p>it also runs on <a href=https://bun.sh>bun</a>, which is installed for you if you don't have it.</p>
 </section>
 
+<img class=picture src=/agent.webp width=2080 height=1120 loading=lazy alt="an agent's chat: asked to fix a bug, it read the code, edited two files, ran the tests and said what it changed.">
+
 <section aria-labelledby=keys>
 <h2 id=keys>keys</h2>
 <dl>
-<dt><kbd><span class=mac>opt</span><span class=windows>alt</span></kbd><dd>hold to see your tabs
-<dt><kbd><span class=mac>opt</span><span class=windows>alt</span> t</kbd><dd>new tab, then <kbd>t</kbd> terminal, <kbd>a</kbd> agent, <kbd>w</kbd> web or <kbd>e</kbd> editor
-<dt><kbd><span class=mac>opt</span><span class=windows>alt</span> [</kbd> <kbd>]</kbd><dd>switch tabs
-<dt><kbd><span class=mac>opt</span><span class=windows>alt</span> w</kbd><dd>close a tab
-<dt><kbd><span class=mac>opt</span><span class=windows>alt</span> m</kbd><dd>pick an agent's model
-<dt><kbd><span class=mac>opt</span><span class=windows>alt</span> q</kbd><dd>quit. your tabs come back next time
+<dt><kbd><span class=mac>opt</span><span class="linux windows">alt</span></kbd><dd>hold to see your tabs
+<dt><kbd><span class=mac>opt</span><span class="linux windows">alt</span> t</kbd><dd>new tab, then <kbd>t</kbd> terminal, <kbd>a</kbd> agent, <kbd>w</kbd> web or <kbd>e</kbd> editor
+<dt><kbd><span class=mac>opt</span><span class="linux windows">alt</span> [</kbd> <kbd>]</kbd><dd>switch tabs
+<dt><kbd><span class=mac>opt</span><span class="linux windows">alt</span> w</kbd><dd>close a tab
+<dt><kbd><span class=mac>opt</span><span class="linux windows">alt</span> m</kbd><dd>pick an agent's model
+<dt><kbd><span class=mac>opt</span><span class="linux windows">alt</span> q</kbd><dd>quit. your tabs come back next time
 </dl>
 </section>
 </main>
@@ -100,7 +105,8 @@ body:has(#mac:checked) .windows, body:has(#windows:checked) .mac { display: none
 <p>to reach a pc that has a name here, go to <code>/remote/NAME</code></p>
 </footer>
 <script>
-if (/windows/i.test(navigator.userAgent)) document.querySelector('#windows').checked = true
+const system = /windows/i.test(navigator.userAgent) ? 'windows' : /linux(?!; android)/i.test(navigator.userAgent) ? 'linux' : 'mac'
+document.getElementById(system).checked = true
 for (const button of document.querySelectorAll('.command button')) {
     const code = button.previousElementSibling
     button.hidden = false

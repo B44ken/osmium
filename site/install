@@ -1,19 +1,12 @@
 #!/bin/bash
-# installs or updates osmium on a mac: curl -fsSL osm.boratto.ca/install | bash
+# installs or updates osmium on a mac, and on linux once that is ready: curl -fsSL osm.boratto.ca/install | bash
 # OSM_DIR picks the folder for the code. no sudo, and safe to run again.
 
 say() { printf '%s\n' "$*"; }
 die() { printf '\n%s\n' "$*" >&2; exit 1; }
 
-# all in a function, called by the last line, so a download that is cut off runs nothing
-main() {
-  set -euo pipefail
-  repo=https://github.com/B44ken/osmium.git
-  bin="$HOME/.local/bin/osm"
-  app="$HOME/Applications/Osmium.app"
-
-  # look at everything first, so a missing tool leaves nothing half done
-  [ "$(uname -s)" = Darwin ] || die "this script is for macs. for windows, see https://osm.boratto.ca"
+# what each system needs, and how its app is built. the rest is the same everywhere
+needs_mac() {
   macos=$(sw_vers -productVersion)
   [ "${macos%%.*}" -ge 26 ] || die "osmium needs macos 26 or newer, and this is $macos."
   # git and swiftc are only stand-ins that open a dialog until these are installed
@@ -21,6 +14,26 @@ main() {
   xcode-select --install"
   sdk=$(xcrun --sdk macosx --show-sdk-version 2>/dev/null) || sdk=0
   [ "${sdk%%.*}" -ge 26 ] || die "apple's command line tools are too old to build for macos 26. update them in system settings > general > software update, then try again."
+}
+build_mac() {
+  local app="$HOME/Applications/Osmium.app"
+  if [ -e "$app" ]; then say "replacing $app with a new build"; else say "building $app"; fi
+  mkdir -p "$HOME/Applications"
+  "$dir/platform/mac/mkapp" "$app"
+}
+
+# all in functions, called by the last line, so a download that is cut off runs nothing
+main() {
+  set -euo pipefail
+  repo=https://github.com/B44ken/osmium.git
+  bin="$HOME/.local/bin/osm"
+
+  # look at everything first, so a missing tool leaves nothing half done
+  case "$(uname -s)" in
+    Darwin) needs_mac ;;
+    Linux) die "osmium for linux is not ready yet. see https://osm.boratto.ca" ;;
+    *) die "this script is for macs. for windows, see https://osm.boratto.ca" ;;
+  esac
   node=$(node -p 'process.versions.node' 2>/dev/null) || node=0
   [ "${node%%.*}" -ge 22 ] || die "osmium needs node 22 or newer. get it from https://nodejs.org, or run this, then try again:
   brew install node"
@@ -63,9 +76,7 @@ main() {
   say "installing dependencies (about 1 gb)"
   (cd "$dir" && bun install --frozen-lockfile </dev/null)
 
-  if [ -e "$app" ]; then say "replacing $app with a new build"; else say "building $app"; fi
-  mkdir -p "$HOME/Applications"
-  "$dir/platform/mac/mkapp" "$app"
+  build_mac
 
   mkdir -p "$HOME/.local/bin"
   if [ -L "$bin" ] && [ "$(readlink "$bin")" != "$dir/core/cmd/osm.ts" ]; then say "pointing $bin at $dir (it was $(readlink "$bin"))"; fi
