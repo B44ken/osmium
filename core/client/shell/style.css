@@ -20,7 +20,7 @@ body { border-radius: 12px; box-shadow: inset 0 0 0 1px #ffffff29; }
 .view p:empty { display: none; }
 button { font: inherit; color: inherit; border: 0; border-radius: 6px; padding: 5px 10px; background: #ffffff1a; }
 :is(button, input):focus-visible { outline: 2px solid #528bff; }
-#edge { position: absolute; z-index: 1; inset: 0 auto 0 0; width: 6px; }
+#edge { position: absolute; z-index: 1; inset: 0 auto 0 0; width: 12px; }
 #edge.wide { width: 100%; }
 aside { position: absolute; z-index: 2; inset: 6px auto 6px 6px; width: var(--sidebar-width); border: 1px solid #ffffff29; border-radius: 12px; background: #2a2a2ae8; backdrop-filter: blur(24px); transform: translateX(calc(-100% - 12px)); transition: transform var(--slide-duration) ease-out; display: flex; flex-direction: column; }
 .list { flex: 1; min-height: 0; padding: 11px 8px 11px 7px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }

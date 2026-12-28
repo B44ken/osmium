@@ -503,10 +503,10 @@ aside.querySelector<HTMLElement>('.new')!.onclick = showMenu
 // pages from other sites swallow the keyboard, so the left edge opens the sidebar by mouse too
 // while it is open the edge widens to cover the page, since frames also swallow the mouse leaving
 edge.onmousemove = event => {
-    if (!shown && event.clientX <= 6) { sidebar(true); edge.classList.add('wide') }
+    if (!shown && event.clientX <= 12) { sidebar(true); edge.classList.add('wide') }
     else if (shown && event.clientX > aside.getBoundingClientRect().right) sidebar(false)
 }
-aside.onmouseleave = event => { if (event.clientX > 6) sidebar(false) }
+aside.onmouseleave = event => { if (event.clientX > 12) sidebar(false) }
 document.documentElement.onmouseleave = () => { if (edge.classList.contains('wide')) sidebar(false) }
 
 const step = (offset: number) => { const all = ordered(); if (current) pick(all[(all.indexOf(current) + offset + all.length) % all.length]) }
