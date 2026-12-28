@@ -11,6 +11,7 @@ import type { Session } from './agent/session'
 import { editor } from './editor'
 import { Tabs } from './tabs'
 import { terminals, termSocket, endTerm, pruneTerminals, stopAllTerms } from './terminals'
+import { watchUsage } from './usage'
 import { shellPage } from './page'
 import { RELAUNCH } from './daemon'
 import { readStore } from './remote/password'
@@ -29,6 +30,7 @@ const pages = new Set<any>()
 const tell = (page: any, message: ShellMessage) => page.send(JSON.stringify(message))
 let queued: ShellMessage[] = []
 let quitting = false, stopping = false
+const usage = watchUsage(() => pages.size > 0 && !quitting, values => { for (const page of pages) tell(page, { usage: values }) })
 // with remote on, quitting closes everything and the supervisor starts a fresh server with no window, so this pc
 // can still be reached. `stop` ends that one too
 const quit = (stop = false) => {
@@ -40,6 +42,7 @@ const quit = (stop = false) => {
     // pages close their windows when the server says it is quitting
     for (const page of pages) { try { tell(page, { quit: true }) } catch {} }
     stopAllTerms(1012, 'server stopping')
+    usage.stop()
     // nothing holds a quit up for long: what has not stopped by then is left behind
     const shutdown = () => Promise.race([Promise.allSettled([remote.stop(), app.stop()]), Bun.sleep(8000)])
     setTimeout(() => void shutdown().finally(() => {
@@ -112,6 +115,8 @@ const events: Handler = {
         pages.add(ws)
         const { window, layout } = saved.claim(ws, ws.data.window ?? '', ws.data.held, ws.data.kind, ws.data.page)
         tell(ws, { window, layout, places: saved.places, running: layout.tabs.filter(tab => app.sessions.has(tab.id)).map(tab => tab.id) })
+        usage.check()
+        tell(ws, { usage: usage.values() })
         for (const item of queued.splice(0)) tell(ws, item)
         void ensureTabs()
     },
@@ -224,6 +229,7 @@ const extend: Extend = async (request, url, server) => {
         }
         case '/events':
             return server.upgrade(request, { data: { handler: events, window: at('window'), held: !!at('held'), kind: at('kind') === 'phone' ? 'phone' : 'desk', page: at('page') ?? '' } as any }) ? 'upgraded' : new Response('websocket required', { status: 400 })
+        case '/usage': return Response.json(usage.values())
         case '/windows': return Response.json(pages.size)
         case '/open': {
             if (!post) break

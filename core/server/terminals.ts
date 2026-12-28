@@ -15,6 +15,13 @@ const prompt = "$global:__osm = $function:prompt; function global:prompt { "
 const shell = windows
     ? ['powershell.exe', '-NoLogo', '-NoExit', '-Command', prompt]
     : [process.env.SHELL ?? '/bin/sh', '-l']
+// the same shell for one command, interactive so that it reads all the startup files a terminal's does
+export const shellRun = (command: string) => windows ? ['powershell.exe', '-NoLogo', '-NonInteractive', '-Command', command] : [...shell, '-i', '-c', command]
+export const environment = () => {
+    const pathKey = Object.keys(process.env).find(k => k.toUpperCase() === 'PATH') ?? 'PATH'
+    // an app started from finder has no LANG. not every linux has made en_US
+    return { ...(windows ? {} : { LANG: process.platform === 'linux' ? 'C.UTF-8' : 'en_US.UTF-8' }), ...process.env, OSM: '1', TERM: 'xterm-256color', COLORTERM: 'truecolor', [pathKey]: process.env[pathKey] + delimiter + bin }
+}
 
 type Sock = { readyState: number; send(data: any): void; close(code?: number, reason?: string): void; data: any }
 type Term = {
@@ -57,13 +64,11 @@ export const endTerm = (term: Term, code = 1000, reason = 'exit') => {
 
 const startTerm = (id: string, cwd: string, cols: number, rows: number) => {
     const term: Term = { id, buffer: [], kept: 0, clients: new Set(), ended: false }
-    const pathKey = Object.keys(process.env).find(k => k.toUpperCase() === 'PATH') ?? 'PATH'
     try {
         term.proc = Bun.spawn(shell, {
             // a folder can be deleted while its tab is kept
             cwd: statSync(cwd, { throwIfNoEntry: false })?.isDirectory() ? cwd : homedir(),
-            // an app started from finder has no LANG. not every linux has made en_US
-            env: { ...(windows ? {} : { LANG: process.platform === 'linux' ? 'C.UTF-8' : 'en_US.UTF-8' }), ...process.env, OSM: '1', TERM: 'xterm-256color', COLORTERM: 'truecolor', [pathKey]: process.env[pathKey] + delimiter + bin },
+            env: environment(),
             terminal: { cols, rows, data(_: unknown, bytes: Uint8Array) {
                 if (term.ended) return
                 append(term, bytes)

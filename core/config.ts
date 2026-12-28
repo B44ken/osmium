@@ -7,6 +7,7 @@ type Cfg = {
     font: { mono: string; sans: string; size: number; sizes: Record<string, number> }
     agent: { permissions: string; effort: string; model: string; loop: number; models?: string[] }
     window: { open: 'app' | 'browser'; width: number; height: number; sidebar: { width: number; slidedelay: number; slideduration: number } }
+    usage?: Record<string, string>
     remote: { tunnel: 'quick' | 'cloudflare' | 'tailscale' | 'none'; host: string }
 }
 
