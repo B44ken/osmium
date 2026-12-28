@@ -58,7 +58,7 @@ this page lists everything osmium does today. `opt` means `alt` wherever you are
 | mac, apple silicon, macos 26 or newer | yes | yes |
 | mac, intel | no | the code allows for it, nobody has tried it |
 | windows, 64-bit | a script that sets up the source | yes |
-| linux | not yet | yes |
+| linux, x64 or arm64 | written, but not released yet | yes |
 | phone or tablet | nothing to install, it opens your computer's osmium | |
 
 agents need opencode 2. if you don't have it, osmium downloads its own copy the first time an agent starts, about 220 mb on a mac. see [accounts](#accounts) for signing in.
@@ -116,37 +116,34 @@ it puts the code in `%LOCALAPPDATA%\osmium`, installs its dependencies (plan for
 
 ### linux
 
-the install command does not work on linux yet: it stops and says so. osmium runs from source.
+**not released yet.** the installer below is finished, but its downloads aren't up. until they are, the command stops and changes nothing, and osmium runs [from source](#from-source).
 
-**you need** git, [bun](https://bun.sh) 1.4 or newer, and for its own window a c compiler, gtk 4 and webkitgtk 6.0:
+**you need** x64 or arm64 linux with glibc (so not alpine), and `curl`, `tar`, `gzip` and `sha256sum`. osmium's own window also needs gtk 4 and webkitgtk 6, which debian 12, ubuntu 24.04 and anything newer have:
 
 ```bash
 # debian, ubuntu
-sudo apt install gcc libc6-dev pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
+sudo apt install libgtk-4-1 libwebkitgtk-6.0-4
 # fedora
-sudo dnf install gcc pkgconf-pkg-config gtk4-devel webkitgtk6.0-devel
+sudo dnf install gtk4 webkitgtk6.0
 # arch
-sudo pacman -S gcc pkgconf gtk4 webkitgtk-6.0
+sudo pacman -S gtk4 webkitgtk-6.0
 ```
 
 **install:**
 
 ```bash
-git clone https://github.com/B44ken/osmium.git ~/.local/share/osmium
-cd ~/.local/share/osmium
-bun install --frozen-lockfile
-mkdir -p ~/.local/bin
-ln -s "$PWD/osm" ~/.local/bin/osm # this folder has to be on your PATH
-osm term
+curl -fsSL osm.boratto.ca/install | bash
 ```
 
-the first `osm term` builds the window and adds osmium to your app menu. `sh platform/linux/build.sh` does the same by hand.
+it checks the download against its checksum, puts osmium in `~/.local/share/osmium`, links `osm` to `~/.local/bin/osm`, and adds osmium to your app menu. if `~/.local/bin` isn't on your PATH, it adds it in `~/.bashrc` or `~/.zshrc`. it never runs sudo. like on a mac, it changes nothing if something else is in the way, or if your `osm` runs from source.
 
-ubuntu 23.10 and newer don't let the window use its sandbox until you allow it once. the build says so, and prints the command to run. osmium won't use the window without the sandbox.
+ubuntu 23.10 and newer don't let the window use its sandbox until you allow it once. the installer prints the command for that, which does need sudo. osmium won't use the window without the sandbox.
 
-without the window's libraries osmium still works. it opens in chromium, chrome or edge as an app window, or else in your default browser. with no display at all it prints the address to open.
+**without the window** osmium still works. the installer leaves the window and the menu entry out, and says what to run to have them; do that, then install again. until then `osm term` opens chromium, chrome or edge as an app window, or else your default browser. with no display at all it prints the address to open.
 
-**update:** `git pull && bun install --frozen-lockfile` in that folder, then quit and reopen osmium. the window is rebuilt by itself when its source has changed.
+the menu entry remembers the PATH of the terminal you installed from, as on a mac.
+
+**update:** run the same command again, then quit osmium with `alt q` and open it again.
 
 **uninstall:**
 
@@ -158,6 +155,10 @@ rm -f ~/.local/share/applications/com.brad.osmium.desktop
 rm -f ~/.local/share/icons/hicolor/512x512/apps/com.brad.osmium.png
 rm -rf ~/.osm # your chats, settings and tabs too
 ```
+
+the line it added for your PATH is under `# osmium`. if you allowed the sandbox on ubuntu, that is in `/etc/apparmor.d/osmium`.
+
+it was tried on ubuntu 24.04, on arm64 with the window and on x64 without it. debian, fedora and arch are untried.
 
 ### phone and other devices
 
@@ -186,7 +187,24 @@ osm term
 
 on a mac the first `osm term` builds `~/Applications/Osmium.app`, which runs this folder. on windows run `platform\win\build.ps1` once to build the window; until then osmium opens in edge.
 
-a change in `core/` is picked up the next time you quit and open osmium. to make a release archive, run `bun platform/build.ts`, which leaves it in `dist/`. only `darwin-arm64` has been tried; `darwin-x64`, `linux-x64`, `linux-arm64` and `windows-x64` are accepted too. an archive for linux or windows does not contain the window.
+on linux it builds the window too, and adds osmium to your app menu. `sh platform/linux/build.sh` does the same by hand. it needs a c compiler, gtk 4 and webkitgtk 6:
+
+```bash
+# debian, ubuntu
+sudo apt install gcc libc6-dev pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
+# fedora
+sudo dnf install gcc pkgconf-pkg-config gtk4-devel webkitgtk6.0-devel
+# arch
+sudo pacman -S gcc pkgconf gtk4 webkitgtk-6.0
+```
+
+without those, or before you allow the sandbox on ubuntu, osmium opens in a browser and says what is missing.
+
+**update:** `git pull && bun install --frozen-lockfile`, then quit and reopen osmium. the window is rebuilt by itself when its source has changed.
+
+a change in `core/` is picked up the next time you quit and open osmium. to make a release archive, run `bun platform/build.ts`, which leaves it in `dist/`. it makes one for `darwin-arm64`; name `linux-x64` or `linux-arm64` for those, which need docker to build the window. `darwin-x64` and `windows-x64` are accepted too, but nobody has tried them, and the windows one has no window in it.
+
+`bun test` runs the tests.
 
 ## first steps
 
@@ -488,7 +506,7 @@ usage:
     jq '100 - 100 * (.balance | tonumber) / 20'
 ```
 
-the first is the five hour limit of a claude plan, from claude code. put `all models` in place of `Current session` for the week's. the second is how much of $20 of vercel credit is gone, with the key from your own shell. it needs `jq`, which comes with macos.
+the first is the five hour limit of a claude plan, from claude code, and asking uses none of it. put `all models` in place of `Current session` for the week's. the second is how much of $20 of vercel credit is gone, with the key from your own shell. put your own amount in its label and command. it needs `jq`, which comes with macos.
 
 why commands: osmium then needs no key of yours, and doesn't have to know any provider. anything you can ask from a terminal can be a bar.
 
@@ -532,7 +550,7 @@ a change to the list shows within half a minute, or at once after a reload.
 three environment variables, for unusual cases:
 
 - `OSM_PORT` runs a second osmium on another port, with tabs of its own. it shares chats and settings with the first.
-- `OSM_RELEASE` is another place for the mac installer to download from.
+- `OSM_RELEASE` is another place for the mac and linux installer to download from.
 - `OSM_SITE` is another site for `osm remote name`, for working on it.
 
 ## settings
@@ -672,7 +690,7 @@ the phone gets a bar at the top in place of the `opt` key.
 - a dot on `≡` means another tab has something new.
 - if your computer can't be reached, the installed app says so and keeps trying.
 
-pages from other sites keep their touches to themselves, so there the top bar is the way out.
+pages from other sites keep their touches to themselves, so there the top bar is the way out. distances and timings of the gestures are at the top of `core/client/gestures.ts`.
 
 ### from another computer
 
@@ -734,6 +752,7 @@ elsewhere:
 | path | what it is |
 |---|---|
 | `~/Applications/Osmium.app` | the mac app |
+| `~/.local/share/osmium` | osmium itself, on linux |
 | `~/.local/bin/osm` | the `osm` command |
 | `~/Library/LaunchAgents/com.brad.osmium.server.plist` | `always on`, on a mac |
 | `~/.config/systemd/user/osmium.service` | `always on`, on linux |
@@ -790,7 +809,7 @@ each request first sets aside the most it could cost, and corrects that when the
 
 **an agent says opencode does not offer a model.** you aren't signed in to that provider, or the name is wrong. run `osm opencode auth login`.
 
-**an agent can't find a program that works in my terminal.** the server has the PATH it was started with. on a mac, run the install command again from that terminal, then quit and reopen. from source, open osmium once with `osm quit` and `osm term` from it.
+**an agent can't find a program that works in my terminal.** the server has the PATH it was started with. on a mac or linux, run the install command again from that terminal, then quit and reopen. from source, open osmium once with `osm quit` and `osm term` from it.
 
 **the first agent takes a while.** it is downloading opencode. the chat says so.
 
@@ -808,11 +827,11 @@ each request first sets aside the most it could cost, and corrects that when the
 
 **too many wrong passwords.** wait half a minute and try again. if you forgot it, set a new one with `osm remote password`.
 
-**on linux the window doesn't open.** run `sh platform/linux/build.sh` in osmium's folder. it says what is missing.
+**on linux the window doesn't open.** from source, run `sh platform/linux/build.sh` in osmium's folder. otherwise run the install command again. both say what is missing.
 
 ## known limits
 
-- the install command is for macs with apple silicon. windows is set up from source, and linux by hand.
+- the install command is for macs with apple silicon. the one for linux isn't released yet, and windows is set up from source.
 - the mac app is not signed by apple.
 - the editor does not warn about unsaved changes when you close its tab, reload or quit.
 - the editor goes to a definition only within the same file.
