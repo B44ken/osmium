@@ -280,7 +280,7 @@ window.addEventListener('message', event => {
 })
 
 // a phone's keyboard covers half of it, so there it comes only for a tap on something to type in
-const focus = () => { if (!phone && !(shown && inside())) current?.focus() }
+const focus = () => { if (!phone) current?.focus() }
 
 // sidebar
 // a heading for each kind of tab, in the sidebar's order
@@ -341,13 +341,12 @@ async function loadList(dir?: string) {
     }
     draw()
 }
-// a click into the sidebar gives it the focus, and it stays open for as long as it has that
-const inside = () => !phone && aside.contains(document.activeElement)
-const leave = () => { if (!inside()) sidebar(false) }
+// clicked into, the sidebar stays open until a click or a key goes to the tab instead
+let pinned = false
+const leave = () => { if (!pinned) sidebar(false) }
 function sidebar(on: boolean) {
     if (on === shown || renaming || (dragged && !on)) return
-    shown = on
-    if (!on && inside()) focus()
+    shown = on; pinned = false
     aside.classList.toggle('visible', on); aside.inert = !on
     phone?.sidebar(on)
     if (!on) edge.classList.remove('wide')
@@ -515,11 +514,7 @@ edge.onmousemove = event => {
 }
 aside.onmouseleave = event => { if (event.clientX > 12) leave() }
 document.documentElement.onmouseleave = () => { if (edge.classList.contains('wide')) leave() }
-aside.tabIndex = -1
-aside.addEventListener('mousedown', () => { if (phone || renaming) return; aside.focus(); edge.classList.remove('wide') })
-aside.addEventListener('focusout', () => setTimeout(() => { if (document.hasFocus()) leave() }))
-// typing is meant for the tab
-aside.addEventListener('keydown', event => { if (event.target === aside && !event.altKey && !event.ctrlKey && !event.metaKey && !['Alt', 'Tab', 'Shift', 'Control', 'Meta'].includes(event.key)) sidebar(false) })
+aside.onmousedown = () => { if (!phone) { pinned = true; edge.classList.remove('wide') } }
 
 const step = (offset: number) => { const all = ordered(); if (current) pick(all[(all.indexOf(current) + offset + all.length) % all.length]) }
 const resize = (type: Type, to: number) => {
@@ -544,6 +539,7 @@ function listen(target: Window) {
     phone?.watch(target)
     target.addEventListener('keydown', event => {
         if (menu.open || renaming) { if (event.key === 'Alt') event.preventDefault(); return }
+        if (pinned && !event.altKey && !['Alt', 'Shift', 'Control', 'Meta'].includes(event.key)) sidebar(false)
         // ctrl+alt is altgr, which types characters. webkitgtk does not count alt as held on its own keydown
         if (!event.altKey && event.key !== 'Alt' || event.ctrlKey) return
         if (event.key === 'Alt') { event.preventDefault(); if (!event.repeat && !dismissed) sidebar(true); return }
@@ -563,8 +559,13 @@ function listen(target: Window) {
         if (event.key !== 'Alt') return
         event.preventDefault(); dismissed = false; leave()
     }, true)
-    // focus moving between our own frames is not leaving the window
-    target.addEventListener('blur', () => setTimeout(() => { if (!document.hasFocus()) { dismissed = false; sidebar(false) } }))
+    target.addEventListener('mousedown', event => { if (pinned && !(target === window && aside.contains(event.target as Node))) sidebar(false) }, true)
+    // focus moving between our own frames is not leaving the window. a page from another site tells of a click in it only by taking the focus
+    target.addEventListener('blur', () => setTimeout(() => {
+        const frame = document.activeElement
+        if (!document.hasFocus()) { dismissed = false; sidebar(false) }
+        else if (pinned && frame instanceof HTMLIFrameElement && !frame.contentDocument) sidebar(false)
+    }))
 }
 listen(window)
 aside.inert = true

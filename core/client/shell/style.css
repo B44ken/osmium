@@ -27,7 +27,6 @@ aside { position: absolute; z-index: 2; inset: 6px auto 6px 6px; width: var(--si
 .new { flex-shrink: 0; margin: 0 8px 11px 7px; padding: 4px; font-size: 22px; line-height: 1.2; }
 .new:hover, .row:hover { background: #ffffff26; }
 aside.visible { transform: none; }
-aside:focus { outline: none; }
 .row { display: flex; align-items: center; gap: 6px; flex-shrink: 0; min-width: 0; padding: 6px; text-align: left; background: #ffffff0f; }
 .row.selected { background: #ffffff2e; }
 .row.dim { color: #ffffff66; }

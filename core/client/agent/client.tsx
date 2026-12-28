@@ -209,8 +209,7 @@ function Surface({ id, cwd, spec = '', active, status }: { id: string; cwd: stri
 
     useLayoutEffect(() => {
         transport.current({ t: 'viewing', active })
-        // a click in the sidebar leaves the focus there. it comes here when the sidebar closes
-        if (active && window.parent.document.activeElement?.tagName !== 'ASIDE') refocus()
+        if (active) refocus()
     }, [active])
     // a message still being written holds the loop's next wake-up off
     const drafting = !!input || images.length > 0
@@ -241,6 +240,7 @@ function Surface({ id, cwd, spec = '', active, status }: { id: string; cwd: stri
         if (first.current || atBottom.current) scroller.current!.scrollTop = scroller.current!.scrollHeight
         if (rows.length) first.current = false
     }, [lastText, rows.length, state.queued.length])
+    // coming back from the sidebar, as in the editor
     useEffect(() => {
         const focused = () => { if (document.activeElement === document.body) refocus() }
         window.addEventListener('focus', focused)
