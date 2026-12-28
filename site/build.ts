@@ -22,7 +22,7 @@ const bash = await Bun.build({ entrypoints: [`${import.meta.dir}/demo-bash.ts`],
 await Bun.write(`${out}/app/bash.js`, bash.outputs[0]!)
 
 const agent = await Bun.file(`${core}/client/agent/index.html`).text()
-// the demo has the same pages under its own path, where _headers lets them reach nothing
+// the demo has the same pages under its own path, where _headers lets them reach only this site
 for (const at of ['app', 'demo']) {
     await Bun.write(`${out}/${at}/agent.html`, agent.replace('./style.css', '/app/agent.css').replace('./client.tsx', '/app/agent.js'))
     await Bun.write(`${out}/${at}/edit.html`, editPage('/app/edit.js'))
