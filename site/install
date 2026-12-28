@@ -1,9 +1,118 @@
 #!/bin/bash
-# installs or updates osmium on a mac: curl -fsSL osm.boratto.ca/install | bash
+# installs or updates osmium on a mac or linux: curl -fsSL osm.boratto.ca/install | bash
 # no sudo, and safe to run again. it downloads the app that platform/build.ts makes
 
 say() { printf '%s\n' "$*"; }
 die() { printf '\n%s\n' "$*" >&2; exit 1; }
+
+# says how to get `osm` on PATH, or adds it. $1 is the file bash reads in a new terminal: not the same one on each system
+on_path() {
+  case ":$PATH:" in
+    *":$HOME/.local/bin:"*)
+      first=$(command -v osm || true)
+      [ "$first" = "$bin" ] || say "but $first comes before $bin on your PATH, so \`osm\` runs that one."
+      ;;
+    *)
+      line='export PATH="$HOME/.local/bin:$PATH"'
+      case "${SHELL:-}" in
+        */zsh) profile="${ZDOTDIR:-$HOME}/.zshrc" ;;
+        */bash) profile="$HOME/$1" ;;
+        *) profile= ;;
+      esac
+      if [ -z "$profile" ]; then say "to use \`osm\`, add ~/.local/bin to your PATH."
+      else
+        if ! grep -qsF "$line" "$profile"; then
+          printf '\n# osmium\n%s\n' "$line" >> "$profile"
+          say "added ~/.local/bin to your PATH in $profile"
+        fi
+        say "open a new terminal before using \`osm\`."
+      fi
+      ;;
+  esac
+}
+
+linux() {
+  dir="$HOME/.local/share/osmium"
+  data="${XDG_DATA_HOME:-$HOME/.local/share}"
+  entry="$data/applications/com.brad.osmium.desktop"
+  case "$(uname -m)" in
+    x86_64|amd64) arch=x64 ;;
+    aarch64|arm64) arch=arm64 ;;
+    *) die "osmium needs a 64-bit x86 or arm computer, and this is $(uname -m)." ;;
+  esac
+  for tool in tar gzip sha256sum; do
+    command -v "$tool" >/dev/null || die "osmium's installer needs $tool. install it, then try again."
+  done
+  case "$(ldd --version 2>&1 || true)" in *musl*) die "osmium needs a linux with glibc, and this one has musl." ;; esac
+
+  # an osm that is already here: an installed one is replaced, and anyone else's is left alone
+  if [ -L "$bin" ]; then
+    old=$(readlink "$bin")
+    case "$old" in
+      "$dir/osm") ;;
+      */core/cmd/osm.ts) die "osm already runs from the source in ${old%/core/cmd/osm.ts}. to install the release instead, run this, then try again:
+  rm '$bin'" ;;
+      *) die "$bin is already a link to $old. move it away, then try again." ;;
+    esac
+  elif [ -e "$bin" ]; then
+    die "$bin already exists and isn't osmium's. move it away, then try again."
+  fi
+  if [ -L "$dir" ] || { [ -e "$dir" ] && [ ! -f "$dir/com.brad.osmium.desktop" ]; }; then
+    die "$dir already exists and isn't an installed osmium. move it away, then try again."
+  fi
+
+  # beside the installed one, so the new one takes its place in one step
+  mkdir -p "$HOME/.local/share" "$HOME/.local/bin"
+  new=$(mktemp -d "$HOME/.local/share/.osmium.XXXXXX")
+  trap 'rm -rf "$new"' EXIT
+  file="osmium-linux-$arch.tar.gz"
+  say "downloading osmium"
+  for name in "$file" "$file.sha256"; do
+    curl -fL --progress-bar "$release/$name" -o "$new/$name" || die "could not download $release/$name"
+  done
+  (cd "$new" && sha256sum -c "$file.sha256" >/dev/null 2>&1) || die "the download is damaged: its checksum is wrong. nothing was changed; try again."
+  # -m: the files are as new as this install, which is how a running osmium learns that it is out of date
+  mkdir "$new/osmium"
+  tar -xzmf "$new/$file" -C "$new/osmium" --no-same-owner
+  "$new/osmium/osm" help >/dev/null || die "the new osmium does not run on this computer. nothing was changed."
+
+  if [ -e "$dir" ]; then say "replacing $dir"; mv "$dir" "$new/old"; else say "installing $dir"; fi
+  mv "$new/osmium" "$dir"
+  ln -sfn "$dir/osm" "$bin"
+
+  # the window needs libraries of the system's, and leave to use a sandbox. where it can't run it is taken out,
+  # because osm opens a browser when there is no window. checked in place, as ubuntu gives that leave to a path
+  why=
+  if ldd "$dir/osmium" 2>&1 | grep -q 'not found'; then
+    why="its own window needs gtk 4 and webkitgtk 6. to have it, run this, then install osmium again:
+  debian, ubuntu:  sudo apt install libgtk-4-1 libwebkitgtk-6.0-4
+  fedora:          sudo dnf install gtk4 webkitgtk6.0
+  arch:            sudo pacman -S gtk4 webkitgtk-6.0"
+  elif ! "$dir/osmium" --sandbox 2>/dev/null; then
+    why="this system does not let osmium's own window use a sandbox (ubuntu 23.10 and newer). to have it, run this, then install osmium again:
+  printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile osmium \"$dir/osmium\" flags=(unconfined) {\n  userns,\n}\n' | sudo tee /etc/apparmor.d/osmium && sudo apparmor_parser -r /etc/apparmor.d/osmium"
+  fi
+  if [ -z "$why" ]; then
+    mkdir -p "$data/applications" "$data/icons/hicolor/512x512/apps"
+    cp "$dir/com.brad.osmium.png" "$data/icons/hicolor/512x512/apps/"
+    # the app menu may start apps with a bare PATH, so this notes this terminal's, to find what you have installed
+    case ":$PATH:" in *":$HOME/.local/bin:"*) path="$PATH" ;; *) path="$HOME/.local/bin:$PATH" ;; esac
+    { cat "$dir/com.brad.osmium.desktop"; printf 'Exec=env "PATH=%s" "%s" %%F\n' "$(quoted "$path")" "$(quoted "$dir/osmium")"; } > "$new/entry"
+    mv "$new/entry" "$entry"
+  else
+    rm "$dir/osmium"
+    if grep -qsF "$dir/osmium" "$entry"; then rm "$entry"; fi
+  fi
+  if command -v update-desktop-database >/dev/null && [ -d "$data/applications" ]; then update-desktop-database "$data/applications" || true; fi
+
+  say ""
+  if [ -z "$why" ]; then say "done. open osmium from your app menu, or run: osm term"
+  else say "done. run: osm term"; say "for now osmium opens in your browser. $why"; fi
+  if [ -e "$new/old" ]; then say "if osmium is open now, quit it with alt+q and open it again."; fi
+  on_path .bashrc
+}
+# text inside the quotes of a .desktop file's Exec, which are read twice: once as a string, once as a command
+quoted() { printf '%s' "$1" | sed -e 's/\\/\\\\\\\\/g' -e 's/["`$]/\\\\&/g' -e 's/%/%%/g'; }
 
 # all in functions, called by the last line, so a download that is cut off runs nothing
 main() {
@@ -16,8 +125,8 @@ main() {
   # look at everything first, so a problem leaves nothing half done
   case "$(uname -s)" in
     Darwin) ;;
-    Linux) die "osmium for linux is not ready yet. see https://osm.boratto.ca" ;;
-    *) die "this script is for macs. for windows, see https://osm.boratto.ca" ;;
+    Linux) linux; return ;;
+    *) die "this script is for macs and linux. for windows, see https://osm.boratto.ca" ;;
   esac
   macos=$(sw_vers -productVersion)
   [ "${macos%%.*}" -ge 26 ] || die "osmium needs macos 26 or newer, and this is $macos."
@@ -66,28 +175,7 @@ main() {
   say "done. open osmium from ~/Applications, or run: osm term"
   if [ -e "$new/old" ]; then say "if osmium is open now, quit it with opt+q and open it again."; fi
   if [ -n "$source" ]; then say "osmium no longer uses $source, so you can delete that folder."; fi
-  case ":$PATH:" in
-    *":$HOME/.local/bin:"*)
-      first=$(command -v osm || true)
-      [ "$first" = "$bin" ] || say "but $first comes before $bin on your PATH, so \`osm\` runs that one."
-      ;;
-    *)
-      line='export PATH="$HOME/.local/bin:$PATH"'
-      case "${SHELL:-}" in
-        */zsh) profile="${ZDOTDIR:-$HOME}/.zshrc" ;;
-        */bash) profile="$HOME/.bash_profile" ;;
-        *) profile= ;;
-      esac
-      if [ -z "$profile" ]; then say "to use \`osm\`, add ~/.local/bin to your PATH."
-      else
-        if ! grep -qsF "$line" "$profile"; then
-          printf '\n# osmium\n%s\n' "$line" >> "$profile"
-          say "added ~/.local/bin to your PATH in $profile"
-        fi
-        say "open a new terminal before using \`osm\`."
-      fi
-      ;;
-  esac
+  on_path .bash_profile
 }
 
 main

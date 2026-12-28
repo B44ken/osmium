@@ -6,15 +6,26 @@ https://github.com/user-attachments/assets/45b2af43-8a52-429a-8e30-2b74f2397556
 
 ## install
 
-on a mac, in terminal:
+on a mac or linux, in a terminal:
 
 ```bash
 curl -fsSL osm.boratto.ca/install | bash
 ```
 
-you need a mac with apple silicon and macos 26 or newer, and nothing else. the app goes to `~/Applications`; run the same command again to update. it isn't signed by apple.
+run the same command again to update.
 
-installing this way on windows and linux is coming soon.
+on a mac you need apple silicon and macos 26 or newer, and nothing else. the app goes to `~/Applications`. it isn't signed by apple.
+
+on linux you need x64 or arm64 with glibc (so not alpine). osmium goes to `~/.local/share/osmium`, with `osm` in `~/.local/bin`. its own window needs gtk 4 and webkitgtk 6 (debian 12, ubuntu 24.04 or newer), and without them it opens in your browser; the installer says what to run to have it. to uninstall:
+
+```bash
+osm quit; osm server always off
+rm -r ~/.local/share/osmium ~/.local/bin/osm
+rm -f ~/.local/share/applications/com.brad.osmium.desktop ~/.local/share/icons/hicolor/512x512/apps/com.brad.osmium.png
+rm -r ~/.osm # your settings, tabs and chats
+```
+
+installing this way on windows is coming soon.
 
 **agents**
 

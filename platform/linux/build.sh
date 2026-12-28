@@ -1,5 +1,6 @@
 #!/bin/sh
 # builds platform/linux/build/osmium and adds it to the app menu. `osm` runs this too, when the window's source has changed
+# `build.sh FILE` only builds the window, there, which is how platform/build.ts gets the one in a release
 set -e
 cd "$(dirname "$0")"
 root=$(cd ../.. && pwd)
@@ -11,11 +12,13 @@ if ! command -v cc >/dev/null || ! pkg-config --exists $libs 2>/dev/null; then
   arch:            sudo pacman -S gcc pkgconf gtk4 webkitgtk-6.0" >&2
     exit 1
 fi
+window() { cc -O2 -Wall -Wno-unused-parameter osmium.c -o "$1" $(pkg-config --cflags --libs $libs); }
+if [ -n "$1" ]; then window "$1"; exit; fi
 bun=$(command -v bun) || { echo "osmium: bun is not on PATH" >&2; exit 1; }
 
 # built beside the old one, which stays as it is if this fails
 mkdir -p build
-cc -O2 -Wall -Wno-unused-parameter osmium.c -o build/osmium.new $(pkg-config --cflags --libs $libs)
+window build/osmium.new
 # desktop launchers may start apps with a bare PATH, so this notes the one of your terminal
 printf '#!/bin/sh\nPATH="%s" exec "%s" "%s/core/cmd/osm.ts" "$@"\n' "$PATH" "$bun" "$root" > build/osm
 chmod +x build/osm
@@ -31,18 +34,6 @@ fi
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 mkdir -p "$data/applications" "$data/icons/hicolor/512x512/apps"
 cp "$root/core/client/shell/icons/icon-512.png" "$data/icons/hicolor/512x512/apps/com.brad.osmium.png"
-cat > "$data/applications/com.brad.osmium.desktop" <<DESKTOP
-[Desktop Entry]
-Type=Application
-Name=Osmium
-Comment=terminal, editor and agents
-Exec="$PWD/build/osmium" %F
-Icon=com.brad.osmium
-Terminal=false
-Categories=Development;TextEditor;
-StartupWMClass=com.brad.osmium
-StartupNotify=true
-MimeType=text/plain;text/markdown;text/html;text/css;text/csv;text/xml;text/x-python;text/x-csrc;text/x-chdr;text/x-c++src;text/x-c++hdr;text/x-java;text/x-go;text/rust;text/javascript;text/typescript;text/vnd.trolltech.linguist;text/x-log;application/javascript;application/json;application/toml;application/x-yaml;application/yaml;application/xml;application/x-shellscript;application/x-zerosize;
-DESKTOP
+{ cat com.brad.osmium.desktop; printf 'Exec="%s" %%F\n' "$PWD/build/osmium"; } > "$data/applications/com.brad.osmium.desktop"
 if command -v update-desktop-database >/dev/null; then update-desktop-database "$data/applications" || true; fi
 echo "installed $PWD/build/osmium"
