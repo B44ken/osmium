@@ -107,7 +107,7 @@ class Osmium: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegat
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { show(); return true }
-    // cmd+q stops everything, as opt+q does; the server keeps the tabs for next time
+    // cmd+q quits, as opt+q does; the server keeps the tabs for next time, and starts again unseen if remote is on
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !told, let home else { return .terminateNow }
         told = true

@@ -31,7 +31,7 @@ finder's **open with → osmium** opens files in editor tabs.
 
 **closing and quitting**
 
-quitting stops everything and keeps the tabs for next time, and the next open runs the newest code. `cmd+q` on mac, and `alt+f4` or the window's x on windows, quit too; `cmd+w` only hides the window. a reload, a lost connection or closing osmium on your phone stops nothing. closing a tab stops what is in it.
+quitting stops everything and keeps the tabs for next time, and the next open runs the newest code. `cmd+q` on mac, and `alt+f4` or the window's x on windows, quit too; `cmd+w` only hides the window. with remote on, quitting still closes the windows and ends agents and terminals, but the server starts again with no window, so your phone can still reach your pc. a reload, a lost connection or closing osmium on your phone stops nothing. closing a tab stops what is in it.
 
 **from the terminal**
 
@@ -79,7 +79,7 @@ curl localhost:7222/agents -d '{"action":"end_loop","name":"luna"}'             
 
 ## always on
 
-the server needs no window, and starts again if it crashes. `osm server always on` also starts it at login, `osm server always off` undoes that, and `osm server always` says which it is. `osm server stop` quits, as `opt q` does.
+the server needs no window, and starts again if it crashes. `osm server always on` also starts it at login, `osm server always off` undoes that, and `osm server always` says which it is. `osm server stop` stops everything, remote on or not.
 
 an agent at work gets a tab by itself in the window you have open, and in the one on your phone. after an update osmium restarts the next time you open it, but not while there is a window, a terminal or a busy agent.
 

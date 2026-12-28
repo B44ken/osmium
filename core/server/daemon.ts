@@ -1,4 +1,5 @@
-// keeps server.ts alive: a clean exit ends the supervisor, a crash is tried again after a growing wait
+// keeps server.ts alive: a clean exit ends the supervisor, a crash is tried again after a growing wait,
+// and a server that exits with RELAUNCH is started again at once
 import { createHash } from 'node:crypto'
 import { mkdirSync, unlinkSync } from 'node:fs'
 import { createServer, connect, type Server } from 'node:net'
@@ -7,6 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 
 const server = join(import.meta.dir, 'server.ts')
 const MIN = 1000, MAX = 60_000, UP = 60_000
+export const RELAUNCH = 75
 
 export type Control = { stopping: boolean; wake?: () => void; proc?: ReturnType<typeof Bun.spawn> }
 
@@ -92,6 +94,7 @@ export async function supervise(script = server, {
         process.off('SIGINT', forward); process.off('SIGTERM', forward)
         if (control.proc === proc) control.proc = undefined
         if (code === 0 || control.stopping) return 0
+        if (code === RELAUNCH) { delay = MIN; continue }
         // a long healthy run starts over at one second
         if (Date.now() - started >= UP) delay = MIN
         await wait(delay)

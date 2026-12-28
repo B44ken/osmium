@@ -12,6 +12,8 @@ import { Tabs } from './tabs'
 import { terminals, termSocket, endTerm, pruneTerminals, stopAllTerms } from './terminals'
 import { Usage } from './usage'
 import { shellPage } from './page'
+import { RELAUNCH } from './daemon'
+import { readStore } from './remote/password'
 import { createRemote } from './remote/remote'
 
 const windows = process.platform === 'win32'
@@ -28,8 +30,11 @@ const tell = (page: any, message: ShellMessage) => page.send(JSON.stringify(mess
 const usage = new Usage({ pages: () => pages.size, send: message => { for (const page of pages) tell(page, message) } })
 usage.start()
 let queued: ShellMessage[] = []
-let quitting = false
-const quit = () => {
+let quitting = false, stopping = false
+// with remote on, quitting closes everything and the supervisor starts a fresh server with no window, so this pc
+// can still be reached. `stop` ends that one too
+const quit = (stop = false) => {
+    stopping ||= stop
     if (quitting) return
     quitting = true
     for (const timer of leaveTimers) clearTimeout(timer)
@@ -38,7 +43,10 @@ const quit = () => {
     for (const page of pages) { try { tell(page, { quit: true }) } catch {} }
     stopAllTerms(1012, 'server stopping')
     const shutdown = async () => { try { await remote.stop() } catch {}; await app.stop() }
-    setTimeout(() => void shutdown().finally(() => process.exit(0)), 150)
+    setTimeout(() => void shutdown().finally(() => {
+        const { enabled, password } = readStore(homedir())
+        process.exit(!stopping && enabled && password ? RELAUNCH : 0)
+    }), 150)
 }
 
 // a working agent always gets a background tab in the newest connected window of each kind that does not show it
@@ -240,7 +248,7 @@ const extend: Extend = async (request, url, server) => {
         }
         case '/quit':
             if (!post) break
-            quit()
+            quit(url.searchParams.has('stop'))
             return new Response('bye')
         case '/edit': case '/edit.json': case '/client.js': case '/file': case '/lsp': return editor.fetch(request, server)
     }
@@ -261,4 +269,4 @@ const app = serveAgent({ port, extend,
         else saved.add(tab)
     } })
 console.log(`osmium: ${app.server.url}`)
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, quit)
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => quit(true))

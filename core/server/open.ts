@@ -68,7 +68,7 @@ export async function ensureServer() {
         if (status.busy > 0 || status.terminals > 0) return
         const windows = await fetch(`${base()}/windows`, { signal: AbortSignal.timeout(1000) }).then(r => r.json()).catch(() => 1) as number   // unsure means leave it alone
         if (windows !== 0) return
-        await fetch(`${base()}/quit`, { method: 'POST', signal: AbortSignal.timeout(1000) }).catch(() => {})
+        await fetch(`${base()}/quit?stop`, { method: 'POST', signal: AbortSignal.timeout(1000) }).catch(() => {})
         await waitDown()
     }
     spawnServer()
@@ -263,7 +263,7 @@ export function stopSupervisor(at = Number(process.env.OSM_PORT) || 7222, home =
 }
 
 export async function stop() {
-    if (await up()) return void await fetch(`${base()}/quit`, { method: 'POST' })
-    // no server to tell (it is between crashes): tell its supervisor through the control pipe to end
+    if (await up()) return void await fetch(`${base()}/quit?stop`, { method: 'POST' })
+    // no server to tell (it is between crashes or relaunching): tell its supervisor through the control pipe to end
     await stopSupervisor(port(), homedir())
 }

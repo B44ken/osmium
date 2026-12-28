@@ -570,6 +570,8 @@ function connect() {
             quitting = true
             events.onclose = null
             events.close()
+            // a tab the browser will not close must not have its agents wake them again in a server started after this one
+            for (const tab of tabs) if (tab.type === 'agent') tab.el.querySelector('iframe')?.remove()
             window.close()
             phone?.quit()
             return
