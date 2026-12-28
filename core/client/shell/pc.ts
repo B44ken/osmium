@@ -1,9 +1,12 @@
 // where the pc is. a page the pc served itself is on it. the hosted page (site/) is elsewhere, and reaches it by address and token
-export type PC = { name: string; address: string; pages: string; token?: string; ready(): Promise<void> }
+// the homepage's demo (site/demo.ts) has no pc, and answers through fetch and socket itself
+export type PC = { name: string; address: string; pages: string; token?: string; ready(): Promise<void>
+    fetch?(path: string, init?: RequestInit): Promise<Response>; socket?(path: string, params: Record<string, string>): WebSocket }
 export const pc: PC = (window as any).osmPC ?? (window.parent as any).osmPC
     ?? { name: '', address: location.origin, pages: '', ready: async () => {} }
 
 export function ask(path: string, init?: RequestInit) {
+    if (pc.fetch) return pc.fetch(path, init)
     if (!pc.token) return fetch(path, init)
     const headers = new Headers(init?.headers)
     headers.set('authorization', `Bearer ${pc.token}`)
@@ -12,6 +15,7 @@ export function ask(path: string, init?: RequestInit) {
 
 // a websocket cannot carry headers, so the token rides as a second subprotocol
 export function dial(path: string, params: Record<string, string>) {
+    if (pc.socket) return pc.socket(path, params)
     const url = new URL(path, pc.address)
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
     url.search = String(new URLSearchParams(params))

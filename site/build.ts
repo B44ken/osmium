@@ -8,14 +8,18 @@ const core = resolve(import.meta.dir, '../core')
 const out = `${import.meta.dir}/public`
 rmSync(out, { recursive: true, force: true })
 
-for (const [name, entry] of Object.entries({ app: `${import.meta.dir}/pc.ts`, shell: `${core}/client/shell/client.ts`, agent: `${import.meta.dir}/agent.ts`, edit: `${import.meta.dir}/edit.ts` })) {
+for (const [name, entry] of Object.entries({ app: `${import.meta.dir}/pc.ts`, demo: `${import.meta.dir}/demo.ts`, shell: `${core}/client/shell/client.ts`, agent: `${import.meta.dir}/agent.ts`, edit: `${import.meta.dir}/edit.ts` })) {
     const built = await Bun.build({ entrypoints: [entry], target: 'browser', minify: true })
     for (const file of built.outputs) await Bun.write(`${out}/app/${name}.${file.path.endsWith('.css') ? 'css' : 'js'}`, file)
 }
 
 const agent = await Bun.file(`${core}/client/agent/index.html`).text()
-await Bun.write(`${out}/app/agent.html`, agent.replace('./style.css', '/app/agent.css').replace('./client.tsx', '/app/agent.js'))
-await Bun.write(`${out}/app/edit.html`, editPage('/app/edit.js'))
+// the demo has the same pages under its own path, where _headers lets them reach nothing
+for (const at of ['app', 'demo']) {
+    await Bun.write(`${out}/${at}/agent.html`, agent.replace('./style.css', '/app/agent.css').replace('./client.tsx', '/app/agent.js'))
+    await Bun.write(`${out}/${at}/edit.html`, editPage('/app/edit.js'))
+}
+await Bun.write(`${out}/demo/index.html`, shellPage('<link rel=stylesheet href=/app/shell.css>', '/app/demo.js').replace('<html lang=en>', '<html lang=en class=glass>'))
 
 // the page at /remote/NAME/, the same for every name. worker.js serves it, and finishes the manifest with the name
 await Bun.write(`${out}/remote/_page.html`, shellPage('<link rel=manifest href=manifest.webmanifest crossorigin=use-credentials><link rel=stylesheet href=/app/shell.css><link rel=stylesheet href=/app/app.css>', '/app/app.js'))
