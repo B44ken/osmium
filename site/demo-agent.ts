@@ -1,8 +1,8 @@
 // a real model at work in the demo: it runs in the worker (router.js), and its tools run here, on the pretend computer
 import type { Row, UsageValues } from '../core/types'
-import { HOME, disk, run } from './demo-shell'
+import { HOME, INSTALL, disk, run } from './demo-shell'
 
-export const MODEL = 'vercel/deepseek/deepseek-v4.1-flash', INSTALL = 'curl -fsSL osm.boratto.ca/install | bash'
+export const MODEL = 'vercel/deepseek/deepseek-v4.1-flash'
 const STEPS = 20 // requests in one turn
 const MOST = 60_000, OUTPUT = 8000 // characters of a chat and of one tool's output. the router takes more, but every step pays for all of it
 
