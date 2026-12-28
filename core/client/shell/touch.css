@@ -60,8 +60,7 @@
     .keys button:active { background: #ffffff26; }
     .keys [aria-pressed=true] { color: #282c34; background: #61afef; }
     .address { padding: 0 6px 6px; }
-    .address :is(input, button) { min-height: 44px; }
-    .address input { padding: 5px 12px; font-size: 16px; user-select: text; }
+    .address input { min-height: 44px; padding: 5px 12px; font-size: 16px; user-select: text; }
     @keyframes rise { from { transform: translateY(24px); opacity: 0; } }
 }
 @media (pointer: coarse) and (prefers-reduced-motion: reduce) {

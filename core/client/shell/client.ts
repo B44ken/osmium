@@ -143,42 +143,47 @@ function makeAgent(tab: Tab) {
 }
 
 function makeWeb(tab: Tab, address: string) {
-    const bar = document.createElement('form'), input = document.createElement('input'), out = document.createElement('button')
-    bar.className = 'address'
-    input.placeholder = 'url'; input.setAttribute('aria-label', 'url'); input.spellcheck = false
-    out.type = 'button'; out.textContent = 'open in new window'
     const note = document.createElement('p')
-    bar.append(input, out); tab.el.append(bar, note)
-    let frame: HTMLIFrameElement | undefined, shown = ''
+    tab.el.append(note)
+    // focus stays on the tab until the page is clicked, because shortcuts die inside other origins
+    tab.el.tabIndex = -1
+    const focus = () => tab.el.focus()
     const go = async (value: string) => {
-        value = value.trim()
-        if (!value) return
         const local = /^file:\/\//i.test(value)
         const url = local || /^https?:\/\//i.test(value) ? value : `${/^(localhost|127\.|\[::1\])/.test(value) ? 'http' : 'https'}://${value}`
-        shown = input.value = tab.title = tab.path = url
-        note.textContent = ''
-        frame?.remove(); frame = undefined
+        tab.title = tab.path = url
+        tab.focus = focus
+        if (tab === current) focus()
         draw()
         // a frame cannot carry the hosted page's token to the pc
         if (pc.token && (local || /\.(step|stp|glb)$/i.test(url))) { note.textContent = 'files on your pc open only from its own address.'; return }
         if (!local && !(await ask('/framable', { method: 'POST', body: JSON.stringify({ url }) }).then(r => r.json())).ok) {
-            if (shown === url) note.textContent = 'this site refuses to be embedded in another page. use “open in new window”.'
+            const out = document.createElement('button')
+            out.textContent = 'open in new window'
+            out.onclick = () => window.open(url, '_blank', 'noopener,noreferrer')
+            note.append('this site refuses to be embedded in another page. ', out)
             return
         }
-        if (shown !== url) return
         // sites keep their own origin but cannot navigate the shell away
         const { pathname } = new URL(url), file = decodeURIComponent(pathname).replace(/^\/(?=[a-z]:)/i, '')
         if (/\.(step|stp|glb)$/i.test(pathname)) { makeFrame(tab, `/model?${new URLSearchParams(local ? { path: file } : { url })}`); return }
-        frame = makeFrame(tab, local ? `/local/${new URL(url).pathname.slice(1)}` : url,
+        makeFrame(tab, local ? `/local/${new URL(url).pathname.slice(1)}` : url,
             local ? 'allow-scripts allow-forms allow-popups' : 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads')
         tab.focus = focus
     }
-    bar.onsubmit = event => { event.preventDefault(); void go(input.value) }
-    out.onclick = () => { if (/^https?:/i.test(shown)) window.open(shown, '_blank', 'noopener,noreferrer') }
-    // focus stays on the bar until the page is clicked, because shortcuts die inside other origins
-    const focus = () => input.focus()
-    tab.focus = focus
-    void go(address)
+    if (address.trim()) { void go(address.trim()); return }
+    // a new tab asks where to go, once
+    const bar = document.createElement('form'), input = document.createElement('input')
+    bar.className = 'address'
+    input.placeholder = 'url'; input.setAttribute('aria-label', 'url'); input.spellcheck = false
+    bar.append(input); tab.el.prepend(bar)
+    bar.onsubmit = event => {
+        event.preventDefault()
+        if (!input.value.trim()) return
+        bar.remove()
+        void go(input.value.trim())
+    }
+    tab.focus = () => input.focus()
 }
 
 function add({ type, path, id, parent: from, at, label, name, spec }: Saved & { spec?: string }) {
