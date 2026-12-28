@@ -85,7 +85,15 @@ static void forward(GtkEventControllerKey *controller, guint keyval, guint code,
         "})()", down ? "keydown" : "keyup", name, is_alt ? "Alt" : "", alt ? "true" : "false", again ? "true" : "false");
     webkit_web_view_evaluate_javascript(web, script, -1, NULL, NULL, NULL, NULL, NULL);
 }
-static gboolean pressed(GtkEventControllerKey *c, guint keyval, guint code, GdkModifierType state, gpointer data) { forward(c, keyval, code, state, TRUE); return FALSE; }
+static gboolean pressed(GtkEventControllerKey *c, guint keyval, guint code, GdkModifierType state, gpointer data) {
+    // ctrl+shift+c copies, as in any linux terminal; webkit has the other clipboard keys already
+    if (state & GDK_CONTROL_MASK && keyval == GDK_KEY_C) {
+        webkit_web_view_execute_editing_command(web, WEBKIT_EDITING_COMMAND_COPY);
+        return TRUE;
+    }
+    forward(c, keyval, code, state, TRUE);
+    return FALSE;
+}
 static void released(GtkEventControllerKey *c, guint keyval, guint code, GdkModifierType state, gpointer data) { forward(c, keyval, code, state, FALSE); }
 
 static void browse(const char *uri) {
