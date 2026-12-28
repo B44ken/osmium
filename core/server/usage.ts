@@ -8,11 +8,22 @@ const EVERY = 5 * 60_000, LIMIT = 20_000, windows = process.platform === 'win32'
 type Value = UsageValues[string]
 type Proc = ReturnType<typeof Bun.spawn>
 
-// `42` or `42 RESETS`, a date or epoch seconds or ms. on the last line, as a shell's own startup may print too
+// as people write it: `Dec 28 at 1:10am`, `Dec 30 at 3am`, or `3am` for the next one, on this computer's clock
+function said(at: string) {
+    const [, day, hour, minute, half] = /^(?:([a-z]{3,9} \d{1,2})(?: at|,)? )?(\d{1,2})(?::(\d\d))? ?([ap]m)$/i.exec(at) ?? []
+    if (!hour) return NaN
+    const now = new Date(), date = new Date(`${day ?? now.toDateString().slice(4, 10)} ${now.getFullYear()} ${hour}:${minute ?? '00'} ${half}`)
+    if (!day && +date <= +now) date.setDate(date.getDate() + 1)
+    if (day && +now - +date > 180 * 86_400_000) date.setFullYear(date.getFullYear() + 1)
+    return +date
+}
+
+// the last line, as a shell's own startup may print too: `42`, `42 RESETS` (a date, or epoch seconds or ms), or words with `42%` and `resets RESETS` in them
 export function parse(printed: string): Value | undefined {
-    const [, used, at] = /(?:^|\n)[ \t]*(-?[\d.]+(?:e-?\d+)?)%?(?:[ \t]+(\d\S*))?$/i.exec(printed.trimEnd()) ?? []
+    const line = printed.trimEnd().split('\n').at(-1)!.trim()
+    const [, used, at] = /^(-?[\d.]+(?:e-?\d+)?)%?(?:\s+(\d\S*))?$/i.exec(line) ?? /(?:^|\s)([\d.]+)%(?:.*\bresets ([^(]+))?/i.exec(line) ?? []
     const percent = Number(used || NaN), epoch = Number(at)
-    const resets = !at ? undefined : epoch ? epoch < 1e11 ? epoch * 1000 : epoch : Date.parse(at)
+    const resets = !at ? undefined : epoch ? epoch < 1e11 ? epoch * 1000 : epoch : /^\d{4}-/.test(at) ? Date.parse(at.trim()) : said(at.trim())
     if (Number.isNaN(percent) || Number.isNaN(resets)) return
     return { percent: Math.min(100, Math.max(0, percent)), ...(resets && { resets }) }
 }

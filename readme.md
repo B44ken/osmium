@@ -154,17 +154,15 @@ any limit you list in `~/.osm/osm.yaml` gets a bar in the sidebar and in the mod
 
 ```yaml
 usage:
-  claude 5h: >-
-    claude -p /usage --output-format stream-json --verbose --safe-mode --no-session-persistence |
-    jq -r '.usage_report.rate_limits.limits[]? | select(.kind == "session") | "\(.percent) \(.resets_at // "")"'
+  claude 5h: claude -p /usage --no-session-persistence | grep 'Current session'
   vercel $20: >-
     curl -sf https://ai-gateway.vercel.sh/v1/credits -H "Authorization: Bearer $AI_GATEWAY_API_KEY" |
     jq '100 - 100 * (.balance | tonumber) / 20'
 ```
 
-the first asks claude code, without using any of the limit; `weekly_all` in place of `session` is the week's. the second is how much of $20 of vercel's ai gateway credits is gone, with the key from your own shell. put your own amount in its label and command. both need `jq`, which macos has.
+the first asks claude code, without using any of the limit; `all models` in place of `Current session` is the week's. the second is how much of $20 of vercel's ai gateway credits is gone, with the key from your own shell. put your own amount in its label and command. it needs `jq`, which macos has.
 
-a command prints a percentage and, if you like, when the limit resets: `42`, or `42 2027-01-01T00:00:00Z` (or epoch seconds or ms). it runs in your home folder, in the shell your terminal tabs use, when you open osmium and every 5 minutes while it is open. it has 20 seconds. when one fails its bar keeps the last value until the reset, and `~/.osm/log.txt` says which it was. osmium keeps no keys. a change to the list shows within half a minute.
+a command prints a percentage and, if you like, when the limit resets: `42`, or `42 2027-01-01T00:00:00Z` (or epoch seconds or ms). a line of words with `42%` and `resets Dec 30 at 3am` in it works too. it runs in your home folder, in the shell your terminal tabs use, when you open osmium and every 5 minutes while it is open. it has 20 seconds. when one fails its bar keeps the last value until the reset, and `~/.osm/log.txt` says which it was. osmium keeps no keys. a change to the list shows within half a minute.
 
 **settings**
 

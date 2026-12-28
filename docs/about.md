@@ -482,19 +482,17 @@ the key is the bar's label. the value is a shell command that prints how much is
 
 ```yaml
 usage:
-  claude 5h: >-
-    claude -p /usage --output-format stream-json --verbose --safe-mode --no-session-persistence |
-    jq -r '.usage_report.rate_limits.limits[]? | select(.kind == "session") | "\(.percent) \(.resets_at // "")"'
+  claude 5h: claude -p /usage --no-session-persistence | grep 'Current session'
   vercel $20: >-
     curl -sf https://ai-gateway.vercel.sh/v1/credits -H "Authorization: Bearer $AI_GATEWAY_API_KEY" |
     jq '100 - 100 * (.balance | tonumber) / 20'
 ```
 
-the first is the five hour limit of a claude plan, from claude code. put `weekly_all` in place of `session` for the week's. the second is how much of $20 of vercel credit is gone, with the key from your own shell. both need `jq`, which comes with macos.
+the first is the five hour limit of a claude plan, from claude code. put `all models` in place of `Current session` for the week's. the second is how much of $20 of vercel credit is gone, with the key from your own shell. it needs `jq`, which comes with macos.
 
 why commands: osmium then needs no key of yours, and doesn't have to know any provider. anything you can ask from a terminal can be a bar.
 
-**what a command prints.** a percentage, and if you like, when the limit resets: `42`, or `42 2027-01-01T00:00:00Z`. the time can also be epoch seconds or milliseconds. `42%` and `42.5` work too. only the last line counts.
+**what a command prints.** a percentage, and if you like, when the limit resets: `42`, or `42 2027-01-01T00:00:00Z`. the time can also be epoch seconds or milliseconds. `42%` and `42.5` work too, and so does a line of words with `42%` and `resets Dec 30 at 3am` in it, in your computer's own time zone. only the last line counts.
 
 **how it runs.** in your home folder, in the shell your terminal tabs use, with its startup files read. so what works in a terminal tab works here. commands run when you open osmium, every 5 minutes while a window or a phone has it open, and again soon after a limit resets. with nothing open they don't run. one that takes over 20 seconds is stopped.
 
