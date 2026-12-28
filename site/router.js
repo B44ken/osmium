@@ -4,11 +4,11 @@ import { DurableObject } from 'cloudflare:workers'
 const GATEWAY = 'https://ai-gateway.vercel.sh/v1/chat/completions'
 const MODEL = 'deepseek/deepseek-v4.1-flash'
 const INPUT = 0.3e-6, OUTPUT = 1.2e-6, MAX_TOKENS = 4096 // dollars a token, the dearest of the model's providers
-const LIMIT = 0.1, TOTAL = 5 // dollars a week: one address, and all of them together
+const LIMIT = 0.1 // dollars a week for one address
 const BYTES = 200_000, MESSAGES = 200
-const DAY = 86_400_000, DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+const DAY = 86_400_000
 
-const SYSTEM = `you are a coding agent in a demo of osmium, an app for running coding agents side by side. the computer is simulated in the visitor's browser (just-bash, project at /demo/feeds, no network). be brief, lowercase is fine. prefer doing over explaining. only start other agents when asked to or when the work clearly splits. to install the real thing: curl -fsSL osm.boratto.ca/install | bash`
+const SYSTEM = `you are a coding agent in a demo of osmium, an app for running coding agents side by side. the computer is simulated in the visitor's browser (just-bash, project at /demo/feeds, no network). be brief, lowercase is fine. prefer doing over explaining. to install the real thing: curl -fsSL osm.boratto.ca/install | bash`
 
 const tool = (name, description, properties, required = Object.keys(properties)) =>
     ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } })
@@ -17,8 +17,6 @@ const TOOLS = [
     tool('bash', 'run a shell command', { command: string }),
     tool('write', 'write a file', { path: string, content: string }),
     tool('edit', 'replace old, which must occur exactly once in the file, with new', { path: string, old: string, new: string }),
-    tool('agent', 'start gives a new agent a task and returns its name. message sends to an agent by name. replies arrive later as user messages starting "<name>: "',
-        { action: { type: 'string', enum: ['start', 'message'] }, name: string, text: string }, ['action', 'text']),
 ]
 
 const week = () => Math.floor((Date.now() / DAY + 3) / 7) // from monday 00:00 UTC: 1970 began on a thursday
@@ -38,8 +36,7 @@ export class Spend extends DurableObject {
     reserve(ip, at, amount) {
         this.sql.exec('DELETE FROM spend WHERE week < ?', at)
         const spent = this.spent(ip, at)
-        if (spent + amount > LIMIT) return { full: 'visitor', spent }
-        if (this.sql.exec('SELECT TOTAL(spend) AS sum FROM spend WHERE week = ?', at).one().sum + amount > TOTAL) return { full: 'total', spent }
+        if (spent + amount > LIMIT) return { full: true, spent }
         this.add(ip, at, amount)
         return { spent: spent + amount }
     }
@@ -133,8 +130,7 @@ async function chat(request, env, ctx, spend, ip) {
     // two bytes a token is more tokens than text or code comes to
     const at = week(), worst = new TextEncoder().encode(body).length / 2 * INPUT + MAX_TOKENS * OUTPUT
     const held = await spend.reserve(ip, at, worst)
-    if (held.full === 'visitor') return reply('demo agent quota used up', 429, { quota: quota(held.spent, at) })
-    if (held.full) return reply(`the demo agent is resting until ${DAYS[new Date(resets(at)).getUTCDay()]}`, 429, { quota: quota(held.spent, at) })
+    if (held.full) return reply('demo agent quota used up', 429, { quota: quota(held.spent, at) })
 
     // a fetch that throws may still have been billed, so it keeps the reservation. a refusal was not
     const upstream = await fetch(GATEWAY, {
