@@ -1,4 +1,4 @@
-# installs or updates osmium on windows: irm https://osm.boratto.ca/install.ps1 | iex
+# installs or updates osmium on windows: irm osm.boratto.ca/install.ps1 | iex
 # $env:OSM_DIR picks the folder for the code. no admin, and safe to run again.
 
 # all in a function, called by the last line, so a download that is cut off runs nothing.

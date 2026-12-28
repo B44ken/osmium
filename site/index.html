@@ -56,11 +56,11 @@ body:has(#mac:checked) .windows, body:has(#windows:checked) .mac { display: none
 </fieldset>
 </div>
 <div class=mac>
-<div class=command><code>curl -fsSL https://osm.boratto.ca/install.sh | sh</code><button hidden>copy</button></div>
-<p>paste it into terminal. it downloads the code to <code>~/.local/share/osmium</code>, builds the app into <code>~/Applications</code> and adds the <code>osm</code> command. run it again to update. <a href=/install.sh>read the script</a></p>
+<div class=command><code>curl -fsSL osm.boratto.ca/install | bash</code><button hidden>copy</button></div>
+<p>paste it into terminal. it downloads the code to <code>~/.local/share/osmium</code>, builds the app into <code>~/Applications</code> and adds the <code>osm</code> command. run it again to update. <a href=/install>read the script</a></p>
 </div>
 <div class=windows>
-<div class=command><code>irm https://osm.boratto.ca/install.ps1 | iex</code><button hidden>copy</button></div>
+<div class=command><code>irm osm.boratto.ca/install.ps1 | iex</code><button hidden>copy</button></div>
 <p>paste it into powershell. it downloads the code to <code>%LOCALAPPDATA%\osmium</code>, builds the app, and adds it to the start menu and the <code>osm</code> command to your path. run it again to update. <a href=/install.ps1>read the script</a></p>
 </div>
 </section>

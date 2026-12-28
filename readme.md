@@ -9,13 +9,13 @@ https://github.com/user-attachments/assets/45b2af43-8a52-429a-8e30-2b74f2397556
 on a mac, in terminal:
 
 ```bash
-curl -fsSL https://osm.boratto.ca/install.sh | sh
+curl -fsSL osm.boratto.ca/install | bash
 ```
 
 on windows, in powershell:
 
 ```powershell
-irm https://osm.boratto.ca/install.ps1 | iex
+irm osm.boratto.ca/install.ps1 | iex
 ```
 
 you need node 22 or newer, and macos 26 with apple's command line tools (`xcode-select --install`) or 64-bit windows 10 or 11 with git. [bun](https://bun.sh) is installed for you if you don't have it.
