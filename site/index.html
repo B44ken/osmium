@@ -77,7 +77,7 @@ button.onclick = async () => {
 // the picture becomes osmium itself, on a pretend computer (site/demo.ts). phones and tablets keep the picture
 if (matchMedia('(min-width: 481px) and (pointer: fine)').matches) addEventListener('load', () => setTimeout(() => {
     const pane = document.querySelector('.window'), live = document.createElement('iframe')
-    live.src = '/demo/'
+    live.src = `/demo/${location.search}` // numbered when it is inside itself (site/demo.ts)
     live.title = 'osmium, live demo'
     live.inert = true
     // osmium focuses its message box as it starts. here the focus stays where it was until the visitor moves it
