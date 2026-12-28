@@ -6,7 +6,7 @@ import {
 } from './password'
 import { ensureCloudflared, type TunnelKind } from './tunnel'
 import { qrTerminal } from './qr'
-import { SITE, setName, validName } from './name'
+import { SITE, claimName, validName, type Claim } from './name'
 
 export type CliIO = {
     out?: (line: string) => void
@@ -101,9 +101,9 @@ async function callRemote(io: Resolved, body: object, timeout = 120_000) {
 }
 
 // while the server runs only it writes remote.json; these commands fall back to the file only when it is down
-async function localOrServer(io: Resolved, body: object, local: () => Promise<void>) {
+async function localOrServer(io: Resolved, body: object, local: () => Promise<void>, timeout = 5000) {
     try {
-        return await callRemote(io, body, 5000) as { ok?: boolean; error?: string }
+        return await callRemote(io, body, timeout) as { ok?: boolean; error?: string }
     } catch {
         await local()
         return { ok: true }
@@ -236,6 +236,26 @@ function printName(io: Resolved) {
     return true
 }
 
+async function nameCommand(io: Resolved, name: string) {
+    // the server does it while it runs, so that it registers its address at once
+    const attempt = async (password?: string) => {
+        let claim: Claim | undefined
+        const reply = await localOrServer(io, { cmd: 'claim', name, password }, async () => { claim = await claimName(io.home, name, password) }, 40_000) as { ok?: boolean; error?: string; claim?: Claim; siteError?: string }
+        if (!reply.ok) throw new Error(reply.error ?? 'could not claim the name')
+        return { claim: reply.claim ?? claim, siteError: reply.siteError }
+    }
+    let { claim, siteError } = await attempt()
+    if (claim !== 'done') {
+        const password = await io.secret(claim === 'new' ? `new password for the name ${name} (10 characters or more): ` : `password of the name ${name}: `)
+        if (claim === 'new' && password !== await io.secret('repeat password: ')) { io.err('passwords did not match'); return 1 }
+        ;({ siteError } = await attempt(password))
+    }
+    io.out(`this pc is now "${name}"`)
+    printName(io)
+    if (siteError) io.out(`the site did not take the address: ${siteError}`)
+    return 0
+}
+
 function printState(state: any, io: Resolved) {
     if (state?.on) {
         io.out(`remote is on (${state.kind})`)
@@ -326,12 +346,7 @@ async function remoteCommand(io: Resolved, args: string[]) {
     if (sub === 'name') {
         const [name] = rest
         if (!validName(name)) { io.err('usage: osm remote name NAME (1 to 30 of a-z and 0-9)'); return 1 }
-        let publicKey = ''
-        const reply = await localOrServer(io, { cmd: 'name', name }, async () => { publicKey = await setName(io.home, name) }) as { ok?: boolean; error?: string; publicKey?: string }
-        if (!reply.ok) { io.err(reply.error ?? 'could not save the name'); return 1 }
-        io.out(`add this to KEYS in site/wrangler.jsonc and deploy the site:`)
-        io.out(`"${name}": "${reply.publicKey ?? publicKey}"`)
-        return 0
+        return nameCommand(io, name)
     }
     if (sub === 'token') {
         const token = (await io.secret('cloudflare tunnel token: ')).trim()

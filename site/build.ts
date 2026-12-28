@@ -1,12 +1,11 @@
-// makes public/, what wrangler uploads, out of the clients in core/. `bun site/build.ts [wrangler config]`
-import { cpSync, rmSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+// makes public/, what wrangler uploads, out of the clients in core/. `bun site/build.ts`
+import { cpSync, existsSync, rmSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { editPage } from '../core/server/editor'
 import { shellPage } from '../core/server/page'
 
 const core = resolve(import.meta.dir, '../core')
-const config = resolve(Bun.argv[2] ?? `${import.meta.dir}/wrangler.jsonc`), out = `${dirname(config)}/public`
-const { vars: { KEYS } } = Bun.JSONC.parse(await Bun.file(config).text()) as { vars: { KEYS: Record<string, string> } }
+const out = `${import.meta.dir}/public`
 rmSync(out, { recursive: true, force: true })
 
 for (const [name, entry] of Object.entries({ app: `${import.meta.dir}/pc.ts`, shell: `${core}/client/shell/client.ts`, agent: `${import.meta.dir}/agent.ts`, edit: `${import.meta.dir}/edit.ts` })) {
@@ -18,14 +17,12 @@ const agent = await Bun.file(`${core}/client/agent/index.html`).text()
 await Bun.write(`${out}/app/agent.html`, agent.replace('./style.css', '/app/agent.css').replace('./client.tsx', '/app/agent.js'))
 await Bun.write(`${out}/app/edit.html`, editPage('/app/edit.js'))
 
+// the page at /remote/NAME/, the same for every name. worker.js serves it, and finishes the manifest with the name
+await Bun.write(`${out}/remote/_page.html`, shellPage('<link rel=manifest href=manifest.webmanifest crossorigin=use-credentials><link rel=stylesheet href=/app/shell.css><link rel=stylesheet href=/app/app.css>', '/app/app.js'))
 const manifest = await Bun.file(`${core}/client/shell/manifest.webmanifest`).json()
-for (const [name, key] of Object.entries(KEYS)) {
-    const at = `/remote/${name}/`
-    await Bun.write(`${out}${at}index.html`, shellPage(`<link rel=manifest href=${at}manifest.webmanifest crossorigin=use-credentials><link rel=stylesheet href=/app/shell.css><link rel=stylesheet href=/app/app.css><meta name=pc content="${key}">`, '/app/app.js'))
-    await Bun.write(`${out}${at}manifest.webmanifest`, JSON.stringify({ ...manifest, id: at, start_url: at, scope: at, short_name: name,
-        icons: manifest.icons.map((icon: { src: string }) => ({ ...icon, src: `/app${icon.src}` })) }))
-}
+await Bun.write(`${out}/app/manifest.webmanifest`, JSON.stringify({ ...manifest, icons: manifest.icons.map((icon: { src: string }) => ({ ...icon, src: `/app${icon.src}` })) }))
 
 cpSync(`${core}/client/shell/icons`, `${out}/app`, { recursive: true })
 cpSync(`${core}/client/shell/icons/icon-192.png`, `${out}/icon.png`)
-for (const file of ['index.html', '_headers']) cpSync(`${import.meta.dir}/${file}`, `${out}/${file}`)
+const installers = ['install.sh', 'install.ps1'].filter(file => existsSync(`${import.meta.dir}/${file}`))
+for (const file of ['index.html', '_headers', ...installers]) cpSync(`${import.meta.dir}/${file}`, `${out}/${file}`)

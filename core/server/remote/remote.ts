@@ -5,7 +5,7 @@ import { defaultTarget, openDoor, type Door } from './door'
 import { readStore, revokeDeviceHash, setPasswordHash, updateStore } from './password'
 import { ensureCloudflared, makeTunnel, type Tunnel, type TunnelKind, type TunnelOptions } from './tunnel'
 import { preventSleep } from './awake'
-import { prove, setName, tellSite, validName } from './name'
+import { claimName, prove, tellSite, validName } from './name'
 
 export type RemoteState = { on: boolean; kind: string; address: string | null; doorPort: number; error?: string; siteError?: string }
 
@@ -223,12 +223,19 @@ export function createRemote(options: RemoteOptions = {}): RemoteControl {
                 door?.sync()
                 return Response.json({ ok: true, state: control.state })
             }
-            if (cmd === 'name') {
+            if (cmd === 'claim') {
                 if (!validName(body?.name)) return Response.json({ ok: false, error: 'name must be 1 to 30 of a-z and 0-9' }, { status: 400 })
-                const publicKey = await setName(home, body.name)
-                retryAt = 0
-                void announce()
-                return Response.json({ ok: true, publicKey })
+                let claim
+                try { claim = await claimName(home, body.name, typeof body.password === 'string' ? body.password : undefined) }
+                catch (failure) { return Response.json({ ok: false, error: message(failure) }, { status: 400 }) }
+                if (claim === 'done') {
+                    // a claim drops the site's address, so a name listed before is told again
+                    await telling
+                    if (listed?.name === body.name) listed = undefined
+                    retryAt = 0
+                    await announce()
+                }
+                return Response.json({ ok: true, claim, siteError })
             }
             if (cmd === 'token') {
                 const token = typeof body?.token === 'string' ? body.token.trim() : ''

@@ -8,9 +8,10 @@ const API = 1
 const helloText = (host: string, nonce: string) => `osmium hello ${host} ${nonce}`
 const RETRY = 3000, LOOKUP = 60_000, TIMEOUT = 8000 // ms
 const name = location.pathname.split('/')[2]!, stored = `pc ${name}`
-const keep = (change: Partial<PC>) => { localStorage[stored] = JSON.stringify({ ...JSON.parse(localStorage[stored] ?? '{}'), ...change }) }
+type Held = PC & { key?: string } // the name's public key, as the site last gave it
+const keep = (change: Partial<Held>) => { localStorage[stored] = JSON.stringify({ ...JSON.parse(localStorage[stored] ?? '{}'), ...change }) }
 // the app's bundles find this and reach the pc through it
-const pc: PC = (window as any).osmPC = { name, address: '', pages: '/app', ...JSON.parse(localStorage[stored] ?? '{}'), ready }
+const pc: Held = (window as any).osmPC = { name, address: '', pages: '/app', ...JSON.parse(localStorage[stored] ?? '{}'), ready }
 
 const base64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
 const bytes = (text: string) => Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0))
@@ -20,23 +21,30 @@ async function prove(address: string) {
     const nonce = base64url(crypto.getRandomValues(new Uint8Array(32)))
     try {
         const reply = await fetch(`${address}/hello?nonce=${nonce}`, { signal: AbortSignal.timeout(TIMEOUT) }).then(r => r.json()) as { proof: string; api: number }
-        const key = await crypto.subtle.importKey('raw', bytes(document.querySelector<HTMLMetaElement>('meta[name=pc]')!.content), 'Ed25519', false, ['verify'])
+        const key = await crypto.subtle.importKey('raw', bytes(pc.key!), 'Ed25519', false, ['verify'])
         if (await crypto.subtle.verify('Ed25519', key, bytes(reply.proof), new TextEncoder().encode(helloText(new URL(address).host, nonce)))) return reply
     } catch {}
 }
 
 let listed = '', looked = -Infinity, lookup = 0
+async function look() {
+    if (document.hidden || !navigator.onLine || Date.now() - looked < LOOKUP) return
+    looked = Date.now()
+    try {
+        const reply = await fetch(`/names/${name}`, { signal: AbortSignal.timeout(TIMEOUT) })
+        lookup = reply.status
+        if (!reply.ok) return
+        const { key, address } = await reply.json() as { key: string; address: string | null }
+        if (key !== pc.key) keep({ key: pc.key = key, address: pc.address = '', token: pc.token = undefined }) // the name is another pc's now
+        listed = address ?? ''
+    } catch { lookup = 0 }
+}
+
 async function find() {
+    if (looked < 0) await look() // before a stored address is trusted: the name may have moved
     const known = pc.address ? await prove(pc.address) : undefined
     if (known) return known
-    if (!document.hidden && navigator.onLine && Date.now() - looked >= LOOKUP) {
-        looked = Date.now()
-        try {
-            const reply = await fetch(`/names/${name}`, { signal: AbortSignal.timeout(TIMEOUT) })
-            lookup = reply.status
-            if (reply.ok) listed = (await reply.json() as { address: string | null }).address ?? ''
-        } catch { lookup = 0 }
-    }
+    await look()
     const moved = listed && listed !== pc.address ? await prove(listed) : undefined
     if (moved) keep({ address: pc.address = listed })
     return moved

@@ -1,18 +1,54 @@
-// osm.boratto.ca: where each named pc's quick tunnel is right now. the pages are static files (build.ts)
+// osm.boratto.ca: which pc holds each name, and where its quick tunnel is right now. the app itself is static files (build.ts)
 import { DurableObject } from 'cloudflare:workers'
 
 const TUNNEL = /^https:\/\/[a-z0-9]+(-[a-z0-9]+)+\.trycloudflare\.com$/
+const ITERATIONS = 100_000 // the most Workers allows
+const GUESSES = 5, WAIT = 15 * 60_000 // ms
 
+const derive = async (password, salt) => crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-512', salt, iterations: ITERATIONS },
+    await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']), 256)
+
+// storage: `owner` { key, salt, hash } and `tunnel`. a name stored before names had passwords has no owner, so it is unclaimed
 export class Name extends DurableObject {
-    // however old: the page makes a pc prove who it is before it trusts an address
-    async address() { return await this.ctx.storage.get('tunnel') ?? null }
-    async set(address) { await this.ctx.storage.put('tunnel', address) }
+    // however old the address: the page makes a pc prove who it is before it trusts it. the salt and hash never leave
+    async look() {
+        const owner = await this.ctx.storage.get('owner')
+        return owner ? { key: owner.key, address: await this.ctx.storage.get('tunnel') ?? null } : null
+    }
+    async set(key, address) {
+        if ((await this.ctx.storage.get('owner'))?.key !== key) return false
+        await this.ctx.storage.put('tunnel', address)
+        return true
+    }
     // only its own address: an osmium that is quitting must not clear the one that has just started
-    async clear(address) { if (await this.address() === address) await this.ctx.storage.delete('tunnel') }
+    async clear(key, address) {
+        if ((await this.ctx.storage.get('owner'))?.key !== key) return false
+        if (await this.ctx.storage.get('tunnel') === address) await this.ctx.storage.delete('tunnel')
+        return true
+    }
+    // an unclaimed name goes to whoever asks first, with the password they give. after that only the password moves it to another key
+    async claim(key, password) {
+        const storage = this.ctx.storage, owner = await storage.get('owner')
+        if (owner) {
+            const now = Date.now(), last = await storage.get('guesses'), count = last && now < last.until ? last.count : 0
+            if (count >= GUESSES) return 429
+            // counted before the slow part, so guesses sent all at once are all counted
+            await storage.put('guesses', { count: count + 1, until: now + WAIT })
+            if (!crypto.subtle.timingSafeEqual(await derive(password, owner.salt), owner.hash)) return 403
+            await storage.delete('guesses')
+            await storage.put('owner', { ...owner, key })
+        } else {
+            const salt = crypto.getRandomValues(new Uint8Array(16)), hash = await derive(password, salt)
+            if (await storage.get('owner')) return 403 // someone else claimed it while this was hashing
+            await storage.put('owner', { key, salt, hash })
+        }
+        await storage.delete('tunnel')
+        return 200
+    }
 }
 
-const reply = (error, status) => Response.json({ ok: false, error }, { status, headers: { 'cache-control': 'no-store' } })
-const done = address => Response.json({ ok: true, address }, { headers: { 'cache-control': 'no-store' } })
+const answer = (body, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } })
+const reply = (error, status) => answer({ ok: false, error }, status)
 
 // the same derivation as core/server/remote/name.ts
 async function publicKey(key) {
@@ -22,23 +58,44 @@ async function publicKey(key) {
     return (await crypto.subtle.exportKey('jwk', imported)).x
 }
 
-async function register(request, env, name) {
-    const key = /^Bearer (\S+)$/.exec(request.headers.get('authorization') ?? '')?.[1]
-    if (!key || !Object.hasOwn(env.KEYS, name) || await publicKey(key) !== env.KEYS[name]) return reply('wrong name or key', 401)
+// a pc tells where it is, proving itself with its key
+async function register(request, names) {
+    const secret = /^Bearer (\S+)$/.exec(request.headers.get('authorization') ?? '')?.[1]
     const address = (await request.json().catch(() => null))?.address
     if (typeof address !== 'string' || !TUNNEL.test(address)) return reply('not a quick tunnel address', 400)
-    const names = env.NAMES.getByName(name)
-    await (request.method === 'PUT' ? names.set(address) : names.clear(address))
-    return done(`https://osm.boratto.ca/remote/${name}`)
+    const done = secret && await names[request.method === 'PUT' ? 'set' : 'clear'](await publicKey(secret), address)
+    return done ? answer({ ok: true }) : reply('this pc does not hold that name', 401)
+}
+
+async function claim(request, names) {
+    const { key, password } = await request.json().catch(() => null) ?? {}
+    if (typeof key !== 'string' || !/^[\w-]{43}$/.test(key)) return reply('not a public key', 400)
+    if (typeof password !== 'string' || password.length < 10 || password.length > 1000) return reply('the password needs 10 characters or more', 400)
+    const status = await names.claim(key, password)
+    if (status === 403) return reply('wrong password for this name', status)
+    if (status === 429) return reply(`too many wrong passwords. try again in ${WAIT / 60_000} minutes`, status)
+    return answer({ ok: true })
 }
 
 export default {
     async fetch(request, env) {
-        const name = /^\/names\/([a-z0-9]{1,30})$/.exec(new URL(request.url).pathname)?.[1]
+        const url = new URL(request.url)
+        const api = /^\/names\/([a-z0-9]{1,30})$/.exec(url.pathname)?.[1]
+        if (api) {
+            const names = env.NAMES.getByName(api)
+            if (request.method === 'PUT' || request.method === 'DELETE') return register(request, names)
+            if (request.method === 'POST') return claim(request, names)
+            if (request.method !== 'GET') return reply('method not allowed', 405)
+            const held = await names.look()
+            return held ? answer({ ok: true, ...held }) : reply('nobody has this name', 404)
+        }
+        // every name gets the same page. its manifest is what makes each one an app of its own
+        const [, name, slash, manifest] = /^\/remote\/([a-z0-9]{1,30})(\/(manifest\.webmanifest)?)?$/.exec(url.pathname) ?? []
         if (!name) return reply('not found', 404)
-        if (request.method === 'PUT' || request.method === 'DELETE') return register(request, env, name)
-        if (request.method !== 'GET') return reply('method not allowed', 405)
-        if (!Object.hasOwn(env.KEYS, name)) return reply('nobody has this name', 404)
-        return done(await env.NAMES.getByName(name).address())
+        if (!slash) return new Response(null, { status: 307, headers: { location: `/remote/${name}/` } })
+        if (!await env.NAMES.getByName(name).look()) return new Response('nobody has this name', { status: 404 })
+        if (!manifest) return env.ASSETS.fetch(new URL('/remote/_page', url))
+        const at = `/remote/${name}/`, base = await env.ASSETS.fetch(new URL('/app/manifest.webmanifest', url)).then(r => r.json())
+        return Response.json({ ...base, id: at, start_url: at, scope: at, short_name: name }, { headers: { 'content-type': 'application/manifest+json' } })
     },
 }
