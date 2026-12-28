@@ -8,7 +8,7 @@ const compiled = Bun.isStandaloneExecutable
 const self = realpathSync(process.execPath)
 // build.ts puts what is read from here at the same places inside the compiled file
 export const root = compiled ? dirname(Bun.main) : resolve(import.meta.dir, '..')
-// the command that runs osmium with these arguments. a project's .env is for the project, not for an agent working in it
+// the command that runs osmium with these arguments. a .env where it happens to run is not for osmium
 export const osm = (...args: string[]) => compiled ? [self, ...args] : [self, '--no-env-file', join(root, 'core/cmd/osm.ts'), ...args]
 // the command that runs a script or `install`, as bun: the compiled file can be that too
 export const bun = (...args: string[]) => ({ command: [self, ...args], env: { BUN_BE_BUN: '1' } })

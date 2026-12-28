@@ -244,7 +244,7 @@ export const start: Start = async ({ cwd, spec, resume, config, stderr, url }, i
         const models = () => choices(options.find(o => o.id === 'model')).map(o => o.value)
         const pick = async (name: string) => {
             const found = modelFor(name, models())
-            if (found === undefined) throw new Error(`opencode does not offer ${name}. connect its provider with \`opencode auth login\`, or pick another model`)
+            if (found === undefined) throw new Error(`opencode does not offer ${name}. connect its provider with \`osm opencode auth login\`, or pick another model`)
             if (found) await set('model', found)
         }
         if (spec) await pick(spec).catch(async error => {
