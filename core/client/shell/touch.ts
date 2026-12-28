@@ -3,6 +3,7 @@ import type { Terminal } from '@xterm/xterm'
 import type { Tab } from './client'
 import { COAST, FLICK, GONE, HOLD, NOTCH, REPEAT, SIZES, SWIPE, onBack, scrolls, touches, type Drag } from '../gestures'
 import './touch.css'
+import { ask, pc } from './pc'
 
 // what GET /running lists: every agent alive on the pc, whichever window it belongs to
 export type Running = { id: string; name: string; title: string; cwd: string; model: string; busy: boolean; parent?: string }
@@ -33,7 +34,7 @@ export function touch(shell: Shell) {
     const { aside } = shell
     aside.onmouseleave = document.documentElement.onmouseleave = null // a tap elsewhere is not a mouse leaving
     Object.assign(shell.sizes, SIZES, JSON.parse(localStorage.sizes ?? '{}'))
-    void navigator.serviceWorker?.register('/sw.js', { updateViaCache: 'none' }).catch(() => {}) // only https and localhost have one
+    if (!pc.name) void navigator.serviceWorker?.register('/sw.js', { updateViaCache: 'none' }).catch(() => {}) // only https and localhost have one
 
     // the frame of the tab on screen, unless it shows another site
     const page = () => { try { const frame = shell.current()?.el.querySelector('iframe')?.contentWindow; return frame?.document ? frame : undefined } catch { return undefined } }
@@ -158,7 +159,7 @@ export function touch(shell: Shell) {
     // agents of other windows. listed only while they have no tab here
     let running: Running[] = []
     const look = async () => {
-        running = await fetch('/running').then(r => r.ok ? r.json() : []).catch(() => [])
+        running = await ask('/running').then(r => r.ok ? r.json() : []).catch(() => [])
         shell.draw()
     }
 
@@ -257,7 +258,7 @@ export function touch(shell: Shell) {
             void look()
         },
         // an installed app has no button to load it again, so it does that itself: once signed out, for the password page
-        lost() { void fetch('/health').then(r => { if (r.status === 401) location.reload() }, () => {}) },
+        lost() { void ask('/health').then(r => { if (r.status === 401) location.reload() }, () => {}) },
         // and where chrome did not let it close, for the page that waits for the pc
         quit() { setTimeout(() => location.reload(), GONE) },
         draw() {

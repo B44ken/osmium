@@ -1,0 +1,12 @@
+// bun site/build.ts && npx wrangler@latest deploy -c site/wrangler.jsonc
+{
+    "name": "osmium-site",
+    "main": "worker.js",
+    "compatibility_date": "2026-12-25",
+    "routes": [{ "pattern": "osm.boratto.ca", "custom_domain": true }],
+    "assets": { "directory": "public" },
+    // each name's public key, as printed by `osm remote name NAME`. build.ts makes a page per name
+    "vars": { "KEYS": { "burit": "H-GHVheLhAGK5TYXOOw3aJYhz78cwmEONFSoZGwY9C0" } },
+    "durable_objects": { "bindings": [{ "name": "NAMES", "class_name": "Name" }] },
+    "exports": { "Name": { "type": "durable-object", "storage": "sqlite" } }
+}

@@ -11,6 +11,7 @@ import { editor } from './editor'
 import { Tabs } from './tabs'
 import { terminals, termSocket, endTerm, pruneTerminals, stopAllTerms } from './terminals'
 import { Usage } from './usage'
+import { shellPage } from './page'
 import { createRemote } from './remote/remote'
 
 const windows = process.platform === 'win32'
@@ -138,9 +139,7 @@ const bundle = async () => {
 }
 let built: ReturnType<typeof bundle> | undefined
 
-const page = `<!doctype html><html lang=en><meta charset=utf-8><title>osmium</title>
-<meta name=viewport content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"><meta name=theme-color media="(pointer: coarse)" content=#303133>
-<link rel=manifest href=/manifest.webmanifest crossorigin=use-credentials><link rel=stylesheet href=/shell.css><body><div id=views></div><div id=edge></div><aside><div class=list></div><button class=new aria-label="new tab">+</button></aside><dialog aria-label="new tab"></dialog><script type=module src=/shell.js></script></body></html>`
+const page = shellPage('<link rel=manifest href=/manifest.webmanifest crossorigin=use-credentials><link rel=stylesheet href=/shell.css>', '/shell.js')
 const ours = { 'content-security-policy': "frame-ancestors 'self'", 'cache-control': 'no-store' }
 // what a phone needs to install this as an app. the door gives these to anyone, so nothing private goes in them
 const install: Record<string, [file: string, type: string]> = {
@@ -243,7 +242,7 @@ const extend: Extend = async (request, url, server) => {
             if (!post) break
             quit()
             return new Response('bye')
-        case '/edit': case '/client.js': case '/file': case '/lsp': return editor.fetch(request, server)
+        case '/edit': case '/edit.json': case '/client.js': case '/file': case '/lsp': return editor.fetch(request, server)
     }
 }
 

@@ -1,9 +1,11 @@
 // the password-protected second port. remote traffic can only reach osmium through here.
 import { homedir } from 'node:os'
 import {
-    COOKIE, LOCAL_COOKIE, PasswordGate, SESSION_MS, authenticate, cookieName, createDevice, isLocalHost,
+    COOKIE, LOCAL_COOKIE, PasswordGate, SESSION_MS, authenticate, cookieToken, createDevice, isLocalHost,
     readStore, safeNext, sessionCookie, signInPage, verifyPassword,
 } from './password'
+import { API } from './hello'
+import { SITE } from './name'
 
 export type DoorOptions = {
     port?: number
@@ -12,6 +14,7 @@ export type DoorOptions = {
     gate?: PasswordGate
     touchEvery?: number
     now?: () => number
+    hello?: (nonce: string) => string | undefined // proof that this pc holds its name
 }
 
 export type Door = {
@@ -92,6 +95,7 @@ function innerHeaders(request: Request, target: URL, websocket = false) {
     for (const [name, value] of request.headers) {
         const key = name.toLowerCase()
         if (HOP.has(key) || key === 'host' || key === 'origin' || key === 'cookie' || forwarded(key)) continue
+        if (key === 'authorization' && request.headers.get('origin') === SITE) continue // the door's own token
         if (websocket && key.startsWith('sec-websocket-')) continue
         out.append(name, value)
     }
@@ -142,7 +146,7 @@ export function openDoor(options: DoorOptions = {}): Door {
         if (!set.size) map.delete(hash)
     }
 
-    async function proxyHttp(request: Request, url: URL, host: string, auth: { device: { hash: string }; token: string } | undefined) {
+    async function proxyHttp(request: Request, url: URL, host: string, auth: { device: { hash: string }; token: string } | undefined, cookie: boolean) {
         const hash = auth?.device.hash
         const controller = new AbortController()
         if (hash) track(controllers, hash, controller)
@@ -172,7 +176,7 @@ export function openDoor(options: DoorOptions = {}): Door {
         for (const cookie of cookies) headers.append('set-cookie', cookie)
         // the tunnel in front must never cache anything from the app
         headers.set('cache-control', 'no-store')
-        if (auth) headers.append('set-cookie', sessionCookie(host, auth.token))
+        if (auth && cookie) headers.append('set-cookie', sessionCookie(host, auth.token))
 
         const empty = request.method === 'HEAD' || upstream.body === null || upstream.status === 204 || upstream.status === 304
         if (empty) {
@@ -214,19 +218,32 @@ export function openDoor(options: DoorOptions = {}): Door {
         const navigation = method === 'GET' && !upgrade && (mode === 'navigate' || dest === 'document'
             || (mode === null && dest === null && (request.headers.get('accept') ?? '').includes('text/html')))
 
-        // same-origin only: a page on another site may not drive the door, including upgrades.
+        // same-origin only, but for the hosted page: no other site may drive the door, including upgrades.
         // the sign-in form posts with Origin: null because our own replies are no-referrer; cross-site is refused below.
         const origin = request.headers.get('origin')
+        const site = origin === SITE // it signs in with a token it holds, never with a cookie
         const loginPost = path === '/login' && method === 'POST'
-        if (origin !== null && !(loginPost && origin === 'null') && !originAllowed(origin, host)) return text('forbidden', 403)
-        if (request.headers.get('sec-fetch-site')?.toLowerCase() === 'cross-site') {
+        if (origin !== null && !site && !(loginPost && origin === 'null') && !originAllowed(origin, host)) return text('forbidden', 403)
+        if (!site && request.headers.get('sec-fetch-site')?.toLowerCase() === 'cross-site') {
             const topLevel = method === 'GET' && (path === '/' || path === '/login') && (mode === 'navigate' || dest === 'document')
             if (!topLevel) return text('forbidden', 403)
         }
         // `/remote` belongs to the local port alone
         if (path === '/remote') return text('not found', 404)
+        if (site && method === 'OPTIONS') return new Response(null, { status: 204, headers: {
+            'access-control-allow-methods': 'GET, POST, DELETE', 'access-control-allow-headers': 'authorization, content-type', 'access-control-max-age': '600',
+        } })
+        // asked before any password is typed: a stale or borrowed address cannot sign this
+        if (path === '/hello' && method === 'GET') {
+            const nonce = url.searchParams.get('nonce') ?? ''
+            const proof = /^[\w-]{1,100}$/.test(nonce) ? options.hello?.(nonce) : undefined
+            return proof ? Response.json({ proof, api: API }, { headers: OWN }) : text('not found', 404)
+        }
 
-        const auth = await authenticate(home, request.headers.get('cookie'), host, now(), touchEvery)
+        // a websocket cannot carry headers, so there the token rides as a second subprotocol
+        const protocols = (request.headers.get('sec-websocket-protocol') ?? '').split(',').map(s => s.trim()).filter(Boolean)
+        const bearer = upgrade ? (protocols[0] === 'osmium' ? protocols[1] : undefined) : /^Bearer (\S+)$/.exec(request.headers.get('authorization') ?? '')?.[1]
+        const auth = await authenticate(home, site ? bearer : cookieToken(request.headers.get('cookie'), host), now(), touchEvery)
 
         if (path === '/login') {
             if (method === 'GET') {
@@ -244,14 +261,19 @@ export function openDoor(options: DoorOptions = {}): Door {
                     password = form.get('password') ?? ''
                     if (form.has('next')) next = safeNext(form.get('next'))
                 } else return text('unsupported form', 415)
+                // the hosted page reads the answer; a browser here is shown it
+                const refuse = (error: string, status = 401, extra: Record<string, string> = {}) => site
+                    ? Response.json({ error }, { status, headers: { ...OWN, ...extra } })
+                    : status === 429 ? text(error, status, extra) : html(signInPage({ next, error }), status)
                 const store = readStore(home)
-                if (!store.password) return html(signInPage({ next, error: 'no password has been set' }), 401)
+                if (!store.password) return refuse('no password has been set')
                 const checkedHash = store.password
                 const result = await gate.attempt(() => verifyPassword(checkedHash, password))
-                if ('busy' in result) return text('too many attempts', 429, { 'retry-after': '1' })
-                if (!result.ok) return html(signInPage({ next, error: 'wrong password' }), 401)
+                if ('busy' in result) return refuse('too many attempts', 429, { 'retry-after': '1' })
+                if (!result.ok) return refuse('wrong password')
                 const created = await createDevice(home, request.headers.get('user-agent') ?? '', now(), checkedHash)
-                if (!created) return html(signInPage({ next, error: 'wrong password' }), 401)
+                if (!created) return refuse('wrong password')
+                if (site) return Response.json({ token: created.token }, { headers: OWN })
                 return html('', 303, { location: next, 'set-cookie': sessionCookie(host, created.token) })
             }
             return text('method not allowed', 405, { allow: 'GET, POST' })
@@ -264,22 +286,26 @@ export function openDoor(options: DoorOptions = {}): Door {
         }
 
         if (upgrade) {
-            const protocols = (request.headers.get('sec-websocket-protocol') ?? '').split(',').map(s => s.trim()).filter(Boolean)
             const headers = Object.fromEntries(innerHeaders(request, target, true))
             const upgraded = server.upgrade(request, {
-                data: { path: url.pathname + url.search, hash: auth?.device.hash, target, headers, protocols, queue: [], innerOpen: false, closed: false, closing: false } as WsData,
-                headers: auth ? { 'set-cookie': sessionCookie(host, auth.token) } : undefined,
+                data: { path: url.pathname + url.search, hash: auth?.device.hash, target, headers, protocols: site ? [] : protocols, queue: [], innerOpen: false, closed: false, closing: false } as WsData,
+                headers: auth && !site ? { 'set-cookie': sessionCookie(host, auth.token) } : undefined,
             })
             return upgraded ? undefined : text('websocket required', 400)
         }
 
-        return proxyHttp(request, url, host, auth)
+        return proxyHttp(request, url, host, auth, !site)
     }
 
     const server = Bun.serve({
         hostname: '127.0.0.1',
         port,
-        fetch: fetchHandler,
+        async fetch(request, server) {
+            const response = await fetchHandler(request, server)
+            // only the hosted page may read what another origin is sent
+            if (response && request.headers.get('origin') === SITE) { response.headers.set('access-control-allow-origin', SITE); response.headers.set('vary', 'origin') }
+            return response
+        },
         websocket: {
             data: {} as WsData,
             maxPayloadLength: MAX_PAYLOAD,

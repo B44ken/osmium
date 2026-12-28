@@ -6,6 +6,7 @@ import {
 } from './password'
 import { ensureCloudflared, type TunnelKind } from './tunnel'
 import { qrTerminal } from './qr'
+import { SITE, setName, validName } from './name'
 
 export type CliIO = {
     out?: (line: string) => void
@@ -225,6 +226,16 @@ export async function waitForTunnel(address: string, doFetch: typeof fetch = fet
     }
 }
 
+// a named pc has one address that stays, whatever the tunnel's is
+function printName(io: Resolved) {
+    const { name } = readStore(io.home)
+    if (!name) return false
+    const address = `${SITE}/remote/${name}`
+    io.out(address)
+    io.out(qrTerminal(address))
+    return true
+}
+
 function printState(state: any, io: Resolved) {
     if (state?.on) {
         io.out(`remote is on (${state.kind})`)
@@ -232,6 +243,8 @@ function printState(state: any, io: Resolved) {
         io.out(`door: http://127.0.0.1:${state.doorPort}`)
     } else io.out(`remote is off (${state?.kind ?? 'quick'})`)
     if (state?.error) io.out(`last error: ${state.error}`)
+    if (state?.on && state.kind === 'quick') printName(io)
+    if (state?.siteError) io.out(`the site did not take the address: ${state.siteError}`)
 }
 
 async function remoteOn(io: Resolved) {
@@ -276,7 +289,7 @@ async function remoteOn(io: Resolved) {
     const ok = await waitForTunnel(address, io.fetch, wait.answerTimeout ?? 60_000, wait.interval ?? 500, wait.fetchTimeout ?? 5000, io.fetch === fetch)
     if (!ok) { io.err(`the tunnel address did not answer: ${address}`); return 1 }
     io.out(address)
-    io.out(qrTerminal(address))
+    if (kind !== 'quick' || !printName(io)) io.out(qrTerminal(address))
     return 0
 }
 
@@ -310,6 +323,16 @@ async function remoteCommand(io: Resolved, args: string[]) {
     if (sub === 'devices') return devicesCommand(io, rest)
     if (sub === 'on') return remoteOn(io)
     if (sub === 'off') return remoteOff(io)
+    if (sub === 'name') {
+        const [name] = rest
+        if (!validName(name)) { io.err('usage: osm remote name NAME (1 to 30 of a-z and 0-9)'); return 1 }
+        let publicKey = ''
+        const reply = await localOrServer(io, { cmd: 'name', name }, async () => { publicKey = await setName(io.home, name) }) as { ok?: boolean; error?: string; publicKey?: string }
+        if (!reply.ok) { io.err(reply.error ?? 'could not save the name'); return 1 }
+        io.out(`add this to KEYS in site/wrangler.jsonc and deploy the site:`)
+        io.out(`"${name}": "${reply.publicKey ?? publicKey}"`)
+        return 0
+    }
     if (sub === 'token') {
         const token = (await io.secret('cloudflare tunnel token: ')).trim()
         if (!token) { io.err('no token given'); return 1 }
@@ -328,7 +351,7 @@ async function remoteCommand(io: Resolved, args: string[]) {
         io.out(`remote is ${store.enabled ? 'on (server not running)' : 'off'} (${config.tunnel ?? 'quick'})`)
         return 0
     }
-    io.err('usage: osm remote [on|off|token|password|devices|connect]')
+    io.err('usage: osm remote [on|off|name|token|password|devices|connect]')
     return 1
 }
 

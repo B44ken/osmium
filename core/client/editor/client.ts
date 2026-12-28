@@ -5,15 +5,18 @@ import { indentWithTab } from "@codemirror/commands"
 import { LanguageDescription } from "@codemirror/language"
 import { languages } from "@codemirror/language-data"
 import { oneDark } from "@codemirror/theme-one-dark"
-import { languageServer } from "codemirror-languageserver"
+import { languageServerWithTransport, WebSocketTransport } from "codemirror-languageserver"
+import { ask, dial } from "../shell/pc"
 
-// injected per request by server/editor.ts — only the font, so keys never reach the browser
+// injected per request by server/editor.ts, or asked for by the hosted page — only the font, so keys never reach the browser
 declare global {
     interface Window {
         FONT: { mono: string; sans: string; size: number }
         osmFont: (size: number) => void
     }
 }
+
+window.FONT ??= await ask('/edit.json').then(r => r.json())
 
 const fontComp = new Compartment()
 const fontTheme = (size: number) =>
@@ -48,14 +51,16 @@ const lang = await language?.load()
 
 // an extension with no server gets no socket at all — opening one only to be closed 1008 leaves a
 // half-wired client that then writes didOpen into a dead socket
-const ls = id ? languageServer({
-    serverUri: `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/lsp?lang=${id}`, rootUri: uri(dir), documentUri: uri(path), languageId: id, workspaceFolders: [{ name: dir, uri: uri(dir) }]
+// the transport is handed its socket, since the one it would open itself carries no token
+const ls = id ? languageServerWithTransport({
+    transport: Object.assign(Object.create(WebSocketTransport.prototype), { connection: dial('/lsp', { lang: id }) }),
+    rootUri: uri(dir), documentUri: uri(path), languageId: id, workspaceFolders: [{ name: dir, uri: uri(dir) }]
 }) : []
 
 const save = (view: EditorView) =>
-    Boolean(fetch(`/file?path=${encodeURIComponent(path)}`, { method: "POST", body: view.state.doc.toString() }))
+    Boolean(ask(`/file?path=${encodeURIComponent(path)}`, { method: "POST", body: view.state.doc.toString() }))
 
-const text = await (await fetch(`/file?path=${encodeURIComponent(path)}`)).text()
+const text = await (await ask(`/file?path=${encodeURIComponent(path)}`)).text()
 
 const view = new EditorView({
     parent: document.body, state: EditorState.create({

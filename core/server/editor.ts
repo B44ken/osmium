@@ -21,13 +21,13 @@ const clientJS = async () =>
 // read per request so a newly opened editor tab picks up the current opt+/opt- size, and send
 // only the font — a static yaml import would inline the api keys into the served bundle
 // the page has no background of its own, so the shell's shows through
-const html = () => {
+const fonts = () => {
   const { mono, sans, size, sizes } = load().font
-  const font = JSON.stringify({ mono, sans, size: sizes.edit ?? size })
-  return `<!doctype html><meta charset=utf8>
-<style>html,body{margin:0;height:100%;color-scheme:dark}.cm-editor{height:100vh}.cm-scroller{font-family:ui-monospace,Menlo,monospace}</style>
-<body><script>window.FONT=${font}</script><script type=module src=/client.js></script>`
+  return { mono, sans, size: sizes.edit ?? size }
 }
+export const editPage = (script: string, inline = '') => `<!doctype html><meta charset=utf8>
+<style>html,body{margin:0;height:100%;color-scheme:dark}.cm-editor{height:100vh}.cm-scroller{font-family:ui-monospace,Menlo,monospace}</style>
+<body>${inline}<script type=module src=${script}></script>`
 
 type Sock = Bun.ServerWebSocket<{ lang: string; proc?: ChildProcess; writer?: StreamMessageWriter }>
 
@@ -48,7 +48,8 @@ export const editor = {
       const f = Bun.file(path)
       return new Response(await f.exists() ? f : "")
     }
-    return new Response(html(), { headers: { "content-type": "text/html" } })
+    if (pathname === "/edit.json") return Response.json(fonts())
+    return new Response(editPage('/client.js', `<script>window.FONT=${JSON.stringify(fonts())}</script>`), { headers: { "content-type": "text/html" } })
   },
   websocket: {
     open(ws: Sock) {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { always, connect, open, start, stop } from '../server/open'
 
-const help = `osmium\n  osm term\n  osm edit PATH...\n  osm web URL|PATH (including step, stp, glb)\n  osm agent\n  osm server stop\n  osm server always [on|off]\n  osm remote [on|off|token]\n  osm remote password\n  osm remote devices [rm N]\n  osm remote connect TARGET [--port PORT]`
+const help = `osmium\n  osm term\n  osm edit PATH...\n  osm web URL|PATH (including step, stp, glb)\n  osm agent\n  osm server stop\n  osm server always [on|off]\n  osm remote [on|off|token]\n  osm remote password\n  osm remote name NAME\n  osm remote devices [rm N]\n  osm remote connect TARGET [--port PORT]`
 
 const [sub, ...rest] = process.argv.slice(2)
 const [action, ...options] = rest

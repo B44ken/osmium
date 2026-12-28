@@ -7,6 +7,7 @@ import DOMPurify from "dompurify"
 import type { Command, Row, Settings, State, Update } from "../../types"
 import { ModelPicker } from "./picker"
 import { PHOTO, coarse, onBack, touches } from "../gestures"
+import { ask, dial, pc, pictures } from "../shell/pc"
 
 declare global {
     interface Window {
@@ -17,7 +18,7 @@ declare global {
 }
 
 void window.parent.location.href // throws, and so stops here, when another site frames this page
-const settings: Pick<Settings, 'mono' | 'size'> = await fetch('/settings').then(r => r.json())
+const settings: Pick<Settings, 'mono' | 'size'> = await ask('/settings').then(r => r.json())
 const params = new URLSearchParams(location.search)
 const chat = { id: params.get('id')!, cwd: params.get('cwd')!, spec: params.get('spec') ?? '' }
 // the shell around this page is its same-origin parent
@@ -35,29 +36,31 @@ marked.use({ renderer: {
 } })
 
 const inline = (text: string) => DOMPurify.sanitize(marked.parseInline(text, { async: false }))
-// parseInline leaves tables as pipes and headings as hashes, so they are cut out and rendered apart from the text around them
+// parseInline leaves tables as pipes and headings as hashes and joins the lines of a code block, so they are cut out and rendered apart from the text around them
 function splitBlocks(text: string) {
-    if (!/\||^ {0,3}#{1,6}[ \t]/m.test(text)) return
+    if (!/\||^ {0,3}(#{1,6}[ \t]|```|~~~)/m.test(text)) return
     const source = text.replace(/\r\n?/g, '\n')
     // lists stay as text, so to find tables their markers are read as headings: else a list swallows a table below it
     const flat = source.replace(/^[ \t]*(?:[-*+]|\d{1,9}[.)])(?=[ \t]+(?!```|~~~)[^|\n]*$)/gm, marker => '#'.padEnd(marker.length))
-    const parts: { table?: boolean; level?: number; html: string }[] = []
+    const parts: { table?: boolean; code?: boolean; level?: number; html: string }[] = []
     let from = 0, at = 0
     const plain = (to: number) => {
         let chunk = source.slice(from, to)
-        if (parts.length) chunk = chunk.replace(/^[^\S\n]*\n/, '') // a table or heading already ends its line
+        if (parts.length) chunk = chunk.replace(/^[^\S\n]*\n/, '') // a block already ends its line
         if (chunk && (to < source.length || chunk.trim())) parts.push({ html: inline(chunk) })
     }
     for (const token of marked.lexer(flat)) {
         const start = flat.indexOf(token.raw, at)
         if (start < 0) continue
         at = start + token.raw.length
+        const code = token.type === 'code' && token.codeBlockStyle !== 'indented'
         const table = token.type === 'table' && token.raw.includes('|')
         // the list markers above were read as headings too, so the source says which are real
         const level = token.type === 'heading' && /^ {0,3}(#{1,6})[ \t]/.exec(source.slice(start, at))?.[1]!.length || undefined
-        if (!table && !level) continue
+        if (!table && !level && !code) continue
         plain(start)
-        parts.push(table ? { table, html: DOMPurify.sanitize(marked.parser([token])) } : { level, html: inline((token as { text: string }).text) })
+        // from the source, since list markers inside were swapped too. the closing fence is missing while a reply streams
+        parts.push(code ? { code, html: escapeHTML(source.slice(start, at).replace(/^.*\n?/, '').replace(/(^|\n) {0,3}(`{3,}|~{3,})\s*$/, '')) } : table ? { table, html: DOMPurify.sanitize(marked.parser([token])) } : { level, html: inline((token as { text: string }).text) })
         from = start + token.raw.trimEnd().length
     }
     if (!parts.length) return
@@ -82,7 +85,7 @@ function RowViewInner({ row }: { row: Row }) {
             if (link) { event.preventDefault(); post({ link: link.href }) }
         }} dangerouslySetInnerHTML={parts ? undefined : { __html: inline(row.text) }}>
             {parts?.map(part => {
-                const Tag = (part.level ? `h${part.level}` : 'div') as 'div'
+                const Tag = (part.level ? `h${part.level}` : part.code ? 'pre' : 'div') as 'div'
                 return <Tag class={part.table ? 'table' : undefined} dangerouslySetInnerHTML={{ __html: part.html }} />
             })}
         </div>
@@ -170,14 +173,12 @@ function Surface({ id, cwd, spec = '', active, status }: { id: string; cwd: stri
     visible.current = active
 
     useEffect(() => {
-        const url = new URL('/session', location.href)
-        url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-        url.search = new URLSearchParams({ id, cwd, ...(spec ? { spec } : {}) }).toString()
-        let socket: WebSocket, retry: ReturnType<typeof setTimeout>, wait = 250
+        let gone = false, socket: WebSocket, retry: ReturnType<typeof setTimeout>, wait = 250
         const pending: Command[] = []
         transport.current = command => socket.readyState === WebSocket.CONNECTING ? void pending.push(command) : socket.send(JSON.stringify(command))
         const connect = () => {
-            socket = new WebSocket(url)
+            if (gone) return
+            socket = dial('/session', { id, cwd, ...(spec ? { spec } : {}) })
             socket.onopen = () => {
                 transport.current({ t: 'viewing', active: visible.current })
                 if (lost.current) { lost.current = false; setProblem(''); if (drafted.current) transport.current({ t: 'draft', on: true }) }
@@ -199,11 +200,11 @@ function Surface({ id, cwd, spec = '', active, status }: { id: string; cwd: stri
                     changeState(old => ({ ...old, buttonState: 'send' }))
                     setOptimisticRows(old => [...old, { id: crypto.randomUUID(), kind: 'error', text: 'agent disconnected' }])
                 }
-                if (event.code !== 4000) retry = setTimeout(connect, wait = Math.min(wait * 2, 5000))
+                if (event.code !== 4000) retry = setTimeout(() => void pc.ready().then(connect), wait = Math.min(wait * 2, 5000))
             }
         }
         connect()
-        return () => { clearTimeout(retry); socket.onclose = null; socket.close() }
+        return () => { gone = true; clearTimeout(retry); socket.onclose = null; socket.close() }
     }, [id])
 
     useLayoutEffect(() => {
@@ -356,7 +357,7 @@ function Surface({ id, cwd, spec = '', active, status }: { id: string; cwd: stri
                     : <button type="button" class="model" aria-label="model" onClick={() => setPicking(old => !old)}>{model || 'model'}</button>}
             </>}
             {state.loop && <button type="button" class="loop" aria-label="end loop" title="end loop"
-                onClick={() => { void fetch('/agents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'end_loop', name: id }) }); refocus() }}>loop ×</button>}
+                onClick={() => { void ask('/agents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'end_loop', name: id }) }); refocus() }}>loop ×</button>}
             {coarse && drafting && state.buttonState !== 'send' && <button type="button" class="queue" title="send when this turn ends" onClick={() => hold.current()}>queue</button>}
             <button class="send">{state.buttonState}</button>
         </form>
@@ -369,4 +370,5 @@ function App() {
     useEffect(() => { window.osmActive = setActive; post({ ready: true }) }, [])
     return <main class="viewer"><Surface {...chat} active={active} status={status} /></main>
 }
+pictures()
 render(<App />, document.getElementById('app')!)

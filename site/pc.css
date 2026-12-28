@@ -1,0 +1,16 @@
+#pc { position: fixed; z-index: 3; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 12px; box-sizing: border-box; padding: 0 24px; text-align: center; color: #fff9; background: #303133; font: 15px system-ui, sans-serif; }
+#pc h1 { margin: 0; font-size: 18px; font-weight: 600; color: #fff; }
+#pc p { margin: 0; }
+#pc a { color: #61afef; overflow-wrap: anywhere; }
+#pc > button { min-height: 44px; margin-top: 12px; padding: 0 20px; color: #fff; }
+#pc:empty::after { content: "looking for your pc"; animation: late 0s 1s backwards; }
+@keyframes late { 0% { visibility: hidden; } }
+#pc:has(form) { color: #abb2bf; background: #282c34; font: 16px/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+#pc form { width: 100%; max-width: 340px; text-align: left; }
+#pc form h1 { margin-bottom: 16px; font-size: 15px; letter-spacing: .04em; color: #dcdfe4; }
+#pc .error { margin-bottom: 12px; font-size: 14px; color: #e06c75; }
+#pc .error:empty { display: none; }
+#pc input[type=password] { box-sizing: border-box; width: 100%; padding: 12px 14px; font: inherit; color: #dcdfe4; outline: none; background: #1e2127; border: 1px solid #3e4451; border-radius: 10px; }
+#pc input[type=password]:focus { border-color: #528bff; }
+#pc form button { width: 100%; margin-top: 12px; padding: 12px; color: #fff; font-weight: 600; cursor: pointer; background: #528bff; border-radius: 10px; }
+#pc form button:hover { background: #61afef; }

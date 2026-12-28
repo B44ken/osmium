@@ -7,7 +7,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { atomicWrite } from '../files'
 
 export type Device = { hash: string; created: number; lastUsed: number; label: string }
-export type Store = { password?: string; token?: string; enabled?: boolean; devices?: Device[]; tunnelPid?: number; tunnelPath?: string }
+export type Store = { password?: string; token?: string; enabled?: boolean; devices?: Device[]; tunnelPid?: number; tunnelPath?: string; name?: string; key?: string }
 
 export const SESSION_DAYS = 90
 export const SESSION_MS = SESSION_DAYS * 24 * 60 * 60 * 1000
@@ -170,8 +170,7 @@ export function findDevice(store: Store, token: string, now = Date.now()) {
 }
 
 // reads the store every time, so a revoked device or changed password stops working at once
-export async function authenticate(home: string, cookieHeader: string | null | undefined, host: string, now = Date.now(), touchEvery = 60_000) {
-    const token = cookieToken(cookieHeader, host)
+export async function authenticate(home: string, token: string | undefined, now = Date.now(), touchEvery = 60_000) {
     if (!token) return undefined
     const store = readStore(home)
     const device = findDevice(store, token, now)

@@ -5,8 +5,9 @@ import { defaultTarget, openDoor, type Door } from './door'
 import { readStore, revokeDeviceHash, setPasswordHash, updateStore } from './password'
 import { ensureCloudflared, makeTunnel, type Tunnel, type TunnelKind, type TunnelOptions } from './tunnel'
 import { preventSleep } from './awake'
+import { prove, setName, tellSite, validName } from './name'
 
-export type RemoteState = { on: boolean; kind: string; address: string | null; doorPort: number; error?: string }
+export type RemoteState = { on: boolean; kind: string; address: string | null; doorPort: number; error?: string; siteError?: string }
 
 export type RemoteOptions = {
     port?: number
@@ -57,6 +58,36 @@ export function createRemote(options: RemoteOptions = {}): RemoteControl {
         return run
     }
 
+    // while a quick tunnel is up the site is told where a named pc is. its address can change at any time, so keep looking
+    type Listing = { name: string; key: string; address: string }
+    let listed: Listing | undefined, siteError: string | undefined, retryAt = 0, telling: Promise<void> = Promise.resolve()
+    const quickAddress = () => on && !stopped && active?.kind === 'quick' ? tunnel?.state.address : undefined
+    const announce = () => telling = telling.then(async () => {
+        if (!on && !listed) return
+        const { name, key } = readStore(home), address = quickAddress()
+        if (listed && (!address || listed.name !== name)) {
+            const old = listed
+            listed = undefined
+            await tellSite('DELETE', old).catch(() => {})
+        }
+        if (!name || !key || !address) { siteError = undefined; return }
+        if (listed?.address === address || Date.now() < retryAt) return
+        try {
+            await tellSite('PUT', { name, key, address })
+            listed = { name, key, address }
+            siteError = undefined
+        } catch (failure) {
+            siteError = message(failure)
+            retryAt = Date.now() + 30_000
+        }
+    })
+    const watching = setInterval(() => void announce(), 3000)
+    watching.unref()
+    const hello = (nonce: string) => {
+        const { name, key } = readStore(home), address = quickAddress()
+        return name && key && address ? prove(key, new URL(address).host, nonce) : undefined
+    }
+
     async function enable() {
         const store = readStore(home)
         if (!store.password) throw new Error('no password set; run `osm remote password` first')
@@ -86,7 +117,7 @@ export function createRemote(options: RemoteOptions = {}): RemoteControl {
 
         let nextDoor: Door | undefined, nextTunnel: Tunnel | undefined
         try {
-            nextDoor = open({ port: doorPort, target, home })
+            nextDoor = open({ port: doorPort, target, home, hello })
             nextTunnel = buildTunnel({ kind: wanted, host, token, doorPort, home, log, ensureCloudflared: ensure })
             await nextTunnel.start()
         } catch (failure) {
@@ -102,12 +133,14 @@ export function createRemote(options: RemoteOptions = {}): RemoteControl {
         await updateStore(home, saved => { saved.enabled = true })
         on = true
         error = undefined
+        void announce()
     }
 
     async function disable() {
         const oldTunnel = tunnel, oldDoor = door, oldRelease = release
         tunnel = undefined; door = undefined; release = undefined; active = undefined
         on = false; error = undefined
+        await announce()
         try { await oldTunnel?.stop() } catch {}
         try { await oldDoor?.close() } catch {}
         try { oldRelease?.() } catch {}
@@ -153,6 +186,8 @@ export function createRemote(options: RemoteOptions = {}): RemoteControl {
         const oldTunnel = tunnel, oldDoor = door, oldRelease = release
         tunnel = undefined; door = undefined; release = undefined; active = undefined
         on = false
+        clearInterval(watching)
+        await announce()
         try { await oldTunnel?.stop() } catch {}
         try { await oldDoor?.close() } catch {}
         try { oldRelease?.() } catch {}
@@ -161,7 +196,7 @@ export function createRemote(options: RemoteOptions = {}): RemoteControl {
     const control: RemoteControl = {
         get state(): RemoteState {
             const address = on ? tunnel?.state.address ?? null : null
-            return { on, kind, address, doorPort, ...(error ? { error } : {}) }
+            return { on, kind, address, doorPort, ...(error ? { error } : {}), ...(siteError ? { siteError } : {}) }
         },
         async handle(request: Request) {
             if (request.method !== 'POST') return Response.json({ ok: false, error: 'method not allowed' }, { status: 405 })
@@ -187,6 +222,13 @@ export function createRemote(options: RemoteOptions = {}): RemoteControl {
                 if (!removed) return Response.json({ ok: false, error: 'no such device' }, { status: 404 })
                 door?.sync()
                 return Response.json({ ok: true, state: control.state })
+            }
+            if (cmd === 'name') {
+                if (!validName(body?.name)) return Response.json({ ok: false, error: 'name must be 1 to 30 of a-z and 0-9' }, { status: 400 })
+                const publicKey = await setName(home, body.name)
+                retryAt = 0
+                void announce()
+                return Response.json({ ok: true, publicKey })
             }
             if (cmd === 'token') {
                 const token = typeof body?.token === 'string' ? body.token.trim() : ''

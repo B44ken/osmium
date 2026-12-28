@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks"
 import type { Command, ModelGroup, State, UsageValues } from "../../types"
 import { usageView, type UsageView } from "../shell/usage-bars"
 import "./picker.css"
+import { ask } from "../shell/pc"
 
 const fallback: ModelGroup[] = [{ name: "claude", models: [
     { spec: "claude/opus", name: "Opus" }, { spec: "claude/sonnet", name: "Sonnet" }, { spec: "claude/haiku", name: "Haiku" },
@@ -12,7 +13,7 @@ let cachedGroups: ModelGroup[] = fallback
 let pendingModels: Promise<ModelGroup[] | undefined> | undefined
 async function fetchModels(): Promise<ModelGroup[] | undefined> {
     try {
-        const body = await fetch("/models").then(r => r.json())
+        const body = await ask("/models").then(r => r.json())
         if (Array.isArray(body?.groups) && body.groups.length) {
             cachedGroups = body.groups
             return body.groups
@@ -27,7 +28,7 @@ const loadModels = (fresh = false) => {
 let cachedUsage: UsageValues | undefined
 async function fetchUsage(): Promise<UsageValues | undefined> {
     try {
-        const body = await fetch("/usage").then(r => r.json())
+        const body = await ask("/usage").then(r => r.json())
         if (body && typeof body === "object") cachedUsage = body
         return cachedUsage
     } catch { return undefined }

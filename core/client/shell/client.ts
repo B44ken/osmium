@@ -6,6 +6,7 @@ import type { Entry, Layout, PastChat, Places, Saved, Settings, ShellMessage, Sh
 import { usageBars } from './usage-bars'
 import { coarse } from '../gestures'
 import { touch } from './touch'
+import { ask, dial, pc } from './pc'
 
 type Type = Saved['type']
 export type Tab = {
@@ -17,7 +18,7 @@ export type Tab = {
     load?(): void   // an agent whose page, and so process, has not been started yet
     revive?(): void // a terminal whose server went away
 }
-const settings: Settings = await fetch('/shell.json').then(r => r.json())
+const settings: Settings = await ask('/shell.json').then(r => r.json())
 const views = document.querySelector<HTMLElement>('#views')!, aside = document.querySelector('aside')!, edge = document.querySelector<HTMLElement>('#edge')!, list = aside.querySelector<HTMLElement>('.list')!, menu = document.querySelector('dialog')!
 document.documentElement.style.setProperty('--sidebar-width', `${settings.sidebar.width}px`)
 document.documentElement.style.setProperty('--slide-duration', `${settings.sidebar.slideduration}s`)
@@ -65,11 +66,8 @@ function makeTerm(tab: Tab) {
     }
     const connect = () => {
         clearTimeout(pending); pending = undefined
-        if (closed || quitting) return
-        const url = new URL('/term', location.href)
-        url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-        url.search = new URLSearchParams({ id: tab.id, cwd: tab.cwd, cols: String(term.cols), rows: String(term.rows) }).toString()
-        const ws = socket = new WebSocket(url)
+        if (closed || quitting || socket) return
+        const ws = socket = dial('/term', { id: tab.id, cwd: tab.cwd, cols: String(term.cols), rows: String(term.rows) })
         ws.binaryType = 'arraybuffer'
         let first = true
         ws.onopen = () => { if (ws === socket) send({ size: [term.cols, term.rows] }) }
@@ -92,7 +90,7 @@ function makeTerm(tab: Tab) {
             if (event.code === 1000) return remove(tab)
             term.write('\r\n\x1b[31mterminal disconnected\x1b[0m\r\n')
             tab.revive = () => { if (!socket && !closed) connect() }
-            pending = setTimeout(connect, 1000)
+            pending = setTimeout(() => void pc.ready().then(connect), 1000)
         }
     }
     connect()
@@ -115,7 +113,7 @@ function makeTerm(tab: Tab) {
         const ws = socket; socket = undefined
         if (ws) { ws.onclose = null; ws.close() }
         term.dispose()
-        void fetch(`/term?${new URLSearchParams({ id: tab.id })}`, { method: 'DELETE' })
+        void ask(`/term?${new URLSearchParams({ id: tab.id })}`, { method: 'DELETE' })
     }
 }
 
@@ -129,7 +127,7 @@ function makeFrame(tab: Tab, src: string, sandbox?: string) {
         if (tab === current) focus()
     })
     if (sandbox) frame.setAttribute('sandbox', sandbox)
-    frame.src = src
+    frame.src = src.startsWith('/') ? pc.pages + src : src
     tab.el.append(frame)
     // before it loads there is nothing to type into, and focus there would swallow the shell's shortcuts
     tab.focus = () => { if (loaded) frame.contentWindow?.focus() }
@@ -143,7 +141,7 @@ function makeAgent(tab: Tab) {
         tab.load = undefined
         makeFrame(tab, `/agent?${new URLSearchParams({ id: tab.id, cwd: tab.cwd, ...(tab.spec ? { spec: tab.spec } : {}) })}`)
     }
-    tab.close = () => void fetch(`/session?${new URLSearchParams({ id: tab.id, cwd: tab.cwd })}`, { method: 'DELETE' })
+    tab.close = () => void ask(`/session?${new URLSearchParams({ id: tab.id, cwd: tab.cwd })}`, { method: 'DELETE' })
 }
 
 function makeWeb(tab: Tab, address: string) {
@@ -163,7 +161,9 @@ function makeWeb(tab: Tab, address: string) {
         note.textContent = ''
         frame?.remove(); frame = undefined
         draw()
-        if (!local && !(await fetch('/framable', { method: 'POST', body: JSON.stringify({ url }) }).then(r => r.json())).ok) {
+        // a frame cannot carry the hosted page's token to the pc
+        if (pc.token && (local || /\.(step|stp|glb)$/i.test(url))) { note.textContent = 'files on your pc open only from its own address.'; return }
+        if (!local && !(await ask('/framable', { method: 'POST', body: JSON.stringify({ url }) }).then(r => r.json())).ok) {
             if (shown === url) note.textContent = 'this site refuses to be embedded in another page. use “open in new window”.'
             return
         }
@@ -316,17 +316,17 @@ let timer: ReturnType<typeof setTimeout> | undefined
 // zsh does not say where it is, so the server looks. powershell's prompt does
 async function locate(tab?: Tab) {
     if (tab?.type !== 'term') return
-    const dir = await fetch(`/cwd?${new URLSearchParams({ id: tab.id, dir: tab.cwd })}`).then(r => r.json())
+    const dir = await ask(`/cwd?${new URLSearchParams({ id: tab.id, dir: tab.cwd })}`).then(r => r.json())
     if (dir && dir !== tab.cwd) { tab.cwd = tab.title = tab.path = dir; draw() }
 }
 async function loadList(dir?: string) {
     const tab = current
     if (!dir) await locate(tab)
     if (tab?.type === 'agent') {
-        const found = await fetch(`/chats?${new URLSearchParams({ cwd: tab.cwd })}`).then(r => r.json())
+        const found = await ask(`/chats?${new URLSearchParams({ cwd: tab.cwd })}`).then(r => r.json())
         if (tab === current) { past = found; listing = undefined }
     } else {
-        const found = await fetch(`/ls?${new URLSearchParams({ dir: dir ?? tab?.cwd ?? settings.home })}`).then(r => r.json())
+        const found = await ask(`/ls?${new URLSearchParams({ dir: dir ?? tab?.cwd ?? settings.home })}`).then(r => r.json())
         if (tab === current) { listing = found; past = [] }
     }
     draw()
@@ -447,7 +447,7 @@ function rename(tab: Tab) {
         const label = input.value.trim()
         if (save && label !== before) {
             tab.label = label
-            if (tab.type === 'agent') void fetch(`/agents`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'rename', name: tab.id, text: label }) })
+            if (tab.type === 'agent') void ask(`/agents`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'rename', name: tab.id, text: label }) })
         }
         dismissed = false
         document.title = `${titled(current!)} · osmium`
@@ -512,12 +512,12 @@ const resize = (type: Type, to: number) => {
 const bump = (delta: number) => {
     const type = current?.type
     if (!type || type === 'web') return
-    void fetch('/font', { method: 'POST', body: JSON.stringify({ type, size: resize(type, size(type) + delta) }) })
+    void ask('/font', { method: 'POST', body: JSON.stringify({ type, size: resize(type, size(type) + delta) }) })
 }
 const keys: Record<string, () => void> = {
     KeyT: showMenu, KeyW: () => { if (current) remove(current) },
     KeyR: () => { if (current) rename(current) },
-    KeyQ: () => { void fetch('/quit', { method: 'POST' }) },
+    KeyQ: () => { void ask('/quit', { method: 'POST' }) },
     BracketLeft: () => step(-1), BracketRight: () => step(1), Equal: () => bump(1), Minus: () => bump(-1),
 }
 const phone = coarse ? touch({ aside, sizes: settings.sizes, tabs: () => tabs, current: () => current, shown: () => shown, renaming: () => !!renaming,
@@ -562,10 +562,7 @@ function restore({ folded, tabs: kept, current: at }: Layout, running: string[])
 
 // the window's id survives a reload, and goes with the window
 function connect() {
-    const url = new URL('/events', location.href)
-    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-    url.search = new URLSearchParams({ window: sessionStorage.window ?? '', held: restored ? '1' : '', kind, page: pageId }).toString()
-    events = new WebSocket(url)
+    events = dial('/events', { window: sessionStorage.window ?? '', held: restored ? '1' : '', kind, page: pageId })
     events.onmessage = event => {
         const message: ShellMessage = JSON.parse(event.data)
         if ('quit' in message) {
@@ -604,7 +601,7 @@ function connect() {
             if (!current) pick(tabs.at(-1))
         }
         phone?.lost()
-        if (!quitting) setTimeout(connect, 1000)
+        if (!quitting) setTimeout(() => void pc.ready().then(connect), 1000)
     }
 }
 connect()

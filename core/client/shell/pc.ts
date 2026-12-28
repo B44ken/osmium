@@ -1,0 +1,34 @@
+// where the pc is. a page the pc served itself is on it. the hosted page (site/) is elsewhere, and reaches it by address and token
+export type PC = { name: string; address: string; pages: string; token?: string; ready(): Promise<void> }
+export const pc: PC = (window as any).osmPC ?? (window.parent as any).osmPC
+    ?? { name: '', address: location.origin, pages: '', ready: async () => {} }
+
+export function ask(path: string, init?: RequestInit) {
+    if (!pc.token) return fetch(path, init)
+    const headers = new Headers(init?.headers)
+    headers.set('authorization', `Bearer ${pc.token}`)
+    return fetch(pc.address + path, { ...init, headers })
+}
+
+// a websocket cannot carry headers, so the token rides as a second subprotocol
+export function dial(path: string, params: Record<string, string>) {
+    const url = new URL(path, pc.address)
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+    url.search = String(new URLSearchParams(params))
+    return new WebSocket(url, pc.token ? ['osmium', pc.token] : [])
+}
+
+// a token cannot ride on an <img> either, so with one the pc's pictures are fetched and shown from memory
+export function pictures() {
+    if (!pc.token) return
+    const kept = new Map<string, Promise<string>>()
+    const show = () => {
+        for (const img of document.querySelectorAll<HTMLImageElement>('img[src^="/images/"]')) {
+            const path = img.getAttribute('src')!
+            img.removeAttribute('src')
+            if (!kept.has(path)) kept.set(path, ask(path).then(r => r.blob()).then(blob => URL.createObjectURL(blob)))
+            void kept.get(path)!.then(url => { img.src = url }, () => kept.delete(path))
+        }
+    }
+    new MutationObserver(show).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] })
+}
