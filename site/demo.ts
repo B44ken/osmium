@@ -193,7 +193,6 @@ async function answer(path: string, init?: RequestInit): Promise<unknown> {
         case '/framable': return { ok: new URL(JSON.parse(String(init?.body)).url).origin === location.origin } // it may show no other site (_headers)
         case '/quit': location.reload(); return null
         case '/running': return []
-        case '/usage': return quota.usage
         case '/session': chats.get(at('id'))?.close(); return null
         default: return null
     }

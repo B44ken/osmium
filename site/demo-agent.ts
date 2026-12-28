@@ -16,7 +16,7 @@ export type Worker = {
     show(): void
 }
 
-// the visitor's allowance, for the bars in the sidebar and the model picker
+// the visitor's allowance, for the bar in the sidebar
 export const quota = { usage: {} as UsageValues, tell() {} }
 type Quota = { used: number; resets: number }
 function setQuota({ used, resets }: Quota) { quota.usage = { 'demo agent quota': { percent: used * 100, resets } }; quota.tell() }

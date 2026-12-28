@@ -1,4 +1,4 @@
-// the bars of the limits in osm.yaml, for the sidebar and the model picker
+// the bars of the limits in osm.yaml, for the sidebar
 import type { UsageValues } from '../../types'
 import './usage-bars.css'
 

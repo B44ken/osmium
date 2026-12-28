@@ -150,7 +150,7 @@ ssh -L 9000:127.0.0.1:7222 pc # then open http://127.0.0.1:9000
 
 **usage limits**
 
-any limit you list in `~/.osm/osm.yaml` gets a bar in the sidebar and in the model picker. the key is its label, and the value a shell command that prints how much is used:
+any limit you list in `~/.osm/osm.yaml` gets a bar in the sidebar. the key is its label, and the value a shell command that prints how much is used:
 
 ```yaml
 usage:

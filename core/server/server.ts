@@ -229,7 +229,6 @@ const extend: Extend = async (request, url, server) => {
         }
         case '/events':
             return server.upgrade(request, { data: { handler: events, window: at('window'), held: !!at('held'), kind: at('kind') === 'phone' ? 'phone' : 'desk', page: at('page') ?? '' } as any }) ? 'upgraded' : new Response('websocket required', { status: 400 })
-        case '/usage': return Response.json(usage.values())
         case '/windows': return Response.json(pages.size)
         case '/open': {
             if (!post) break

@@ -3,7 +3,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks"
 import type { Command, ModelGroup, State } from "../../types"
 import "./picker.css"
 import { ask } from "../shell/pc"
-import { usageBars } from "../shell/usage-bars"
 
 const fallback: ModelGroup[] = [{ name: "claude", models: [
     { spec: "claude/opus", name: "Opus" }, { spec: "claude/sonnet", name: "Sonnet" }, { spec: "claude/haiku", name: "Haiku" },
@@ -25,11 +24,8 @@ const loadModels = (fresh = false) => {
     return pendingModels
 }
 
-const usage = usageBars()
-const loadUsage = () => ask("/usage").then(r => r.json()).then(usage.show).catch(() => {})
-// the picker opens instantly with what was prefetched, then fills in names and bars when they arrive
+// the picker opens instantly with what was prefetched, then fills in names when they arrive
 void loadModels()
-void loadUsage()
 
 const human = (spec: string) => {
     const words = (spec.split("/").at(-1) ?? spec).split(/[-_]+/).filter(Boolean)
@@ -51,7 +47,6 @@ export function ModelPicker({ models, spec, busy, hasMessages, send, close }: Mo
     const [localEffort, setLocalEffort] = useState<string | undefined>()
     const [active, setActive] = useState(0)
     const buttons = useRef<(HTMLButtonElement | null)[]>([])
-    const usageBox = useRef<HTMLDivElement>(null)
     const touched = useRef(false)
     const typeahead = useRef({ text: "", at: 0 })
 
@@ -62,8 +57,6 @@ export function ModelPicker({ models, spec, busy, hasMessages, send, close }: Mo
         const timer = setTimeout(load, 1500)
         return () => { live = false; clearTimeout(timer) }
     }, [])
-
-    useEffect(() => { usageBox.current!.append(usage.el); void loadUsage() }, [])
 
     const currentSpec = spec || ""
     const currentKnown = groups.some(group => group.models.some(model => model.spec === currentSpec))
@@ -182,6 +175,5 @@ export function ModelPicker({ models, spec, busy, hasMessages, send, close }: Mo
                     onClick={() => changeEffort(level.value)}>{levelName(level)}</button>)}
             </div>
         </div>}
-        <div class="picker-usage" ref={usageBox} />
     </div>
 }
