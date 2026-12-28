@@ -229,6 +229,10 @@ const leave = (target: Window) => target.addEventListener('keydown', event => {
 leave(window)
 document.addEventListener('load', event => { if (event.target instanceof HTMLIFrameElement) try { leave(event.target.contentWindow!) } catch {} }, true)
 
+// the page around this one doesn't scroll to what gets the focus, and gives it only once this is on show (index.html)
+const focus = HTMLElement.prototype.focus
+HTMLElement.prototype.focus = function (options) { if (!frameElement?.closest('[inert]')) focus.call(this, { preventScroll: true, ...options }) }
+
 await import(['/app', 'shell.js'].join('/')) // built apart, as in pc.ts, and only now that it has something to talk to
 // the homepage shows this in place of its text once that text is here too
 const seen = () => document.querySelector<HTMLIFrameElement>('.view.active iframe')?.contentDocument?.querySelector('.about')

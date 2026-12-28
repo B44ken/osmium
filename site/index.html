@@ -78,19 +78,21 @@ if (matchMedia('(min-width: 481px) and (pointer: fine)').matches) addEventListen
     const pane = document.querySelector('.window'), live = document.createElement('iframe')
     live.src = '/demo/'
     live.title = 'osmium, live demo'
-    live.inert = true
-    // osmium focuses its tab as it starts. here the focus stays where it was until the visitor moves it
-    let held = document.activeElement
-    const hold = () => { live.blur(); focus(); held.focus({ preventScroll: true }) }
-    document.addEventListener('focusin', event => { if (event.target !== live) held = event.target })
-    addEventListener('blur', hold)
+    live.inert = true // until it shows, the text under it can be used
     addEventListener('message', function painted(event) {
         if (event.source !== live.contentWindow || event.data !== 'painted') return
         removeEventListener('message', painted)
-        hold()
-        pane.classList.add('live')
-        setTimeout(() => { hold(); removeEventListener('blur', hold); live.inert = false }, 300)
+        arrive()
     })
+    const arrive = () => {
+        // it waits while the visitor has text selected
+        if (!getSelection().isCollapsed) return document.addEventListener('selectionchange', arrive, { once: true })
+        live.inert = false
+        pane.classList.add('live')
+        enter()
+        // a click beside the windows leaves the focus in the one on show, or gives it back
+        document.addEventListener('mousedown', event => { event.preventDefault(); if (document.activeElement?.tagName !== 'IFRAME') enter() })
+    }
     pane.append(live)
 
     // the windows, each with its icon in the dock
@@ -104,15 +106,19 @@ if (matchMedia('(min-width: 481px) and (pointer: fine)').matches) addEventListen
             other.pane.inert = other !== icon
             other.pane.classList.toggle('behind', other !== icon)
         }
-        const { last } = icon, kept = last?.isConnected && last.ownerDocument.defaultView && last !== last.ownerDocument.body
+        enter()
+    }
+    // gives the window on show the keyboard, where it was last or in its current tab
+    const enter = () => {
+        const icon = dock.querySelector('[aria-current=true]'), { last } = icon, kept = last?.isConnected && last.ownerDocument.defaultView && last !== last.ownerDocument.body
         const at = kept ? last : inside(icon).querySelector('.view.active[tabindex], .view.active:not([tabindex]) :is(textarea, iframe), #pc input:not([hidden])')
-        icon.pane.querySelector('iframe').focus() // first, so that what is in it counts as shown again
-        at?.focus()
+        icon.pane.querySelector('iframe').focus({ preventScroll: true }) // first, so that what is in it counts as shown again
+        at?.focus({ preventScroll: true })
+        icon.last = undefined
     }
     const dockIcon = (icon, pane) => {
         icon.pane = pane
-        icon.onmousedown = event => event.preventDefault() // the focus goes from window to window
-        icon.onclick = () => show(icon)
+        icon.onclick = () => { if (icon.ariaCurrent !== 'true' || document.activeElement === icon) show(icon) }
         return icon
     }
     dockIcon(demo, pane)
@@ -146,7 +152,6 @@ if (matchMedia('(min-width: 481px) and (pointer: fine)').matches) addEventListen
     // resizing, from just outside the glass. the window stays centred, so its other side moves as well
     const main = document.querySelector('main'), rim = document.querySelector('.rim'), OUT = 9, CORNER = 24
     let drag
-    rim.onmousedown = event => event.preventDefault()
     rim.onpointermove = event => {
         const box = rim.getBoundingClientRect(), x = event.clientX - box.x - box.width / 2, y = event.clientY - box.y - box.height / 2
         if (drag) {
