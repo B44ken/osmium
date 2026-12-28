@@ -31,7 +31,7 @@ await Bun.build({
 if (system === 'darwin') await $`ARCH=${arch === 'x64' ? 'x86_64' : arch} sh ${root}/platform/mac/mkapp ${stage}/Osmium.app ${osm}`
 else cpSync(osm, join(stage, system === 'windows' ? 'osm.exe' : 'osm'))
 const file = `osmium-${target}.tar.gz`
-await $`tar -czf ${file} -C ${stage} .`.cwd(dist)
+await $`tar --numeric-owner -czf ${file} -C ${stage} .`.cwd(dist)
 await Bun.write(join(dist, `${file}.sha256`), `${new Bun.CryptoHasher('sha256').update(await Bun.file(join(dist, file)).bytes()).digest('hex')}  ${file}\n`)
 rmSync(inside, { recursive: true }); rmSync(osm); rmSync(stage, { recursive: true })
 console.log(`dist/${file}`)
