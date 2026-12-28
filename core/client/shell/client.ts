@@ -280,7 +280,7 @@ window.addEventListener('message', event => {
 })
 
 // a phone's keyboard covers half of it, so there it comes only for a tap on something to type in
-const focus = () => { if (!phone) current?.focus() }
+const focus = () => { if (!phone && !(shown && inside())) current?.focus() }
 
 // sidebar
 // a heading for each kind of tab, in the sidebar's order
@@ -341,9 +341,13 @@ async function loadList(dir?: string) {
     }
     draw()
 }
+// a click into the sidebar gives it the focus, and it stays open for as long as it has that
+const inside = () => !phone && aside.contains(document.activeElement)
+const leave = () => { if (!inside()) sidebar(false) }
 function sidebar(on: boolean) {
     if (on === shown || renaming || (dragged && !on)) return
     shown = on
+    if (!on && inside()) focus()
     aside.classList.toggle('visible', on); aside.inert = !on
     phone?.sidebar(on)
     if (!on) edge.classList.remove('wide')
@@ -364,7 +368,7 @@ function reorder(tab: Tab, to: Tab) {
 window.addEventListener('mouseup', event => {
     if (!dragged) return
     dragged = undefined
-    if (!event.altKey && !edge.classList.contains('wide')) sidebar(false)
+    if (!event.altKey && !edge.classList.contains('wide')) leave()
 }, true)
 // the server keeps what this window shows, for when it reloads or is opened again
 function save() {
@@ -507,10 +511,15 @@ aside.querySelector<HTMLElement>('.new')!.onclick = showMenu
 // while it is open the edge widens to cover the page, since frames also swallow the mouse leaving
 edge.onmousemove = event => {
     if (!shown && event.clientX <= 12) { sidebar(true); edge.classList.add('wide') }
-    else if (shown && event.clientX > aside.getBoundingClientRect().right) sidebar(false)
+    else if (shown && event.clientX > aside.getBoundingClientRect().right) leave()
 }
-aside.onmouseleave = event => { if (event.clientX > 12) sidebar(false) }
-document.documentElement.onmouseleave = () => { if (edge.classList.contains('wide')) sidebar(false) }
+aside.onmouseleave = event => { if (event.clientX > 12) leave() }
+document.documentElement.onmouseleave = () => { if (edge.classList.contains('wide')) leave() }
+aside.tabIndex = -1
+aside.addEventListener('mousedown', () => { if (phone || renaming) return; aside.focus(); edge.classList.remove('wide') })
+aside.addEventListener('focusout', () => setTimeout(() => { if (document.hasFocus()) leave() }))
+// typing is meant for the tab
+aside.addEventListener('keydown', event => { if (event.target === aside && !event.altKey && !event.ctrlKey && !event.metaKey && !['Alt', 'Tab', 'Shift', 'Control', 'Meta'].includes(event.key)) sidebar(false) })
 
 const step = (offset: number) => { const all = ordered(); if (current) pick(all[(all.indexOf(current) + offset + all.length) % all.length]) }
 const resize = (type: Type, to: number) => {
@@ -552,7 +561,7 @@ function listen(target: Window) {
     }, true)
     target.addEventListener('keyup', event => {
         if (event.key !== 'Alt') return
-        event.preventDefault(); dismissed = false; sidebar(false)
+        event.preventDefault(); dismissed = false; leave()
     }, true)
     // focus moving between our own frames is not leaving the window
     target.addEventListener('blur', () => setTimeout(() => { if (!document.hasFocus()) { dismissed = false; sidebar(false) } }))
