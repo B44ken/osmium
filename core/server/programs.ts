@@ -1,11 +1,9 @@
-// the agents and language servers. they are too big to come with osmium, so each is, in this order: in the source's
-// node_modules, the user's own, or downloaded from npm on first use. opencode takes the user's own first
+// opencode and the language servers. they are too big to come with osmium, so each is, in this order: the
+// user's own, in the source's node_modules, or downloaded from npm on first use
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, rename, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import claude from '@agentclientprotocol/claude-agent-acp/package.json'
-import codex from '@agentclientprotocol/codex-acp/package.json'
 import { bun, root } from '../paths'
 
 // ponytail: every x64 gets opencode's baseline build, which also runs without avx2
@@ -15,11 +13,9 @@ function opencodeBuild() {
 }
 
 // file is a pattern inside node_modules. least says which of the user's own will do
-const programs: Record<string, { packages: string[], file: string, least?: string, first?: boolean }> = {
-    claude: { packages: ['@anthropic-ai/claude-agent-sdk'], file: '@anthropic-ai/claude-agent-sdk-*/claude{,.exe}', least: `>=${claude.minimumClaudeCodeVersion}` },
-    codex: { packages: ['@openai/codex'], file: '@openai/codex-*/vendor/*/bin/codex{,.exe}', least: `>=${codex.minimumCodexVersion}` },
+const programs: Record<string, { packages: string[], file: string, least?: string }> = {
     // opencode 2's npm package only picks a build in a postinstall script, so this takes the build's own package
-    opencode: { packages: ['@opencode/cli'], file: `@opencode/cli-${opencodeBuild()}/bin/opencode{,.exe}`, least: '^2.0.0', first: true },
+    opencode: { packages: ['@opencode/cli'], file: `@opencode/cli-${opencodeBuild()}/bin/opencode{,.exe}`, least: '^2.0.0' },
     'typescript-language-server': { packages: ['typescript-language-server', 'typescript'], file: 'typescript-language-server/lib/cli.mjs' },
     pyright: { packages: ['pyright'], file: 'pyright/langserver.index.js' },
     'yaml-language-server': { packages: ['yaml-language-server'], file: 'yaml-language-server/bin/yaml-language-server' },
@@ -54,11 +50,10 @@ const downloads = new Map<string, Promise<void>>()
 
 // the path of one, after a download if it takes one. say hears about that
 export async function program(name: string, say: (text: string) => void = () => {}) {
-    const { packages, file, least, first } = programs[name]!
-    const beside = await find(join(root, 'node_modules'), file)
-    if (beside && !first) return beside
+    const { packages, file, least } = programs[name]!
     const mine = least && Bun.which(name), version = mine ? await versionOf(mine) : ''
     if (mine && Bun.semver.satisfies(version, least)) return mine
+    const beside = await find(join(root, 'node_modules'), file)
     if (beside) return beside
     const lock = await Bun.file(join(root, 'bun.lock')).text()
     const pinned = lock.split(`"${packages[0]}": ["${packages[0]}@`)[1]!.split('"')[0]!

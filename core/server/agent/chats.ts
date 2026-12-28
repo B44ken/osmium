@@ -4,7 +4,7 @@ import { basename, join, resolve } from "node:path"
 import type { PastChat, Row, State } from "../../types"
 import { atomicWrite } from "../files"
 
-export type Stored = PastChat & { session: string; spec: string; effort?: string; renamed?: string; rows: Omit<Row, "id">[]; queued?: State["queued"]; loop?: boolean; name?: string; parent?: string }
+export type Stored = PastChat & { session: string; spec: string; effort?: string; renamed?: string; rows: Omit<Row, "id">[]; queued?: State["queued"]; loop?: boolean; name?: string; parent?: string; handover?: boolean }
 // the arguments that say what a call does, so one reads best on its own; a description says more than its command, a search's pattern more than its path
 const mainArguments = ["description", "command", "file_path", "filePath", "notebook_path", "url", "query", "pattern", "path", "skill", "prompt"]
 const shown = (value: unknown) => typeof value === "string" ? value : JSON.stringify(value) ?? ""
@@ -71,7 +71,7 @@ export class Chats {
     async save(chat: Omit<Stored, 'title' | 'updated'> & { title?: string }) {
         const sent = chat.rows.find(r => r.kind === 'user' || r.kind === 'peer'), first = sent ?? chat.queued?.[0]
         if (!first) return
-        // claude cannot resume a session that nothing was ever said to
+        // a session that nothing was ever said to is not one to resume
         const stored: Stored = { ...chat, session: sent ? chat.session : '', title: Array.from(chat.title || first.text || '[image]').slice(0, 80).join(''), updated: new Date().toISOString(), rows: chat.rows.map(({ kind, text, images, output, status }) => ({ kind, text, images, output, status })) }
         await atomicWrite(this.file(chat.id).name!, JSON.stringify(stored))
     }

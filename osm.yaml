@@ -23,10 +23,10 @@ agent:
     - claude/opus
     - claude/sonnet
     - claude/haiku
-    - opencode/vercel/deepseek/deepseek-v4.1-flash
-    - opencode/vercel/zai/glm-5.3-flash
-    - opencode/vercel/zai/glm-5.4
-    - opencode/vercel/moonshotai/kimi-k3.1-pro
+    - vercel/deepseek/deepseek-v4.1-flash
+    - vercel/zai/glm-5.3-flash
+    - vercel/zai/glm-5.4
+    - vercel/moonshotai/kimi-k3.1-pro
 remote:
   tunnel: 'quick'
   host: ''

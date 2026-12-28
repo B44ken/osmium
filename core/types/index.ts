@@ -37,8 +37,6 @@ export type PastChat = { id: string; title: string; cwd: string; updated: string
 export type Effort = { current: string; list: { value: string; name: string }[] }
 export type Models = { current: string; list: { value: string; name: string }[]; effort?: Effort }
 export type ModelGroup = { name: string; models: { spec: string; name: string }[] }
-export type UsageValue = { percent: number; resets: number; at: number }
-export type UsageValues = { claude?: UsageValue }
 
 export type Saved = { id: string; type: "term" | "edit" | "web" | "agent"; path: string; at: number; parent?: string; label?: string; name?: string; spec?: string }
 export type Layout = { current?: string; folded: string[]; tabs: Saved[] }
@@ -57,7 +55,6 @@ export type ShellRequest =
 export type ShellMessage =
     | { window: string; layout: Layout; places: Places; running: string[] }
     | { quit: true }
-    | { usage: UsageValues }
     | { family: Saved[]; above: Saved[]; parent?: string; id: string }
     // a tab to open
     | { type: Saved["type"]; path: string; id?: string; parent?: string; name?: string; spec?: string; background?: boolean }

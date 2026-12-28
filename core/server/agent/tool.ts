@@ -5,7 +5,7 @@ const description = `Control the other osmium agents.
 - list: list running agents and the 20 latest stopped ones (name, title, status, model, cwd, loop, parent).
 - read (name, last? default 20): read an agent's status and its last transcript rows.
 - message (name, text, interrupt? default false): send text to an agent. Messages wait for the receiver's turn to end unless interrupt is true, which stops its current turn and delivers right away. Messaging a stopped agent reopens it. Replies arrive as new messages, so end your turn instead of polling.
-- start (text, model?, cwd?): start a new agent with the prompt text and get its name. model is PROVIDER/MODEL such as claude/sonnet, codex/gpt or opencode/deepseek-v4.1-flash; omit it for the default. cwd is relative to yours.
+- start (text, model?, cwd?): start a new agent with the prompt text and get its name. model is PROVIDER/MODEL such as claude/sonnet, codex/MODEL or vercel/deepseek/deepseek-v4.1-flash; omit it for the default. cwd is relative to yours.
 - rename (name, text): retitle an agent; empty text goes back to the default title. name defaults to you.
 - end_loop (name): end an agent's loop; name defaults to you. A looping agent should call end_loop once nothing is left to do, or osmium wakes it to continue after a quiet wait.`
 

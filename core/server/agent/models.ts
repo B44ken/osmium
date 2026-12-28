@@ -5,11 +5,12 @@ import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import type { ModelGroup } from "../../types"
 import { atomicWrite } from "../files"
+import { specFor } from "./specs"
 
 const CATALOG = "https://ai-gateway.vercel.sh/v1/models"
 const DAY = 24 * 60 * 60_000
 
-const VERCEL = "opencode/vercel/"
+const VERCEL = "vercel/"
 
 export type Options = {
     home?: string
@@ -78,13 +79,15 @@ export class Models {
 
     groups(): { groups: ModelGroup[] } {
         const groups = new Map<string, { id: string, spec: string, name: string }[]>()
-        for (const spec of this.listIds()) {
+        for (const written of this.listIds()) {
+            // opencode/ before another provider's model is the older way to write it
+            const spec = specFor(written.replace(/^opencode\/(?=[^/]+\/)/, ""))
             const vercel = spec.startsWith(VERCEL)
             const id = vercel ? spec.slice(VERCEL.length) : spec
-            const group = vercel ? "token pass" : spec.split("/")[0]!
+            const group = spec.split("/")[0]!
             groups.set(group, [...groups.get(group) ?? [], { id, spec, name: vercel && this.names[id] || human(id) }])
         }
-        if (groups.has("token pass") && this.now() - this.at > DAY) void this.refresh()
+        if (groups.has("vercel") && this.now() - this.at > DAY) void this.refresh()
         return { groups: [...groups].map(([name, entries]) => ({ name, models: distinct(entries).map(({ spec, name }) => ({ spec, name })) })) }
     }
 

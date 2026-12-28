@@ -37,9 +37,6 @@ if (sub === 'connect') {
 const parts: Record<string, () => Promise<unknown>> = {
   daemon: () => import('../server/daemon').then(({ daemon }) => daemon()),
   serve: () => import('../server/server'),
-  // by path, as claude's exports leave its program out
-  'acp-claude': () => import('../../node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js'),
-  'acp-codex': () => import('../../node_modules/@agentclientprotocol/codex-acp/dist/index.js'),
 }
 if (sub && Object.hasOwn(parts, sub)) await parts[sub]!()
 else {

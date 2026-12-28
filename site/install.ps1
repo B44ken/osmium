@@ -13,8 +13,6 @@ function Install-Osmium {
     if ($env:OS -ne 'Windows_NT') { throw 'this script is for windows. for a mac, see https://osm.boratto.ca' }
     if (-not [Environment]::Is64BitOperatingSystem) { throw 'osmium needs 64-bit windows.' }
     if (-not (Has git)) { throw 'osmium needs git. run this, open a new terminal, then try again: winget install Git.Git' }
-    $node = if (Has node) { [int](& node -p 'process.versions.node.split(String.fromCharCode(46))[0]') } else { 0 }
-    if ($node -lt 22) { throw 'osmium needs node 22 or newer. run this, open a new terminal, then try again: winget install OpenJS.NodeJS.LTS' }
 
     # an osm that is already here: ours says where the code is, and anyone else's is left alone
     $dir = $env:OSM_DIR

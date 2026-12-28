@@ -1,5 +1,5 @@
 import type { ServerWebSocket } from "bun"
-import type { msgIn, msgOut, Picture, Usage } from "./proto"
+import type { msgIn, msgOut, Picture } from "./proto"
 import type { Agent, Launch } from "./launch"
 import { load } from "../../config"
 import { Chats, toolLine } from "./chats"
@@ -31,12 +31,13 @@ export class Session {
     private saving = Promise.resolve()
     private url = ''
     private primed = false
+    private handover = false   // the session is new to a chat with a history, and has not been told where that is
     private timer?: ReturnType<typeof setTimeout>
     private sent = new Map<Client, Sent>()
 
     // wait is the minutes of quiet after which a looping agent is woken, 0 for never
     constructor(readonly id: string, readonly cwd: string, readonly chats: Chats, readonly name = 'agent', private wait = load().agent.loop, parent?: string,
-        private onUsage?: (usage: Usage) => void, private onSwitch?: (spec: string) => void, effort?: string) {
+        private onSwitch?: (spec: string) => void, effort?: string) {
         this.state = { id, name, title: '', cwd, spec: '', rows: [], buttonState: 'send', ask: null, askq: null, unseen: false, loop: false, models: null, queued: [], plan: [], context: null, commands: [] }
         this.parent = parent
         this.effort = effort
@@ -52,6 +53,7 @@ export class Session {
             this.state.queued = stored.queued ?? []
             this.state.loop = !!stored.loop && this.wait > 0
             if (stored.effort) this.effort = stored.effort
+            this.handover = !!stored.handover
         }
         this.state.spec = this.spec
         const config = load().agent
@@ -163,7 +165,7 @@ export class Session {
             const id = crypto.randomUUID()
             this.row('user', command.text, id, images)
             this.steering.set(id, { id, from: '', text: command.text, images })
-            this.agent.send(this.say(command.text, this.pictures(images, command.text.length), true, id))
+            this.send(this.say(command.text, this.pictures(images, command.text.length), true, id))
         } else if (command.t === 'say' && (command.queue || command.text.startsWith('/') || this.status !== 'idle' || this.state.queued.some(message => !message.from))) {
             // behind a running reply or an earlier message of theirs. one for an agent that has exited is kept for reopening
             this.enqueue('', command.text, images)
@@ -180,7 +182,7 @@ export class Session {
             if (!this.agent.alive) {
                 this.state.buttonState = 'send'
                 this.row('error', 'agent not running')
-            } else if (this.ready) this.agent.send(message)
+            } else if (this.ready) this.send(message)
             else {
                 this.queue.push(message)
                 if (command.t === 'say') this.held = { id: this.state.rows.at(-1)!.id, from: '', text: command.text, images }
@@ -191,19 +193,23 @@ export class Session {
     }
 
     private handle(event: msgOut) {
-        if (event.t === 'usage') return this.onUsage?.(event)
         const streaming = event.t === 'toolResult' || event.t === 'delta' && !!(event.think || event.response)
         switch (event.t) {
             case 'ready':
                 this.ready = true
                 this.held = undefined
-                for (const command of this.queue.splice(0)) this.agent.send(command)
+                for (const command of this.queue.splice(0)) this.send(command)
                 this.deliver()
                 break
             case 'session': {
                 const switched = this.session === event.id && this.spec !== event.spec
                 this.session = event.id; this.spec = event.spec; this.state.spec = event.spec
                 if (switched) this.save()   // a resumed chat keeps the model it was switched to
+                if (event.fresh) {
+                    if (!this.handover) this.row('note', 'the old session of this chat can not be resumed, so opencode starts a new one that can read the transcript')
+                    this.handover = true
+                    this.save()
+                }
                 break
             }
             case 'models': this.state.models = event.models; break
@@ -286,7 +292,7 @@ export class Session {
         const message = this.enqueue(from, text, undefined, interrupt)
         if (stop) {
             this.state.ask = this.state.askq = null   // stopping cancels whatever the turn was waiting on
-            this.agent.send({ t: 'stop' })
+            this.send({ t: 'stop' })
         }
         this.deliver()
         this.rest()
@@ -322,7 +328,7 @@ export class Session {
         this.state.buttonState = 'pending'
         const parts = batch.map(({ from, text }) => from ? `[message from ${from}]\n${text}` : text)
         // each message's images go right after its own text
-        this.agent.send(this.say(parts.join('\n\n'), batch.flatMap((message, i) => this.pictures(message.images, parts.slice(0, i + 1).join('\n\n').length))))
+        this.send(this.say(parts.join('\n\n'), batch.flatMap((message, i) => this.pictures(message.images, parts.slice(0, i + 1).join('\n\n').length))))
         this.state.loop = this.wait > 0   // the agent may have ended it while these were waiting
         this.save()   // or reopening the chat would send these again
     }
@@ -337,7 +343,7 @@ export class Session {
         if ([...this.clients].some(client => client.data.drafting)) return this.rest()
         // busy, or waiting on an answer: whatever ends that starts the wait over
         if (!this.ready || this.status !== 'idle' || this.state.ask || this.state.askq) return
-        const text = `Continue any unfinished work that does not need an answer from the user. If nothing is left, end your loop: osmium's agent tool (mcp__osmium__agent or osmium_agent), action end_loop.`
+        const text = `Continue any unfinished work that does not need an answer from the user. If nothing is left, end your loop: osmium's agent tool (osmium_agent), action end_loop.`
         this.state.queued.push({ id: crypto.randomUUID(), from: 'osmium', text })
         this.deliver()
         this.publish()
@@ -355,6 +361,16 @@ export class Session {
             ...(steer ? { steer: true } : {}), ...(id ? { id } : {}) }
     }
 
+    // a session that began again is told, with the first words it gets, where the chat so far is kept
+    private send(message: msgIn) {
+        if (this.handover && message.t === 'say' && !message.text.startsWith('/')) {
+            this.handover = false
+            message = { ...message, text: `${message.text}\n\n<osmium>\nThis chat began in a session that can not be resumed, so you have none of it. Its transcript is ${this.chats.file(this.id).name} (JSON; rows holds each kind and text). Read what you need of it before answering.\n</osmium>` }
+            this.save()
+        }
+        this.agent.send(message)
+    }
+
     private prime(text: string) {
         if (this.primed || text.startsWith('/')) return text   // a slash command only works at the very start
         this.primed = true
@@ -365,7 +381,7 @@ export class Session {
     rename(title: string) { this.state.title = title; this.save(); this.publish() }
 
     private save() {
-        const saved = { id: this.id, cwd: this.cwd, name: this.name, parent: this.parent, session: this.session, spec: this.spec, effort: this.effort, title: this.title, renamed: this.state.title, loop: this.state.loop, rows: structuredClone(this.state.rows), queued: structuredClone(this.state.queued) }
+        const saved = { id: this.id, cwd: this.cwd, name: this.name, parent: this.parent, session: this.session, spec: this.spec, effort: this.effort, title: this.title, renamed: this.state.title, loop: this.state.loop, rows: structuredClone(this.state.rows), queued: structuredClone(this.state.queued), handover: this.handover || undefined }
         // one failed save must not stop the later ones
         this.saving = this.saving.then(() => this.chats.save(saved)).catch(error => console.error('could not save chat', this.id, error))
     }

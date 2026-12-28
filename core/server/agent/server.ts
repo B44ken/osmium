@@ -5,7 +5,6 @@ import { atomicWrite } from "../files"
 import { Chats } from "./chats"
 import { Session } from "./session"
 import { launch as launchAgent } from "./launch"
-import type { Usage } from "./proto"
 import { actions, nameFor, peers } from "./peers"
 import { tool } from "./tool"
 import { Models } from "./models"
@@ -20,7 +19,7 @@ export type Extend = (request: Request, url: URL, server: Bun.Server<any>) => Pr
 export const busy = (session: Session) => session.status !== 'exited'
     && (session.status === 'working' || session.state.loop || session.state.queued.length > 0 || !!session.state.ask || !!session.state.askq)
 
-export function serveAgent({ port, extend, home = homedir(), launch = launchAgent, onSpawn, onUsage, onSession, loop, usage }: { port: number; extend: Extend; home?: string; launch?: typeof launchAgent; onSpawn?: (session: Session, parent?: { id: string }, sender?: { id: string }) => void; onUsage?: (usage: Usage) => void; onSession?: (session: Session) => void; loop?: number; usage?: () => unknown }) {
+export function serveAgent({ port, extend, home = homedir(), launch = launchAgent, onSpawn, onSession, loop }: { port: number; extend: Extend; home?: string; launch?: typeof launchAgent; onSpawn?: (session: Session, parent?: { id: string }, sender?: { id: string }) => void; onSession?: (session: Session) => void; loop?: number }) {
     const chats = new Chats(home)
     const modelList = new Models({ home, ids: () => load().agent.models ?? [] })
     const sessions = new Map<string, Promise<Session>>(), names = new Map<string, string>()
@@ -50,7 +49,7 @@ export function serveAgent({ port, extend, home = homedir(), launch = launchAgen
             for (const chat of await chats.agents(Date.now() - 7 * 24 * 60 * 60 * 1000)) taken.add(chat.name!)
             const name = saved?.name ?? names.get(id) ?? nameFor(id, taken)
             names.set(id, name)
-            const session: Session = new Session(id, cwd, chats, name, loop, parent ?? saved?.parent, onUsage, next => {
+            const session: Session = new Session(id, cwd, chats, name, loop, parent ?? saved?.parent, next => {
                 const clients = [...session.clients]
                 session.clients.clear()
                 void create(id, cwd, next, session.parent, session).then(fresh => {
@@ -89,7 +88,6 @@ export function serveAgent({ port, extend, home = homedir(), launch = launchAgen
             // whatever began now would be cut off within seconds; pages keep trying until the next server is up
             if (closing) return new Response('stopping', { status: 503 })
             if (url.pathname === '/models') return Response.json(modelList.groups())
-            if (url.pathname === '/usage') return Response.json(usage ? usage() : {})
             if (url.pathname === '/settings') {
                 const { font } = load()
                 return Response.json({ mono: font.mono, size: font.sizes.agent ?? font.size } satisfies Pick<Settings, 'mono' | 'size'>)

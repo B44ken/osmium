@@ -1,6 +1,6 @@
 # osmium
 
-osmium is a nice minimalist shell & editor & stuff. agents use your subscription (claude, codex or opencode) through acp. currently, it supports mac, windows and linux.
+osmium is a nice minimalist shell & editor & stuff. agents run on [opencode](https://opencode.ai) 2, with your claude plan, chatgpt account or any other provider you connect to it. currently, it supports mac, windows and linux.
 
 https://github.com/user-attachments/assets/45b2af43-8a52-429a-8e30-2b74f2397556
 
@@ -12,11 +12,15 @@ on a mac, in terminal:
 curl -fsSL osm.boratto.ca/install | bash
 ```
 
-you need macos 26 or newer, apple's command line tools (`xcode-select --install`) and node 22 or newer. [bun](https://bun.sh) is installed for you if you don't have it.
+you need macos 26 or newer, apple's command line tools (`xcode-select --install`). [bun](https://bun.sh) is installed for you if you don't have it.
 
 the code goes to `~/.local/share/osmium`; set `OSM_DIR` to put it somewhere else. run the same command again to update.
 
 installing this way on windows and linux is coming soon.
+
+**agents**
+
+osmium uses the `opencode` on your PATH if it is 2.x, and otherwise downloads its own the first time an agent starts. connect your accounts to it with `opencode auth login` (`claude-agent` for a claude plan, which also needs [claude code](https://claude.com/claude-code) signed in, and `openai` for chatgpt). a model is written `claude/opus`, `codex/...` (or `openai/...`), `vercel/...`, or opencode's own `provider/model`. claude models here run with opencode's tools and settings: `CLAUDE.md`, claude code's skills, hooks, memory and mcp servers are not loaded, `AGENTS.md` is.
 
 ## use it
 **non-obivous shortcuts**
@@ -63,7 +67,7 @@ step import downloads the viewer's decoder from jsdelivr; models are parsed loca
 
 **swarms**
 
-every agent has a name, shown in the sidebar, and gets an `agent` tool (it may show up as `mcp__osmium__agent` or `osmium_agent`) to list, message, read, start, rename and end its peers across `claude`, `codex` and `opencode`. just ask: `start a codex agent and an opencode agent to review this, then compare notes`.
+every agent has a name, shown in the sidebar, and gets an `agent` tool (it may show up as `mcp__osmium__agent` or `osmium_agent`) to list, message, read, start, rename and end its peers whatever model they run. just ask: `start a codex agent and a deepseek agent to review this, then compare notes`.
 
 a message to a busy agent cuts in: yours joins the running turn, while ctrl+enter (cmd+enter on mac) waits for the turn to end instead. messages from other agents wait unless `interrupt` is true, which stops the turn and delivers right away. messaging a stopped agent reopens it.
 
@@ -80,7 +84,7 @@ curl localhost:7222/agents -d '{"action":"list"}'                               
 curl localhost:7222/agents -d '{"action":"read","name":"luna","last":20}'                       # read
 curl localhost:7222/agents -d '{"action":"message","name":"luna","text":"run the tests again"}' # message
 curl localhost:7222/agents -d '{"action":"message","name":"luna","text":"stop","interrupt":true}' # cut in
-curl localhost:7222/agents -d '{"action":"start","model":"opencode","text":"fix the docs"}'      # start one
+curl localhost:7222/agents -d '{"action":"start","model":"vercel/deepseek/deepseek-v4.1-flash","text":"fix the docs"}'      # start one
 curl localhost:7222/agents -d '{"action":"rename","name":"luna","text":"Docs"}'                 # rename
 curl localhost:7222/agents -d '{"action":"end_loop","name":"luna"}'                             # end its loop
 ```
@@ -167,10 +171,9 @@ window:
     slidedelay: 0.12
     slideduration: 0.06
 agent:
-  permissions: 'auto' # or `ask` or `bypass`
+  permissions: 'auto' # your opencode's own rules, or `ask` or `bypass`
   effort: 'xhigh'
   model: 'codex/gpt-6-sol' # format is `provider/model`
-  # opencode: 'opencode/deepseek-v4.1-flash-free'
-  # opencode other providers: 'opencode/cloudflare-ai-gateway/anthropic/claude-opus-4.5'
+  # or: 'claude/opus', 'vercel/deepseek/deepseek-v4.1-flash', 'opencode/deepseek-v4.1-flash-free'
   loop: 10 # minutes of quiet before an agent is woken to continue, or 0 for never
 ```

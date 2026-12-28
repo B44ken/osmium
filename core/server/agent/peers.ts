@@ -27,7 +27,7 @@ export function nameFor(id: string, taken: Set<string>) {
 
 // goes in front of the first message each agent process gets; the page never shows it
 export const primer = (name: string, url: string, loop = true) => `<osmium>
-You are agent "${name}" in osmium, alongside other agents that may run on other providers. Use osmium's own agent tool to list, read, message, start and rename them: mcp__osmium__agent or osmium_agent, not a built-in tool of a similar name. Messages wait for the receiver's turn to end unless interrupt is true; messaging a stopped agent reopens it; replies arrive as new messages, so end your turn instead of polling.
+You are agent "${name}" in osmium, alongside other agents that may run on other providers. Use osmium's own agent tool to list, read, message, start and rename them: osmium_agent, not a built-in tool of a similar name. Messages wait for the receiver's turn to end unless interrupt is true; messaging a stopped agent reopens it; replies arrive as new messages, so end your turn instead of polling.
 Scripts can do the same with curl and JSON: curl -s ${url}/agents -d '{"action":"list"}'
 To show the user a picture (png, jpeg, gif or webp), such as a screenshot, copy it to ~/.osm/chats/images/NAME.png, where NAME is letters, digits, - and _, and write ![what it shows](/images/NAME.png) in your reply.
 If your shell tool takes a description, always give one: a short plain summary of what the command does. The user sees it in place of the command.

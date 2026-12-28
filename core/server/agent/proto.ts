@@ -19,10 +19,7 @@ export type msgOut =
     | { t: "ask", id: string, name: string, title?: string, input: any }
     | { t: "askq", id: string, title?: string, questions: Question[] }
     | { t: "steerFailed", id?: string }
-    | { t: "session", id: string, spec: string }   // native session id, so the app can resume this chat later
-    | { t: "usage", provider: "claude", percent: number, resets: number }
-
-export type Usage = Extract<msgOut, { t: "usage" }>
+    | { t: "session", id: string, spec: string, fresh?: boolean }   // opencode's session id, so the app can resume this chat later. fresh: it could not resume the saved one
 
 export const log = (...a: any[]) => { writeSync(2, `[agent ${new Date().toISOString()}] ${a.map(x => typeof x === "string" ? x : JSON.stringify(x)).join(" ")}\n`) }
 

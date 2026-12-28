@@ -21,8 +21,6 @@
 .picker-level:last-child { border-radius: 0 6px 6px 0; }
 .picker-level.selected { background: #ffffff38; color: white; }
 .picker-level:focus-visible { outline: 3px solid #0a84ff80; outline-offset: 1px; position: relative; z-index: 1; }
-.picker-usage { flex-shrink: 0; }
-.picker-usage .usage { padding: 0; }
 @media (max-width: 479px) {
   .picker { position: fixed; z-index: 5; left: 0; right: 0; bottom: 0; width: auto; max-width: none; max-height: 85vh; max-height: 85dvh; margin: 0; padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); border-radius: 12px 12px 0 0; border-bottom: 0; }
   .picker-model { min-height: 44px; padding: 8px 8px; }
@@ -32,7 +30,7 @@
   .picker-level { flex: 1; min-height: 44px; padding: 4px 6px; }
   .picker-thinking { flex-direction: column; align-items: stretch; gap: 4px; padding: 6px 0 0; }
 }
-/* with room to spare it floats in the middle of the chat: one card, or a panel each: thinking over usage, beside the models */
+/* with room to spare it floats in the middle of the chat: one card, or a panel each: thinking beside the models */
 @media (min-width: 480px) and (not (pointer: coarse)) {
   .picker { position: absolute; z-index: 4; inset: 0; margin: auto; height: fit-content; max-height: calc(100% - 64px); padding: 12px; border-radius: 14px; animation: picker .13s ease-out; }
   .picker-model { min-height: 32px; padding: 6px 10px; border-radius: 10px; }
@@ -42,8 +40,6 @@
   .picker > :not(.picker-note) { align-self: flex-start; max-height: 100%; overflow: auto; padding: 12px; border: 1px solid #ffffff29; border-radius: 14px; background: #2a2b2ee6; backdrop-filter: blur(24px); }
   .picker-note { position: absolute; inset: auto 0 100%; padding: 0 0 8px; text-align: center; }
   .picker > .picker-models { grid-area: 1 / 2 / 3; height: 100%; }
-  .picker > .picker-usage { grid-area: 2 / 1; align-self: end; width: 220px; }
-  .picker > .picker-usage:not(:has(.usage-row)) { display: none; }
   .picker-thinking { grid-area: 1 / 1; flex-direction: column; align-items: stretch; gap: 6px; width: 220px; }
   .picker-thinking-label { padding: 0 10px; font-size: 12px; font-weight: 600; color: white; }
   .picker-levels { flex-direction: column; gap: 6px; }

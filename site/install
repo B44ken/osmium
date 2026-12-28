@@ -34,9 +34,6 @@ main() {
     Linux) die "osmium for linux is not ready yet. see https://osm.boratto.ca" ;;
     *) die "this script is for macs. for windows, see https://osm.boratto.ca" ;;
   esac
-  node=$(node -p 'process.versions.node' 2>/dev/null) || node=0
-  [ "${node%%.*}" -ge 22 ] || die "osmium needs node 22 or newer. get it from https://nodejs.org, or run this, then try again:
-  brew install node"
 
   # an osm that is already here: ours says where the code is, and anyone else's is left alone
   dir="${OSM_DIR:-}"

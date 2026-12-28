@@ -11,7 +11,6 @@ import type { Session } from './agent/session'
 import { editor } from './editor'
 import { Tabs } from './tabs'
 import { terminals, termSocket, endTerm, pruneTerminals, stopAllTerms } from './terminals'
-import { Usage } from './usage'
 import { shellPage } from './page'
 import { RELAUNCH } from './daemon'
 import { readStore } from './remote/password'
@@ -28,7 +27,6 @@ const saved = new Tabs(join(homedir(), '.osm', port === 7222 ? 'tabs.json' : `ta
 const term = termSocket(saved)
 const pages = new Set<any>()
 const tell = (page: any, message: ShellMessage) => page.send(JSON.stringify(message))
-const usage = new Usage({ send: message => { for (const page of pages) tell(page, message) } })
 let queued: ShellMessage[] = []
 let quitting = false, stopping = false
 // with remote on, quitting closes everything and the supervisor starts a fresh server with no window, so this pc
@@ -114,7 +112,6 @@ const events: Handler = {
         pages.add(ws)
         const { window, layout } = saved.claim(ws, ws.data.window ?? '', ws.data.held, ws.data.kind, ws.data.page)
         tell(ws, { window, layout, places: saved.places, running: layout.tabs.filter(tab => app.sessions.has(tab.id)).map(tab => tab.id) })
-        usage.connect(ws)
         for (const item of queued.splice(0)) tell(ws, item)
         void ensureTabs()
     },
@@ -258,8 +255,6 @@ const extend: Extend = async (request, url, server) => {
 surviveErrors()
 const app = serveAgent({ port, extend,
     onSession: watch,
-    usage: () => usage.snapshot(),
-    onUsage: event => usage.record('claude', event.percent, event.resets),
     // show agents that other agents start, without pulling the user away from their tab
     onSpawn: (session, parent, sender?: { id?: string }) => {
         const tab = { type: 'agent' as const, id: session.id, path: session.cwd, parent: parent?.id, name: session.name, spec: session.spec || undefined }

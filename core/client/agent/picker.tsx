@@ -1,7 +1,6 @@
 /** @jsxImportSource preact */
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks"
-import type { Command, ModelGroup, State, UsageValues } from "../../types"
-import { usageView, type UsageView } from "../shell/usage-bars"
+import type { Command, ModelGroup, State } from "../../types"
 import "./picker.css"
 import { ask } from "../shell/pc"
 
@@ -25,17 +24,8 @@ const loadModels = (fresh = false) => {
     return pendingModels
 }
 
-let cachedUsage: UsageValues | undefined
-async function fetchUsage(): Promise<UsageValues | undefined> {
-    try {
-        const body = await ask("/usage").then(r => r.json())
-        if (body && typeof body === "object") cachedUsage = body
-        return cachedUsage
-    } catch { return undefined }
-}
-// the picker opens instantly with what was prefetched, then fills in names and bars when they arrive
+// the picker opens instantly with what was prefetched, then fills in names when they arrive
 void loadModels()
-void fetchUsage()
 
 const human = (spec: string) => {
     const words = (spec.split("/").at(-1) ?? spec).split(/[-_]+/).filter(Boolean)
@@ -54,12 +44,9 @@ export type ModelPickerProps = {
 
 export function ModelPicker({ models, spec, busy, hasMessages, send, close }: ModelPickerProps) {
     const [groups, setGroups] = useState<ModelGroup[]>(cachedGroups)
-    const [usage, setUsage] = useState<UsageValues | undefined>(cachedUsage)
     const [localEffort, setLocalEffort] = useState<string | undefined>()
     const [active, setActive] = useState(0)
     const buttons = useRef<(HTMLButtonElement | null)[]>([])
-    const usageBox = useRef<HTMLDivElement>(null)
-    const view = useRef<UsageView>()
     const touched = useRef(false)
     const typeahead = useRef({ text: "", at: 0 })
 
@@ -70,34 +57,15 @@ export function ModelPicker({ models, spec, busy, hasMessages, send, close }: Mo
         const timer = setTimeout(load, 1500)
         return () => { live = false; clearTimeout(timer) }
     }, [])
-    useEffect(() => {
-        let live = true
-        void fetchUsage().then(next => { if (live && next) setUsage(next) })
-        return () => { live = false }
-    }, [])
-    useEffect(() => {
-        const bars = usageView()
-        view.current = bars
-        usageBox.current?.replaceChildren(bars.el)
-        if (usage) bars.show(usage)
-        return () => { bars.dispose(); view.current = undefined }
-    }, [])
-    useEffect(() => { if (usage) view.current?.show(usage) }, [usage])
 
     const currentSpec = spec || ""
-    const provider = currentSpec.split("/")[0]
     const currentKnown = groups.some(group => group.models.some(model => model.spec === currentSpec))
     const currentName = (models?.list.find(model => model.value === models.current)?.name ?? human(currentSpec)) || "current"
     const shownGroups = currentSpec && !currentKnown
         ? [{ name: "current", models: [{ spec: currentSpec, name: currentName }] }, ...groups]
         : groups
     const sections = shownGroups.flatMap((group, gi) => {
-        const rows = group.models.flatMap(model => {
-            const rowProvider = model.spec.split("/")[0]
-            // a conversation stays with the provider that has it
-            if (hasMessages && provider !== "" && rowProvider !== provider) return []
-            return [{ ...model, provider: rowProvider, current: model.spec === currentSpec, disabled: busy, index: 0, group: gi }]
-        })
+        const rows = group.models.map(model => ({ ...model, current: model.spec === currentSpec, disabled: busy, index: 0, group: gi }))
         return rows.length ? [{ name: group.name, rows }] : []
     })
     const rows = sections.flatMap(section => section.rows)
@@ -132,8 +100,8 @@ export function ModelPicker({ models, spec, busy, hasMessages, send, close }: Mo
         if (row.disabled) return
         touched.current = true
         if (row.current) { close(); return }
-        if (row.provider !== provider) { send({ t: "switch", spec: row.spec }); close(); return }
-        send({ t: "model", value: row.spec.slice(provider.length + 1) })
+        // an empty chat starts over with the model, which also revives one that failed to start
+        send(hasMessages ? { t: "model", value: row.spec } : { t: "switch", spec: row.spec })
         close()
     }
     const jump = (plain: string) => {
@@ -207,6 +175,5 @@ export function ModelPicker({ models, spec, busy, hasMessages, send, close }: Mo
                     onClick={() => changeEffort(level.value)}>{levelName(level)}</button>)}
             </div>
         </div>}
-        <div class="picker-usage" ref={usageBox} />
     </div>
 }
