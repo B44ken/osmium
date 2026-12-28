@@ -7,7 +7,7 @@ import { languages } from "@codemirror/language-data"
 import { oneDark } from "@codemirror/theme-one-dark"
 import { languageServer } from "codemirror-languageserver"
 
-// injected per request by server.ts — only the font, so keys never reach the browser
+// injected per request by server/editor.ts — only the font, so keys never reach the browser
 declare global {
     interface Window {
         FONT: { mono: string; sans: string; size: number }
@@ -30,7 +30,7 @@ const dir = path.slice(0, path.lastIndexOf("/"))
 const uri = (p: string) => 'file://' + encodeURI(p.startsWith('/') ? p : '/' + p)
 
 // lsp language ids, not file extensions: this is what `textDocument/didOpen` must carry, and it is
-// also what server.ts keys its language servers on — so the mapping lives here only
+// also what server/editor.ts keys its language servers on — so the mapping lives here only
 const ids: Record<string, string> = {
     ts: 'typescript', mts: 'typescript', cts: 'typescript', tsx: 'typescriptreact',
     js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascriptreact',

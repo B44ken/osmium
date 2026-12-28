@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs"
 import { mkdir } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
-import { atomicWrite } from "./chats"
+import type { ModelGroup } from "../../types"
+import { atomicWrite } from "../files"
 import { readKey } from "../usage"
 
 const CATALOG = "https://ai-gateway.vercel.sh/v1/models"
@@ -14,7 +15,6 @@ export const claude = [
     { spec: "claude/sonnet", name: "Sonnet" },
     { spec: "claude/haiku", name: "Haiku" },
 ]
-export type ModelGroup = { name: string, models: { spec: string, name: string }[] }
 export type Options = {
     home?: string
     ids?: string[] | (() => string[])

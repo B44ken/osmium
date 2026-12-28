@@ -1,7 +1,8 @@
 import { mkdirSync, writeFileSync } from "node:fs"
-import { rename, rm, stat, utimes } from "node:fs/promises"
+import { stat, utimes } from "node:fs/promises"
 import { basename, join, resolve } from "node:path"
-import type { PastChat, Row, State } from "../../client/agent/state"
+import type { PastChat, Row, State } from "../../types"
+import { atomicWrite } from "../files"
 
 export type Stored = PastChat & { session: string; spec: string; effort?: string; renamed?: string; rows: Omit<Row, "id">[]; queued?: State["queued"]; loop?: boolean; name?: string; parent?: string }
 // the arguments that say what a call does, so one reads best on its own; a description says more than its command, a search's pattern more than its path
@@ -34,18 +35,6 @@ export const toolLine = (name: string, input: unknown = {}) => {
     const label = ours ? "[agent]" : args ? `[${name}]` : name
     const line = Array.from((args ? `${label} ${args}` : label).replace(/\s+/g, " ").trim())
     return line.length > 500 ? `${line.slice(0, 497).join("")}...` : line.join("")
-}
-export const atomicWrite = async (path: string, text: string) => {
-    const temporary = `${path}.${crypto.randomUUID()}.tmp`
-    await Bun.write(temporary, text)
-    // windows refuses to replace a file while anything has it open, even for a moment to read it
-    for (let tries = 0; ; tries++) {
-        try { return await rename(temporary, path) }
-        catch (error) {
-            if (tries >= 40 || !['EPERM', 'EACCES', 'EBUSY'].includes((error as NodeJS.ErrnoException).code!)) { await rm(temporary, { force: true }); throw error }
-            await Bun.sleep(25)
-        }
-    }
 }
 
 // a fresh install has neither history directory; other filesystem errors still surface.

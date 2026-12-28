@@ -1,127 +1,19 @@
 // the whole app as one page on one local port: terminals, editors, web pages and agents.
-import { existsSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
-import { delimiter, dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { load } from '../config'
+import type { Entry, Saved, Settings, ShellMessage, ShellRequest } from '../types'
 import { serveAgent, busy, surviveErrors, type Extend, type Handler } from './agent/server'
 import type { Session } from './agent/session'
 import { editor } from './editor'
-import { Tabs, type Saved } from './tabs'
+import { Tabs } from './tabs'
+import { terminals, termSocket, endTerm, pruneTerminals, stopAllTerms } from './terminals'
 import { Usage } from './usage'
 import { createRemote } from './remote/remote'
 
-const root = resolve(import.meta.dir, '../..')
 const windows = process.platform === 'win32'
-
-// report the shell's cwd on every prompt (osc 9;9) so the sidebar can list its files
-const prompt = "$global:__osm = $function:prompt; function global:prompt { "
-    + "[Console]::Write([char]27 + ']9;9;' + $PWD.ProviderPath + [char]7); & $global:__osm }"
-const shell = windows
-    ? ['powershell.exe', '-NoLogo', '-NoExit', '-Command', prompt]
-    : [process.env.SHELL ?? '/bin/sh', '-l']
-
-type Sock = { readyState: number; send(data: any): void; close(code?: number, reason?: string): void; data: any }
-type Term = {
-    id: string
-    proc?: ReturnType<typeof Bun.spawn>
-    buffer: Uint8Array[]
-    kept: number
-    clients: Set<Sock>
-    ended: boolean
-    error?: string
-}
-const KEEP = 256 * 1024
-const terminals = new Map<string, Term>()
-
-const append = (term: Term, bytes: Uint8Array) => {
-    term.buffer.push(bytes); term.kept += bytes.length
-    while (term.kept > KEEP) {
-        const first = term.buffer[0]!
-        if (term.kept - first.length >= KEEP) { term.buffer.shift(); term.kept -= first.length }
-        else { term.buffer[0] = first.subarray(term.kept - KEEP); term.kept = KEEP }
-    }
-}
-const replay = (term: Term) => {
-    const out = new Uint8Array(term.kept)
-    let at = 0
-    for (const chunk of term.buffer) { out.set(chunk, at); at += chunk.length }
-    return out
-}
-const closeTerm = (term: Term, code = 1000, reason = 'exit') => {
-    if (terminals.get(term.id) === term) terminals.delete(term.id)
-    for (const ws of term.clients) { try { ws.close(code, reason) } catch {} }
-    term.clients.clear()
-}
-const endTerm = (term: Term, code = 1000, reason = 'exit') => {
-    if (term.ended) return
-    term.ended = true
-    term.proc?.kill()
-    closeTerm(term, code, reason)
-}
-
-const startTerm = (id: string, cwd: string, cols: number, rows: number) => {
-    const term: Term = { id, buffer: [], kept: 0, clients: new Set(), ended: false }
-    const pathKey = Object.keys(process.env).find(k => k.toUpperCase() === 'PATH') ?? 'PATH'
-    try {
-        term.proc = Bun.spawn(shell, {
-            // a folder can be deleted while its tab is kept
-            cwd: statSync(cwd, { throwIfNoEntry: false })?.isDirectory() ? cwd : homedir(),
-            // an app started from finder has no LANG
-            env: { ...(windows ? {} : { LANG: 'en_US.UTF-8' }), ...process.env, OSM: '1', TERM: 'xterm-256color', COLORTERM: 'truecolor', [pathKey]: process.env[pathKey] + delimiter + root },
-            terminal: { cols, rows, data(_: unknown, bytes: Uint8Array) {
-                if (term.ended) return
-                append(term, bytes)
-                for (const ws of term.clients) if (ws.readyState === 1) ws.send(bytes)
-            } },
-        })
-        term.proc.exited.then(() => {
-            if (term.ended) return
-            term.ended = true
-            closeTerm(term)
-        })
-    } catch (error) { term.error = String(error) }
-    return term
-}
-
-// a terminal with no page and no saved tab has nothing left to come back to
-const pruneTerminals = () => {
-    for (const term of [...terminals.values()]) if (!term.clients.size && !saved.has(term.id)) endTerm(term)
-}
-
-const term: Handler = {
-    open(ws: any) {
-        const { id, cwd, cols, rows } = ws.data
-        let running = terminals.get(id)
-        if (!running) {
-            running = startTerm(id, cwd, cols, rows)
-            if (!running.error) terminals.set(id, running)
-        }
-        ws.data.term = running
-        // the replay always comes first, so the page knows where live output starts
-        if (running.error) {
-            ws.send(new TextEncoder().encode(running.error))
-            ws.close(1000, 'exit')
-            return
-        }
-        ws.send(replay(running))
-        if (running.ended) { ws.close(1000, 'exit'); return }
-        running.clients.add(ws)
-    },
-    message(ws: any, raw) {
-        const { input, size } = JSON.parse(raw.toString())
-        const terminal = ws.data.term?.proc?.terminal
-        if (!terminal || terminal.closed) return
-        if (input) terminal.write(input)
-        if (size) terminal.resize(size[0], size[1])
-    },
-    close(ws: any) {
-        const running: Term | undefined = ws.data.term
-        if (!running) return
-        running.clients.delete(ws)
-        if (!running.clients.size && !running.ended && !saved.has(running.id)) endTerm(running)
-    },
-}
 
 const port = Number(process.env.OSM_PORT) || 7222
 const started = Date.now()
@@ -129,19 +21,20 @@ const remote = createRemote({ port, home: homedir() })
 
 // a second server, on another port, keeps its own
 const saved = new Tabs(join(homedir(), '.osm', port === 7222 ? 'tabs.json' : `tabs-${port}.json`))
+const term = termSocket(saved)
 const pages = new Set<any>()
-const usage = new Usage({ pages: () => pages.size, send: message => { for (const page of pages) page.send(JSON.stringify(message)) } })
+const tell = (page: any, message: ShellMessage) => page.send(JSON.stringify(message))
+const usage = new Usage({ pages: () => pages.size, send: message => { for (const page of pages) tell(page, message) } })
 usage.start()
-let queued: object[] = []
+let queued: ShellMessage[] = []
 let quitting = false
-const stopAllTerms = (code = 1000, reason = 'exit') => { for (const running of [...terminals.values()]) endTerm(running, code, reason) }
 const quit = () => {
     if (quitting) return
     quitting = true
     for (const timer of leaveTimers) clearTimeout(timer)
     leaveTimers.clear()
     // pages close their windows when the server says it is quitting
-    for (const page of pages) { try { page.send(JSON.stringify({ quit: true })) } catch {} }
+    for (const page of pages) { try { tell(page, { quit: true }) } catch {} }
     stopAllTerms(1012, 'server stopping')
     const shutdown = async () => { try { await remote.stop() } catch {}; await app.stop() }
     setTimeout(() => void shutdown().finally(() => process.exit(0)), 150)
@@ -166,7 +59,7 @@ async function runEnsureTabs() {
         for (const session of live) {
             // check again here: a tab may have been closed while this check was waiting
             if (session.status !== 'working' || dismissed.has(session.id) || saved.shows(session.id, kind)) continue
-            try { target.send(JSON.stringify({ type: 'agent', id: session.id, path: session.cwd, parent: session.parent, name: session.name, spec: session.spec || undefined, background: true })) } catch {}
+            try { tell(target, { type: 'agent', id: session.id, path: session.cwd, parent: session.parent, name: session.name, spec: session.spec || undefined, background: true }) } catch {}
         }
     }
 }
@@ -203,36 +96,36 @@ async function kin(ws: any, agent: string) {
             at: saved.places[up]?.at ?? Date.now(), parent: next && !seen.has(next) ? next : undefined })
         up = next
     }
-    ws.send(JSON.stringify({ family: saved.family(agent), above, parent: direct, id: agent }))
+    tell(ws, { family: saved.family(agent), above, parent: direct, id: agent })
 }
 
 const events: Handler = {
     open(ws: any) {
         pages.add(ws)
         const { window, layout } = saved.claim(ws, ws.data.window ?? '', ws.data.held, ws.data.kind, ws.data.page)
-        ws.send(JSON.stringify({ window, layout, places: saved.places, running: layout.tabs.filter(tab => app.sessions.has(tab.id)).map(tab => tab.id) }))
+        tell(ws, { window, layout, places: saved.places, running: layout.tabs.filter(tab => app.sessions.has(tab.id)).map(tab => tab.id) })
         usage.connect(ws)
-        for (const item of queued.splice(0)) ws.send(JSON.stringify(item))
+        for (const item of queued.splice(0)) tell(ws, item)
         void ensureTabs()
     },
     message(ws: any, raw) {
-        const { save, family } = JSON.parse(raw.toString())
+        const { save, family } = JSON.parse(raw.toString()) as ShellRequest
         if (save) {
             const before = saved.agentIds(ws)
             saved.save(ws, save)
-            const after = new Set<string>((save.tabs ?? []).filter((tab: Saved) => tab.type === 'agent').map((tab: Saved) => tab.id))
+            const after = new Set<string>((save.tabs ?? []).filter(tab => tab.type === 'agent').map(tab => tab.id))
             for (const id of before) if (!after.has(id)) dismissed.add(id)
             for (const id of after) dismissed.delete(id)
-            pruneTerminals()
+            pruneTerminals(saved)
         }
         if (family) void kin(ws, family).catch(error => {
             console.error('could not find the family', error)
-            ws.send(JSON.stringify({ family: [], above: [], id: family }))
+            tell(ws, { family: [], above: [], id: family })
         })
     },
     // the window leaving stops nothing; its tabs stay saved for the next window
     close(ws: any) {
-        pages.delete(ws); saved.release(ws); pruneTerminals()
+        pages.delete(ws); saved.release(ws); pruneTerminals(saved)
         // wait a moment: a reload comes back as a new page and must not look like a closed window
         const timer = setTimeout(() => { leaveTimers.delete(timer); void ensureTabs() }, LEAVE)
         leaveTimers.add(timer)
@@ -293,13 +186,13 @@ const extend: Extend = async (request, url, server) => {
         case '/shell.css': return new Response((await (built ??= bundle())).css, { headers: { ...ours, 'content-type': 'text/css' } })
         case '/shell.json': {
             const { font, window } = load()
-            return Response.json({ home: homedir(), mono: font.mono, size: font.size, sizes: font.sizes, sidebar: window.sidebar })
+            return Response.json({ home: homedir(), mono: font.mono, size: font.size, sizes: font.sizes, sidebar: window.sidebar } satisfies Settings)
         }
         case '/ls': {
             const dir = resolve(at('dir') || homedir()), up = dirname(dir)
             const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
             return Response.json({ dir, up: up === dir ? null : up, entries: entries
-                .filter(e => !e.name.startsWith('.')).map(e => ({ name: e.name, path: join(dir, e.name), isDir: e.isDirectory() }))
+                .filter(e => !e.name.startsWith('.')).map((e): Entry => ({ name: e.name, path: join(dir, e.name), isDir: e.isDirectory() }))
                 .sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name)) })
         }
         case '/cwd': {
@@ -329,9 +222,9 @@ const extend: Extend = async (request, url, server) => {
         case '/windows': return Response.json(pages.size)
         case '/open': {
             if (!post) break
-            const { type, paths } = await request.json() as { type: string; paths: string[] }
+            const { type, paths } = await request.json() as { type: Saved['type']; paths: string[] }
             const target = [...pages].at(-1), asked = paths.map(path => ({ type, path }))
-            if (target) for (const tab of asked) target.send(JSON.stringify(tab))
+            if (target) for (const tab of asked) tell(target, tab)
             else queued = asked
             return Response.json({ windows: pages.size })
         }
@@ -365,7 +258,7 @@ const app = serveAgent({ port, extend,
         const tab = { type: 'agent' as const, id: session.id, path: session.cwd, parent: parent?.id, name: session.name, spec: session.spec || undefined }
         // the window already showing it, else the one showing the sender, else who started it
         const page = saved.showing(session.id) ?? saved.showing(sender?.id) ?? saved.showing(parent?.id) ?? [...pages].at(-1)
-        if (page) page.send(JSON.stringify({ ...tab, background: true }))
+        if (page) tell(page, { ...tab, background: true })
         else saved.add(tab)
     } })
 console.log(`osmium: ${app.server.url}`)

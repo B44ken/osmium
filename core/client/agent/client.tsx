@@ -4,8 +4,7 @@ import { memo } from "preact/compat"
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks"
 import { marked } from "marked"
 import DOMPurify from "dompurify"
-import { applyUpdate } from "./state"
-import type { Command, Row, Settings, State } from "./state"
+import type { Command, Row, Settings, State, Update } from "../../types"
 import { ModelPicker } from "./picker"
 import { PHOTO, coarse, onBack, touches } from "../gestures"
 
@@ -18,7 +17,7 @@ declare global {
 }
 
 void window.parent.location.href // throws, and so stops here, when another site frames this page
-const settings: Settings = await fetch('/settings').then(r => r.json())
+const settings: Pick<Settings, 'mono' | 'size'> = await fetch('/settings').then(r => r.json())
 const params = new URLSearchParams(location.search)
 const chat = { id: params.get('id')!, cwd: params.get('cwd')!, spec: params.get('spec') ?? '' }
 // the shell around this page is its same-origin parent
@@ -64,6 +63,13 @@ function splitBlocks(text: string) {
     if (!parts.length) return
     plain(source.length)
     return parts
+}
+
+// the first message on a socket is the full state; each later one keeps the rows before `from` and replaces the rest
+function applyUpdate(state: State, message: State | Update): State {
+    if ('rows' in message) return message
+    const { from, tail, ...rest } = message
+    return { ...state, ...rest, rows: [...state.rows.slice(0, from), ...tail] }
 }
 
 function RowViewInner({ row }: { row: Row }) {

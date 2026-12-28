@@ -3,12 +3,14 @@ import type { msgIn, msgOut, Picture, Usage } from "./proto"
 import type { Agent, Launch } from "./launch"
 import { load } from "../../config"
 import { Chats, toolLine } from "./chats"
-import { sameRow, type Command, type Row, type State } from "../../client/agent/state"
+import type { Command, Row, State } from "../../types"
 import { primer } from "./peers"
 
 export type Client = ServerWebSocket<{ session: Session; viewing: boolean; drafting?: boolean }>
 const slash = ({ from, text }: State['queued'][number]) => !from && text.startsWith('/')
 type Sent = { rows?: Row[], head: string, lastSent: number, timer?: ReturnType<typeof setTimeout> }
+const sameRow = (a?: Row, b?: Row) => !!a && !!b && a.id === b.id && a.kind === b.kind && a.text === b.text && a.output === b.output && a.status === b.status
+    && (a.images === b.images || (!!a.images && !!b.images && a.images.length === b.images.length && a.images.every((image, i) => image === b.images![i])))
 const copyRows = (rows: Row[]) => rows.map(row => ({ ...row, ...(row.images ? { images: [...row.images] } : {}) }))
 export class Session {
     state: State

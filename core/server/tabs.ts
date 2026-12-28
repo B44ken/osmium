@@ -1,11 +1,8 @@
 // each window's tabs, kept on disk so they outlive the window and the server
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import type { Layout, Places, Saved } from '../types'
 
-export type Saved = { id: string; type: 'term' | 'edit' | 'web' | 'agent'; path: string; at: number; parent?: string; label?: string; name?: string; spec?: string }
-export type Layout = { current?: string; folded: string[]; tabs: Saved[] }
-// where each agent's tab sits, remembered after it is closed
-export type Places = Record<string, { at: number; parent?: string }>
 export type Kind = 'phone' | 'desk'
 type Stored = { windows: Record<string, Layout & { saved: number; kind?: Kind }>; places: Places }
 type Live = { window: string; page: string; kind: Kind }

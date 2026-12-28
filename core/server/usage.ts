@@ -3,10 +3,9 @@ import { readFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { atomicWrite } from './agent/chats'
+import type { ShellMessage, UsageValues } from '../types'
+import { atomicWrite } from './files'
 
-export type UsageValue = { percent: number, resets: number, at: number }
-export type UsageValues = { claude?: UsageValue, vercel?: UsageValue }
 type Provider = keyof UsageValues
 const providers: Provider[] = ['claude', 'vercel']
 const VERCEL = 'https://ai-gateway.vercel.sh/v1/credits'
@@ -115,7 +114,7 @@ export class Usage {
         return out
     }
 
-    connect(ws: { send(data: string): void }) { ws.send(JSON.stringify({ usage: this.snapshot() })) }
+    connect(ws: { send(data: string): void }) { ws.send(JSON.stringify({ usage: this.snapshot() } satisfies ShellMessage)) }
 
     record(provider: Provider, percent: number, resets: number) {
         if (!Number.isFinite(percent) || !Number.isFinite(resets)) return

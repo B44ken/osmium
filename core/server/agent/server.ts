@@ -1,6 +1,8 @@
 import { homedir } from "node:os"
 import { load } from "../../config"
-import { Chats, atomicWrite } from "./chats"
+import type { Settings } from "../../types"
+import { atomicWrite } from "../files"
+import { Chats } from "./chats"
 import { Session } from "./session"
 import { launch as launchAgent } from "./launch"
 import type { Usage } from "./proto"
@@ -90,7 +92,7 @@ export function serveAgent({ port, extend, home = homedir(), launch = launchAgen
             if (url.pathname === '/usage') return Response.json(usage ? usage() : {})
             if (url.pathname === '/settings') {
                 const { font } = load()
-                return Response.json({ mono: font.mono, size: font.sizes.agent ?? font.size })
+                return Response.json({ mono: font.mono, size: font.sizes.agent ?? font.size } satisfies Pick<Settings, 'mono' | 'size'>)
             }
             if (url.pathname === '/font' && request.method === 'POST') {
                 const { size, type = 'agent' } = await request.json()

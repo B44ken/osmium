@@ -5,7 +5,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as acp from '@agentclientprotocol/sdk'
 import { z } from 'zod'
-import type { Backend, Effort, Io, Picture, Question, Start } from './proto'
+import type { Effort, Question } from '../../types'
+import type { Backend, Io, Picture, Start } from './proto'
 
 const agents: Record<string, { package: string, modes: Record<string, string> }> = {
     claude: { package: 'claude-agent-acp', modes: { auto: 'auto', bypass: 'bypassPermissions', ask: 'default' } },

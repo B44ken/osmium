@@ -1,19 +1,16 @@
 /** @jsxImportSource preact */
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks"
-import type { Command, State } from "./state"
-import type { UsageValues } from "../../server/usage"
+import type { Command, ModelGroup, State, UsageValues } from "../../types"
 import { usageView, type UsageView } from "../shell/usage-bars"
 import "./picker.css"
 
-export type Group = { name: string, models: { spec: string, name: string }[] }
-
-const fallback: Group[] = [{ name: "claude", models: [
+const fallback: ModelGroup[] = [{ name: "claude", models: [
     { spec: "claude/opus", name: "Opus" }, { spec: "claude/sonnet", name: "Sonnet" }, { spec: "claude/haiku", name: "Haiku" },
 ] }]
 
-let cachedGroups: Group[] = fallback
-let pendingModels: Promise<Group[] | undefined> | undefined
-async function fetchModels(): Promise<Group[] | undefined> {
+let cachedGroups: ModelGroup[] = fallback
+let pendingModels: Promise<ModelGroup[] | undefined> | undefined
+async function fetchModels(): Promise<ModelGroup[] | undefined> {
     try {
         const body = await fetch("/models").then(r => r.json())
         if (Array.isArray(body?.groups) && body.groups.length) {
@@ -55,7 +52,7 @@ export type ModelPickerProps = {
 }
 
 export function ModelPicker({ models, spec, busy, hasMessages, send, close }: ModelPickerProps) {
-    const [groups, setGroups] = useState<Group[]>(cachedGroups)
+    const [groups, setGroups] = useState<ModelGroup[]>(cachedGroups)
     const [usage, setUsage] = useState<UsageValues | undefined>(cachedUsage)
     const [localEffort, setLocalEffort] = useState<string | undefined>()
     const [active, setActive] = useState(0)

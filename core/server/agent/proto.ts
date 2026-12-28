@@ -1,8 +1,7 @@
 import { writeSync } from "node:fs"
 import type { load } from "../../config"
+import type { Answers, Command, Models, Question } from "../../types"
 
-export type Effort = { current: string, list: { value: string, name: string }[] }
-export type Models = { current: string, list: { value: string, name: string }[], effort?: Effort }
 export type msgOut =
     | { t: "models", models: Models }
     | { t: "ready" }
@@ -28,16 +27,11 @@ export type Usage = Extract<msgOut, { t: "usage" }>
 export const log = (...a: any[]) => { writeSync(2, `[agent ${new Date().toISOString()}] ${a.map(x => typeof x === "string" ? x : JSON.stringify(x)).join(" ")}\n`) }
 
 export type Picture = { at: number, path: string, mimeType: string }   // at: how far into the text it belongs
+// what the page asks for reaches the agent as it is, except a message, whose images are files by then
 export type msgIn =
     | { t: "say", text: string, images?: Picture[], steer?: boolean, id?: string }
-    | { t: "stop" }
-    | { t: "model", value: string }
-    | { t: "effort", value: string }
-    | { t: "perm", id: string, allow: boolean }
-    | { t: "answer", id: string, answers: Answers }
+    | Extract<Command, { t: "stop" | "model" | "effort" | "perm" | "answer" }>
 
-export type Question = { id?: string, question: string, header?: string, options: { label: string, value?: string, description?: string }[], multiSelect?: boolean, required?: boolean, freeform?: boolean }
-export type Answers = Record<string, string | string[]> | null | undefined // decline / cancel
 export type Ask = {
     (o: { t: "ask", name: string, title?: string, input: any }, signal: AbortSignal): Promise<boolean | undefined>
     (o: { t: "askq", title?: string, questions: Question[] }, signal: AbortSignal): Promise<Answers>

@@ -2,7 +2,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import './style.css'
-import type { Layout, Places, Saved } from '../../server/tabs'
+import type { Entry, Layout, PastChat, Places, Saved, Settings, ShellMessage, ShellRequest, TermMessage } from '../../types'
 import { usageBars } from './usage-bars'
 import { coarse } from '../gestures'
 import { touch } from './touch'
@@ -17,8 +17,7 @@ export type Tab = {
     load?(): void   // an agent whose page, and so process, has not been started yet
     revive?(): void // a terminal whose server went away
 }
-const settings: { home: string; mono: string; size: number; sizes: Record<string, number>; sidebar: { width: number; slidedelay: number; slideduration: number } } =
-    await fetch('/shell.json').then(r => r.json())
+const settings: Settings = await fetch('/shell.json').then(r => r.json())
 const views = document.querySelector<HTMLElement>('#views')!, aside = document.querySelector('aside')!, edge = document.querySelector<HTMLElement>('#edge')!, list = aside.querySelector<HTMLElement>('.list')!, menu = document.querySelector('dialog')!
 document.documentElement.style.setProperty('--sidebar-width', `${settings.sidebar.width}px`)
 document.documentElement.style.setProperty('--slide-duration', `${settings.sidebar.slideduration}s`)
@@ -32,7 +31,7 @@ let quitting = false
 // one id per page load, so a reconnecting socket of the same page can take its window back from a dead one
 const pageId = crypto.randomUUID()
 const kind = matchMedia('(pointer: coarse)').matches ? 'phone' : 'desk'
-const tell = (message: object) => { if (events?.readyState === WebSocket.OPEN) events.send(JSON.stringify(message)) }
+const tell = (message: ShellRequest) => { if (events?.readyState === WebSocket.OPEN) events.send(JSON.stringify(message)) }
 const size = (type: Type) => settings.sizes[type] ?? settings.size
 const parent = (path: string) => path.replace(/[\\/][^\\/]*$/, '') || path
 const tilde = (path: string) => path.startsWith(settings.home) ? `~${path.slice(settings.home.length)}` : path
@@ -59,7 +58,7 @@ function makeTerm(tab: Tab) {
     let socket: WebSocket | undefined, pending: ReturnType<typeof setTimeout> | undefined
     let replaying = false, closed = false
     // typing starts before the socket is open, and waits for it
-    const send = (message: object) => {
+    const send = (message: TermMessage) => {
         const ws = socket, text = JSON.stringify(message)
         if (ws?.readyState === WebSocket.OPEN) ws.send(text)
         else if (ws?.readyState === WebSocket.CONNECTING) ws.addEventListener('open', () => ws.send(text))
@@ -278,7 +277,6 @@ window.addEventListener('message', event => {
 const focus = () => { if (!phone) current?.focus() }
 
 // sidebar
-type Entry = { name: string; path: string; isDir: boolean }
 // collapsed sections and agents, by heading or tab id
 const closed = new Set<string>()
 const toggle = (key: string) => { if (!closed.delete(key)) closed.add(key); draw() }
@@ -312,7 +310,7 @@ const roots = () => {
     return out
 }
 const ordered = () => [...tabs.filter(tab => tab.type !== 'agent'), ...roots().flatMap(tab => family(tab))]
-let shown = false, dismissed = false, listing: { up: string | null; entries: Entry[] } | undefined, past: { id: string; title: string; cwd: string; name?: string }[] = []
+let shown = false, dismissed = false, listing: { up: string | null; entries: Entry[] } | undefined, past: PastChat[] = []
 let renaming: Tab | undefined // the sidebar stays open, and is not redrawn, while a name is being typed
 let timer: ReturnType<typeof setTimeout> | undefined
 // zsh does not say where it is, so the server looks. powershell's prompt does
@@ -363,7 +361,7 @@ function save() {
     if (!restored || events.readyState !== WebSocket.OPEN) return
     const layout: Layout = { current: current?.id, folded: [...closed].filter(key => sections.includes(key) || tabs.some(tab => tab.id === key)),
         tabs: tabs.map(({ id, type, path, at, parent, label, name, spec }) => ({ id, type, path, at, parent, label, name, spec })) }
-    const message = JSON.stringify({ save: layout })
+    const message = JSON.stringify({ save: layout } satisfies ShellRequest)
     if (message !== sent) events.send(sent = message)
 }
 // the models at work, else those done and not looked at yet, else all of them
@@ -569,8 +567,8 @@ function connect() {
     url.search = new URLSearchParams({ window: sessionStorage.window ?? '', held: restored ? '1' : '', kind, page: pageId }).toString()
     events = new WebSocket(url)
     events.onmessage = event => {
-        const message = JSON.parse(event.data)
-        if (message.quit) {
+        const message: ShellMessage = JSON.parse(event.data)
+        if ('quit' in message) {
             // the server is quitting: this window goes with it and does not try to come back
             quitting = true
             events.onclose = null
@@ -579,17 +577,17 @@ function connect() {
             phone?.quit()
             return
         }
-        if (message.window) {
+        if ('window' in message) {
             sessionStorage.window = message.window
             places = { ...message.places, ...places }
             if (!restored) return restore(message.layout, message.running)
             // the server is back: tell it what is here, and start new shells where the old ones died
             sent = ''; save()
             for (const tab of tabs) { const revive = tab.revive; tab.revive = undefined; revive?.() }
-        } else if (message.family) {
+        } else if ('family' in message) {
             const trigger = tabs.find(tab => tab.id === message.id)
             if (trigger && message.parent) trigger.parent = message.parent
-            for (const saved of [...(message.above ?? []), ...message.family as Saved[]]) if (!tabs.some(tab => tab.id === saved.id)) add(saved)
+            for (const saved of [...message.above, ...message.family]) if (!tabs.some(tab => tab.id === saved.id)) add(saved)
             if (trigger && trigger === current && trigger.type === 'agent') reveal(trigger)
             if (awaiting?.from === message.id) {
                 const parent = tabs.find(tab => tab.id === awaiting!.parent)
@@ -597,7 +595,7 @@ function connect() {
                 if (!current) pick(parent ?? tabs.at(-1))
             }
             draw()
-        } else if (message.usage) bars.show(message.usage)
+        } else if ('usage' in message) bars.show(message.usage)
         else open(message.type, message.path, message.id, message.background, message.parent, message.name, message.spec)
     }
     events.onclose = () => {
