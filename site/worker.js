@@ -1,5 +1,8 @@
-// osm.boratto.ca: which pc holds each name, and where its quick tunnel is right now. the app itself is static files (build.ts)
+// osm.boratto.ca: which pc holds each name, where its quick tunnel is right now, and the homepage's demo agent (router.js). the app itself is static files (build.ts)
 import { DurableObject } from 'cloudflare:workers'
+import { demo, Spend } from './router.js'
+
+export { Spend }
 
 const TUNNEL = /^https:\/\/[a-z0-9]+(-[a-z0-9]+)+\.trycloudflare\.com$/
 const ITERATIONS = 100_000 // the most Workers allows
@@ -78,8 +81,11 @@ async function claim(request, names) {
 }
 
 export default {
-    async fetch(request, env) {
+    async fetch(request, env, ctx) {
         const url = new URL(request.url)
+        if (url.pathname === '/demo/quota' || url.pathname === '/demo/agent' && request.method === 'POST') return demo(request, env, ctx)
+        // the page at /demo/agent.html is served as /demo/agent
+        if (url.pathname === '/demo/agent') return env.ASSETS.fetch(request)
         const api = /^\/names\/([a-z0-9]{1,30})$/.exec(url.pathname)?.[1]
         if (api) {
             const names = env.NAMES.getByName(api)

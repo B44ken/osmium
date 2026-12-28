@@ -8,3 +8,4 @@ platform/win/build
 platform/linux/build
 site/public
 .wrangler
+site/.dev.vars

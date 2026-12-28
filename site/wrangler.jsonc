@@ -4,7 +4,10 @@
     "main": "worker.js",
     "compatibility_date": "2026-12-25",
     "routes": [{ "pattern": "osm.boratto.ca", "custom_domain": true }],
-    "assets": { "directory": "public", "binding": "ASSETS" },
-    "durable_objects": { "bindings": [{ "name": "NAMES", "class_name": "Name" }] },
-    "exports": { "Name": { "type": "durable-object", "storage": "sqlite" } }
+    "assets": { "directory": "public", "binding": "ASSETS", "run_worker_first": ["/demo/agent", "/demo/quota"] },
+    "durable_objects": { "bindings": [{ "name": "NAMES", "class_name": "Name" }, { "name": "SPEND", "class_name": "Spend" }] },
+    "exports": {
+        "Name": { "type": "durable-object", "storage": "sqlite" },
+        "Spend": { "type": "durable-object", "storage": "sqlite" }
+    }
 }
