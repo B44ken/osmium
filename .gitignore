@@ -4,5 +4,6 @@ log.txt
 node_modules
 .tools
 platform/win/build
+platform/linux/build
 site/public
 .wrangler

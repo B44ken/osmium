@@ -29,6 +29,13 @@ export function preventSleep(options: { platform?: string; set?: (flags: number)
         proc.unref()
         return () => proc.kill()
     }
+    if (platform === 'linux') {
+        if (!Bun.which('systemd-inhibit')) return () => {}
+        // logind holds sleep off for as long as tail watches this server
+        const proc = Bun.spawn(['systemd-inhibit', '--what=idle:sleep', '--who=osmium', '--why=remote is on', 'tail', `--pid=${process.pid}`, '-f', '/dev/null'], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
+        proc.unref()
+        return () => proc.kill()
+    }
     if (platform !== 'win32') return () => {}
     const set = options.set ?? setThreadExecutionState
     let active = true

@@ -6,6 +6,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { load } from '../config'
 import { controlAddress } from './daemon'
+import { openLinux, systemd } from './linux'
 
 const port = () => Number(process.env.OSM_PORT) || 7222
 const base = () => `http://127.0.0.1:${port()}`
@@ -79,6 +80,7 @@ export type ConnectWindow = { exited: Promise<unknown> }
 
 function openWindow(address?: string, keep = false): ConnectWindow | undefined {
     const { open, width, height } = load().window
+    if (process.platform === 'linux') return openLinux(address ?? `http://localhost:${port()}/`, address, keep)
     if (process.platform === 'darwin') {
         const app = join(homedir(), 'Applications/Osmium.app')
         if (open !== 'browser' && !existsSync(app)) execFileSync('sh', [join(root, 'platform/mac/mkapp')], { stdio: 'inherit' })
@@ -172,7 +174,7 @@ export async function connect(target: string, { port = 7222, open, ssh = ['ssh']
     }
 }
 
-// start at login: HKCU\...\Run holds one string naming the app, launchd a file saying what to run
+// start at login: HKCU\...\Run holds one string naming the app, launchd and systemd a file saying what to run
 export type Registry = { get(name: string): string | undefined; set(name: string, value: string): void; remove(name: string): void }
 const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
 const windowsRegistry: Registry = {
@@ -213,8 +215,8 @@ const runBuild = (script: string) => {
     })
 }
 
-export function always(mode?: string, registry: Registry = process.platform === 'win32' ? windowsRegistry : launchd, exe = join(root, 'platform/win/build/Osmium.exe'), build: (script: string) => void = runBuild): boolean {
-    if (mode === 'on' && registry === launchd) { registry.set('Osmium', ''); return true }
+export function always(mode?: string, registry: Registry = process.platform === 'win32' ? windowsRegistry : process.platform === 'linux' ? systemd : launchd, exe = join(root, 'platform/win/build/Osmium.exe'), build: (script: string) => void = runBuild): boolean {
+    if (mode === 'on' && (registry === launchd || registry === systemd)) { registry.set('Osmium', ''); return true }
     if (mode === 'on') {
         const win = dirname(exe)
         const source = join(win, '..', 'Osmium.cs'), script = join(win, '..', 'build.ps1')
@@ -231,9 +233,10 @@ export function always(mode?: string, registry: Registry = process.platform === 
 // rebuild a changed native window in the background; it replaces itself from the next open
 function rebuild() {
     if (process.env.OSM_PORT) return   // a second server is not the installed app's
-    const mac = join(root, 'platform/mac'), win = join(root, 'platform/win')
+    const mac = join(root, 'platform/mac'), win = join(root, 'platform/win'), linux = join(root, 'platform/linux')
     const [sources, built, build] = process.platform === 'darwin'
         ? [['main.swift', 'window.swift', 'mkapp'].map(file => join(mac, file)), join(homedir(), 'Applications/Osmium.app/Contents/MacOS/Osmium'), ['sh', join(mac, 'mkapp')]]
+        : process.platform === 'linux' ? [['osmium.c', 'build.sh'].map(file => join(linux, file)), join(linux, 'build/osmium'), ['sh', join(linux, 'build.sh')]]
         : [['Osmium.cs', 'build.ps1'].map(file => join(win, file)), join(win, 'build/Osmium.exe'), ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(win, 'build.ps1')]]
     if (Math.max(...sources.map(mtime)) <= mtime(built)) return
     try {

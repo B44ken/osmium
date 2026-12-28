@@ -1,6 +1,6 @@
 # osmium
 
-osmium is a nice minimalist shell & editor & stuff. agents use your subscription (claude, codex or opencode) through acp. currently, it supports mac and windows.
+osmium is a nice minimalist shell & editor & stuff. agents use your subscription (claude, codex or opencode) through acp. currently, it supports mac, windows and linux.
 
 https://github.com/user-attachments/assets/45b2af43-8a52-429a-8e30-2b74f2397556
 
@@ -16,7 +16,7 @@ you need macos 26 or newer, apple's command line tools (`xcode-select --install`
 
 the code goes to `~/.local/share/osmium`; set `OSM_DIR` to put it somewhere else. run the same command again to update.
 
-windows and linux are coming soon.
+installing this way on windows and linux is coming soon.
 
 ## use it
 **non-obivous shortcuts**
@@ -39,7 +39,7 @@ finder's **open with → osmium** opens files in editor tabs.
 
 **closing and quitting**
 
-quitting stops everything and keeps the tabs for next time, and the next open runs the newest code. `cmd+q` on mac, and `alt+f4` or the window's x on windows, quit too; `cmd+w` only hides the window. with remote on, quitting still closes the windows and ends agents and terminals, but the server starts again with no window, so your phone can still reach your pc. a reload, a lost connection or closing osmium on your phone stops nothing. closing a tab stops what is in it.
+quitting stops everything and keeps the tabs for next time, and the next open runs the newest code. `cmd+q` on mac, and `alt+f4` or the window's x on windows and linux, quit too; `cmd+w` only hides the window. with remote on, quitting still closes the windows and ends agents and terminals, but the server starts again with no window, so your phone can still reach your pc. a reload, a lost connection or closing osmium on your phone stops nothing. closing a tab stops what is in it.
 
 **from the terminal**
 

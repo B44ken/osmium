@@ -1,5 +1,5 @@
 // the whole app as one page on one local port: terminals, editors, web pages and agents.
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, readlinkSync, realpathSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
@@ -206,8 +206,11 @@ const extend: Extend = async (request, url, server) => {
         case '/cwd': {
             const pid = terminals.get(at('id') ?? '')?.proc?.pid
             if (windows || !pid) return Response.json(null)
-            const found = await new Response(Bun.spawn(['lsof', '-a', '-d', 'cwd', '-p', String(pid), '-Fn'], { stdout: 'pipe', stderr: 'ignore' }).stdout).text()
-            const dir = /^n(.+)/m.exec(found)?.[1], known = at('dir') ?? ''
+            // linux says in /proc, and may not have lsof
+            const found = process.platform === 'linux' ? undefined : await new Response(Bun.spawn(['lsof', '-a', '-d', 'cwd', '-p', String(pid), '-Fn'], { stdout: 'pipe', stderr: 'ignore' }).stdout).text()
+            let dir = found && /^n(.+)/m.exec(found)?.[1]
+            if (found === undefined) try { dir = readlinkSync(`/proc/${pid}/cwd`) } catch {}
+            const known = at('dir') ?? ''
             // the system resolves links; a tab still in the folder it knows keeps its own name for it, as its chats do
             return Response.json(!dir || (existsSync(known) && realpathSync(known) === dir) ? null : dir)
         }

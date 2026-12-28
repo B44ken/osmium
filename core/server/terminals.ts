@@ -62,8 +62,8 @@ const startTerm = (id: string, cwd: string, cols: number, rows: number) => {
         term.proc = Bun.spawn(shell, {
             // a folder can be deleted while its tab is kept
             cwd: statSync(cwd, { throwIfNoEntry: false })?.isDirectory() ? cwd : homedir(),
-            // an app started from finder has no LANG
-            env: { ...(windows ? {} : { LANG: 'en_US.UTF-8' }), ...process.env, OSM: '1', TERM: 'xterm-256color', COLORTERM: 'truecolor', [pathKey]: process.env[pathKey] + delimiter + root },
+            // an app started from finder has no LANG. not every linux has made en_US
+            env: { ...(windows ? {} : { LANG: process.platform === 'linux' ? 'C.UTF-8' : 'en_US.UTF-8' }), ...process.env, OSM: '1', TERM: 'xterm-256color', COLORTERM: 'truecolor', [pathKey]: process.env[pathKey] + delimiter + root },
             terminal: { cols, rows, data(_: unknown, bytes: Uint8Array) {
                 if (term.ended) return
                 append(term, bytes)
