@@ -1,67 +1,117 @@
 // the small project in the demo's terminal and editor
 export const files: Record<string, string> = {
-    'feeds.test.ts': `import { expect, test } from 'bun:test'
-import { newest } from './feeds'
-import { parse } from './parse'
+    'feeds.sh': `#!/bin/bash
+# reads every feed in feeds/ and writes index.html, newest post first
+cd "$(dirname "$0")" || exit
 
-const post = (title: string, date?: string) => ({ title, link: '', date })
-const titles = (...posts: ReturnType<typeof post>[]) => newest(posts).map(post => post.title)
-
-test('newest post comes first', () => {
-    expect(titles(post('old', '2025-01-02'), post('new', '2026-03-04'))).toEqual(['new', 'old'])
-})
-
-test('undated posts come last', () => {
-    expect(titles(post('undated'), post('dated', '2025-01-02'))).toEqual(['dated', 'undated'])
-})
-
-test('undated posts keep their order', () => {
-    expect(titles(post('a'), post('b'))).toEqual(['a', 'b'])
-})
-
-test('reads rss and atom', () => {
-    expect(parse('<item><title>a</title></item>')[0]!.title).toBe('a')
-    expect(parse('<entry><title>b</title><link href="/b"/></entry>')[0]!.link).toBe('/b')
-})
-`,
-    'feeds.ts': `// reads every feed in feeds.txt and writes one page, newest first
-import { parse, type Post } from './parse'
-import { page } from './page'
-
-// a post without a date counts as the oldest
-const time = ({ date }: Post) => date ? +new Date(date) : 0
-export const newest = (posts: Post[]) => posts.sort((a, b) => time(b) - time(a))
-
-if (import.meta.main) {
-    const urls = (await Bun.file('feeds.txt').text()).split('\\n').filter(Boolean)
-    const feeds = await Promise.all(urls.map(url => fetch(url).then(r => r.text()).then(parse)))
-    await Bun.write('index.html', page(newest(feeds.flat()).slice(0, 50)))
+# "Tue, 03 Mar 2026 09:00:00 GMT" -> 2026-03-03
+rss_date() {
+    local day month year before months=JanFebMarAprMayJunJulAugSepOctNovDec
+    read -r _ day month year _ <<< "$1"
+    before=\${months%%$month*}
+    printf '%s-%02d-%s\\n' "$year" $((\${#before} / 3 + 1)) "$day"
 }
+
+# <tag>text</tag> -> text
+text() {
+    local rest=\${1#*>}
+    echo "\${rest%<*}"
+}
+
+# one line for each post: date, title and link, with tabs between
+posts() {
+    local line title link date
+    while read -r line; do
+        case $line in
+            '<item>' | '<entry>') title= link= date=0000-00-00 ;;  # undated sorts last
+            '<title>'*) title=$(text "$line") ;;
+            '<link>'*) link=$(text "$line") ;;
+            '<link href='*) link=\${line#*\\"} link=\${link%\\"*} ;;
+            '<pubDate>'*) date=$(rss_date "$(text "$line")") ;;
+            '<updated>'*) date=$(text "$line") date=\${date%T*} ;;
+            '</item>' | '</entry>') printf '%s\\t%s\\t%s\\n' "$date" "$title" "$link" ;;
+        esac
+    done < "$1"
+}
+
+{
+    echo '<!doctype html>'
+    echo '<meta charset=utf-8>'
+    echo '<title>feeds</title>'
+    echo '<ul>'
+    for feed in feeds/*.xml; do
+        posts "$feed"
+    done | sort -r | while IFS=$'\\t' read -r date title link; do
+        echo "<li><a href=\\"$link\\">$title</a>"
+    done
+    echo '</ul>'
+} > index.html
 `,
-    'page.ts': `import type { Post } from './parse'
+    'test.sh': `#!/bin/bash
+# builds the page and checks it
+cd "$(dirname "$0")" || exit
+bash feeds.sh || exit
 
-export const page = (posts: Post[]) => \`<!doctype html>
-<meta charset=utf-8>
-<title>feeds</title>
-<ul>\${posts.map(post => \`<li><a href="\${post.link}">\${post.title}</a>\`).join('\\n')}</ul>\`
-`,
-    'parse.ts': `export type Post = { title: string; link: string; date?: string }
+failed=0
+# check NAME EXPECTED ACTUAL
+check() {
+    if [ "$2" = "$3" ]; then
+        echo "ok    $1"
+    else
+        echo "FAIL  $1: expected '$2', got '$3'"
+        failed=1
+    fi
+}
 
-const tag = (xml: string, name: string) =>
-    new RegExp(\`<\${name}[^>]*>(?:<!\\\\[CDATA\\\\[)?([^<\\\\]]*)\`).exec(xml)?.[1]?.trim()
+titles=$(grep '<li>' index.html | sed 's/<[^>]*>//g')
 
-// rss calls a post an item, atom calls it an entry
-export const parse = (xml: string): Post[] =>
-    [...xml.matchAll(/<(item|entry)[\\s>].*?<\\/\\1>/gs)].map(([post]) => ({
-        title: tag(post, 'title') ?? 'untitled',
-        link: tag(post, 'link') || /<link[^>]*href="([^"]*)/.exec(post)?.[1] || '',
-        date: tag(post, 'pubDate') ?? tag(post, 'updated'),
-    }))
+check 'every post is there' 5 "$(grep -c '<li>' index.html)"
+check 'newest post comes first' 'Frost on the window' "$(echo "$titles" | head -n 1)"
+check 'rss and atom are mixed by date' 'Mending a wool coat' "$(echo "$titles" | sed -n 3p)"
+check 'the undated post comes last' 'Notes on an old kettle' "$(echo "$titles" | tail -n 1)"
+check 'posts keep their links' 1 "$(grep -c 'href="https://lantern.example/frost"' index.html)"
+
+exit $failed
 `,
     'readme.md': `# feeds
 
-reads a few feeds and writes one plain page.
+reads the sample feeds in \`feeds/\` and writes one plain page, \`index.html\`, newest post first. a post without a date comes last.
 
-    bun feeds.ts
+    bash feeds.sh   # write the page
+    bash test.sh    # write it and check it
+
+each tag in a feed sits on a line of its own.
+`,
+    'feeds/kettle.xml': `<rss version="2.0"><channel>
+  <title>the slow kettle</title>
+  <item>
+    <title>Soup for a cold week</title>
+    <link>https://kettle.example/soup</link>
+    <pubDate>Mon, 12 Jan 2026 09:00:00 GMT</pubDate>
+  </item>
+  <item>
+    <title>Notes on an old kettle</title>
+    <link>https://kettle.example/notes</link>
+  </item>
+  <item>
+    <title>A bread that keeps</title>
+    <link>https://kettle.example/bread</link>
+    <pubDate>Fri, 20 Feb 2026 09:00:00 GMT</pubDate>
+  </item>
+</channel></rss>
+`,
+    'feeds/lantern.xml': `<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>lantern notes</title>
+  <entry>
+    <title>Mending a wool coat</title>
+    <link href="https://lantern.example/coat"/>
+    <updated>2026-02-01T18:30:00Z</updated>
+  </entry>
+  <entry>
+    <title>Frost on the window</title>
+    <link href="https://lantern.example/frost"/>
+    <updated>2026-03-04T07:15:00Z</updated>
+  </entry>
+</feed>
 `,
 }

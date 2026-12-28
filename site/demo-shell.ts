@@ -127,7 +127,7 @@ export function terminal(cwd: string, write: (text: string) => void, exit: () =>
 
     const drain = () => { while (queue.length && !running && !closed) press(queue.shift()!) }
 
-    write('a demo terminal in your browser. try ls or cat feeds.ts\r\n')
+    write('a demo terminal in your browser. try ls, cat feeds.sh or bash test.sh\r\n')
     fresh()
     void load().catch(() => {})
 
