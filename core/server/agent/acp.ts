@@ -365,7 +365,13 @@ export const start: Start = async ({ cwd, spec, resume, config, url, kept }, io)
                 sendModels()
             },
             keep: () => ({ opencode: key, session: sessionId, options, takesImages, effort: wanted, calls: [...calls], running: [...running], unprompted }),
-            stop: () => orDied(remote.notify(acp.methods.agent.session.cancel, { sessionId })),
+            async stop() {
+                // opencode ignores this for a turn it began by itself, unless a prompt has joined that turn
+                // ponytail: nothing says when it has. one cancelled within the same few ms is dropped, and that turn runs on
+                const joined = !prompts && unprompted ? say('This turn was stopped.') : undefined
+                if (joined) await Promise.race([joined, new Promise(resolve => setTimeout(resolve, 200))])
+                await Promise.all([joined, orDied(remote.notify(acp.methods.agent.session.cancel, { sessionId }))])
+            },
             close: async () => {
                 clearTimeout(quiet)
                 // ask politely, but never let a stuck agent hold up closing its tab

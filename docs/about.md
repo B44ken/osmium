@@ -621,7 +621,7 @@ the server listens on `http://localhost:7222`, for your own computer only. it st
 | `opt w` | stops what is in that tab |
 | `opt q`, `cmd q`, or closing the window on windows and linux | everything stops: windows, agents and terminals. the tabs are kept |
 | the same with remote on | as above, but the server starts again with no window, so your phone can still reach it |
-| `osm restart` | the server starts again with new code. agents go on working and windows load themselves again, but terminals start over. on windows agents are cut off, and opened again |
+| `osm restart` | the server starts again with new code. agents go on working and windows load themselves again, but terminals start over. where opencode can't be left running, on windows or when it is stuck, agents are cut off, opened again and told to continue |
 | `osm quit` | stops everything, whether remote is on or not |
 
 **always on.** `osm server always on` starts the server at login. it uses a launch agent on a mac, the registry's `Run` key on windows, and a systemd user service on linux. it counts from your next login.
@@ -754,7 +754,7 @@ nearly everything is in `~/.osm`:
 | `programs/` | opencode and language servers that osmium downloaded |
 | `bin/` | cloudflared, if osmium downloaded it |
 | `remote.json` | the password's hash, signed-in devices, the tunnel token, and your name and its key |
-| `log.txt` | what the server and the agents say, for when something is wrong. it holds text of your chats too |
+| `log.txt` | what the server and the agents say, for when something is wrong. lines with `[server` say how each server ended, and which agents the next one took over. it holds text of your chats too |
 | `daemon-*.sock` | how `osm quit` reaches the server. not on windows |
 | `webview/`, `edge/`, `chromium/` | the window's browser data on windows and linux |
 
