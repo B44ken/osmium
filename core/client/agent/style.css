@@ -31,12 +31,12 @@ button.default-action:not(:disabled) { background: var(--accent, AccentColor); }
 .assistant th { background: #ffffff0f; font-weight: 600; }
 .assistant th:not([align]) { text-align: left; }
 .tool { font-size: 0.9em; font-family: var(--mono), monospace; color: #ffffffb3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.error { color: #ff453ab3; }
+.error { color: #dc968fcc; }
 .think { align-self: stretch; white-space: normal; color: #ffffff80; font-style: italic; font-size: 0.9em; cursor: pointer; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .think.open { display: block; white-space: pre-wrap; }
 .tool-call { align-self: stretch; display: flex; flex-direction: column; gap: 4px; }
 .tool.has-output { cursor: pointer; }
-.tool-call.failed .tool { color: #ff453ab3; }
+.tool-call.failed .tool { color: #dc968fcc; }
 .tool-output { margin: 0; max-height: 40vh; overflow: auto; padding: 6px 8px; border-radius: 4px; background: #0000002e; font-family: var(--mono), monospace; font-size: 0.85em; color: #ffffffb3; white-space: pre; }
 .note { align-self: stretch; color: #ffffff80; font-size: 0.9em; }
 .plan.bar { margin: 0 0 6px; padding-left: 28px; font-size: 0.9em; color: #ffffffb3; flex-shrink: 0; max-height: 40%; overflow: auto; }

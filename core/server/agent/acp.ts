@@ -1,13 +1,12 @@
-import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { Readable, Writable } from 'node:stream'
+import { join } from 'node:path'
 import * as acp from '@agentclientprotocol/sdk'
 import { z } from 'zod'
 import type { Effort, Question } from '../../types'
 import { program } from '../programs'
 import type { Backend, Io, Picture, Start } from './proto'
 import { modelFor, specFor } from './specs'
+import { openWire, runFolder, running as alive, type KeptWire } from './wire'
 
 // opencode has no permission modes; its rules come from config instead, which outranks the user's own.
 // denying execute turns code mode off, so mcp tools such as ours are called by name and show as themselves
@@ -101,24 +100,20 @@ type Client = { update(update: acp.SessionUpdate): void; permission(params: acp.
 // one opencode runs every agent, each as a session of its own. its rules are fixed when it starts, so other permissions get another one
 const shared = new Map<string, ReturnType<typeof run>>()
 const closings = new Map<string, Promise<unknown>>()   // a chat opened again at once waits, or its old close would end the new session
-function run(path: string, rules: object, key: string) {
-    // its acp runs a private server of its own, which ends when this closes its input.
+type About = { key: string; path: string; permissions: string; at: string }
+export type KeptOpencode = About & { wire: KeptWire; capabilities?: acp.AgentCapabilities }
+export type KeptAgent = { opencode: string; session: string; options: acp.SessionConfigOption[]; takesImages?: boolean; effort: string; calls: [string, { id: string; name: string }][]; running: string[]; unprompted: boolean }
+function run(about: About, kept?: KeptOpencode) {
+    const { key, path, permissions, at } = about
+    // its acp runs a private server of its own, which ends with it.
     // the opencode that runs here is the user's own or the pinned one, and neither is osmium's to update
-    const env = { OPENCODE_CONFIG_CONTENT: JSON.stringify(rules), OPENCODE_DISABLE_AUTOUPDATE: '1' }
-    const proc = spawn(path, ['acp'], { windowsHide: true, env: { ...process.env, ...env }, stdio: 'pipe', cwd: homedir() })
-    let closing = false, users = 0, tail = ''
+    const env = { ...process.env, OPENCODE_CONFIG_CONTENT: JSON.stringify(opencodeRules[permissions]), OPENCODE_DISABLE_AUTOUPDATE: '1' }
+    const wire = openWire([path, 'acp'], env, at, kept?.wire)
+    let closing = false, users = 0
     const forget = () => { if (shared.get(key) === self) shared.delete(key) }   // the next agent starts another
-    const { promise: died, reject } = Promise.withResolvers<never>()
-    const die = (error: Error) => { forget(); reject(new Error([error.message, tail.trim()].filter(Boolean).join('\n\n'))) }
+    const { promise: died, reject: die } = Promise.withResolvers<never>()
     died.catch(() => {})
-    // keep recent diagnostics without retaining a whole log
-    proc.stderr.setEncoding('utf8').on('data', (text: string) => { process.stderr.write(text); tail = (tail + text).slice(-64 * 1024) })
-    proc.stdin.on('error', () => {})   // a dead opencode is reported by its exit
-    // close follows exit once stderr has drained, so its last words are included
-    const exited = new Promise<void>(resolve => {
-        proc.once('error', error => { die(error); resolve() })
-        proc.once('close', (code, signal) => { if (!closing) die(new Error(`opencode exited (${signal ?? code})`)); resolve() })
-    })
+    const exited = wire.exited.then(reason => { if (!closing) { forget(); die(new Error(`opencode exited (${reason}). ~/.osm/log.txt may say why`)) } })
     const clients = new Map<string, Client>(), early = new Map<string, acp.SessionUpdate[]>()
     const client = (id: unknown) => {
         const found = clients.get(String(id))
@@ -133,17 +128,22 @@ function run(path: string, rules: object, key: string) {
         })
         .onRequest(acp.methods.client.session.requestPermission, ({ params, signal }) => client(params.sessionId).permission(params, signal))
         .onRequest(acp.methods.client.elicitation.create, ({ params, signal }) => client('sessionId' in params && params.sessionId).elicit(params, signal))
-        .connect(acp.ndJsonStream(Writable.toWeb(proc.stdin), Readable.toWeb(proc.stdout) as unknown as ReadableStream<Uint8Array>))
-    // the pipe can close before the exit is known. one with no exit to follow is reported anyway
-    void connection.closed.then(() => { if (!closing) setTimeout(() => { die(new Error('opencode closed its connection')); proc.kill() }, 3000) })
-    const ready = Promise.race([died, connection.agent.request(acp.methods.agent.initialize, {
+        .connect(wire.stream)
+    if (!kept) wire.begin()
+    const ready = kept ? Promise.resolve({ agentCapabilities: kept.capabilities }) : Promise.race([died, connection.agent.request(acp.methods.agent.initialize, {
         protocolVersion: acp.PROTOCOL_VERSION, clientInfo: { name: 'osmium', version: '0.1' },
         clientCapabilities: { elicitation: { form: {} }, session: { compaction: {} } },
     })])
-    ready.catch(() => {})
+    let capabilities = kept?.capabilities
+    ready.then(reply => { capabilities = reply.agentCapabilities }, () => {})
     let starting = 0
     const self = {
-        connection, died, exited, ready,
+        connection, died, exited, ready, turns: wire.turns, begin: wire.begin, used: () => users > 0,
+        async keep(): Promise<KeptOpencode | undefined> {
+            closing = true   // its line going quiet is not its end
+            const kept = await wire.keep()
+            return kept && { ...about, wire: kept, capabilities }
+        },
         join() { users++; starting++ },
         // what a session said before now is told first
         listen(id: string, found: Client) { clients.set(id, found); for (const update of early.get(id) ?? []) found.update(update); early.delete(id) },
@@ -154,34 +154,42 @@ function run(path: string, rules: object, key: string) {
             if (--users) return
             closing = true
             forget()
-            proc.stdin.end()
-            // opencode ignores a polite kill while it sets itself up on its first run, which takes half a minute
-            const ask = setTimeout(() => proc.kill(), 3000), force = setTimeout(() => proc.kill('SIGKILL'), 4000) // under a quit's 8s
-            await exited
-            clearTimeout(ask)
-            clearTimeout(force)
+            await wire.end()
             connection.close()
         },
     }
     return self
 }
 
-export const start: Start = async ({ cwd, spec, resume, config, url }, io) => {
-    const rules = opencodeRules[config.permissions]
-    if (!rules) throw new Error('agent.permissions must be auto, ask, or bypass')
-    if (!existsSync(cwd)) throw new Error(`no such directory: ${cwd}`)
-    if (resume) await closings.get(resume)
-    const path = await program('opencode', text => io.chat({ t: 'note', id: 'download', text })), key = `${config.permissions} ${path}`
-    if (!shared.has(key)) shared.set(key, run(path, rules, key))
+// a server that restarts leaves opencode running for the next one, which gets these
+export const keepAll = async () => (await Promise.all([...shared.values()].map(opencode => opencode.keep()))).filter(kept => !!kept)
+export function adoptAll(kept: KeptOpencode[]) {
+    for (const one of kept) if (alive(one.wire)) shared.set(one.key, run(one, one))
+    return (key: string) => shared.has(key)
+}
+// only once every agent listens again, so none misses what was said meanwhile
+export const beginAll = () => { for (const opencode of [...shared.values()]) if (opencode.used()) opencode.begin(); else { opencode.join(); void opencode.leave() } }
+
+export const start: Start = async ({ cwd, spec, resume, config, url, kept }, io) => {
+    if (!opencodeRules[config.permissions]) throw new Error('agent.permissions must be auto, ask, or bypass')
+    if (!kept && !existsSync(cwd)) throw new Error(`no such directory: ${cwd}`)
+    if (resume && !kept) await closings.get(resume)
+    let key = kept?.opencode ?? ''
+    if (!kept) {
+        const path = await program('opencode', text => io.chat({ t: 'note', id: 'download', text })), permissions = config.permissions
+        key = `${permissions} ${path}`
+        // the port lets the next server find it. the rest is new each time, as an old one may still be closing
+        if (!shared.has(key)) shared.set(key, run({ key, path, permissions, at: join(runFolder, `opencode-${url ? new URL(url).port : process.pid}-${crypto.randomUUID().slice(0, 8)}`) }))
+    }
     const opencode = shared.get(key)!, { connection, died, exited } = opencode
     opencode.join()
     let prompts = 0
-    let unprompted = false   // a turn opencode began by itself
-    const calls = new Map<string, { id: string, name: string }>(), tool = toolEvents(calls)
+    let unprompted = kept?.unprompted ?? false   // a turn opencode began by itself
+    const calls = new Map<string, { id: string, name: string }>(kept?.calls), tool = toolEvents(calls)
     // opencode wakes a session by itself too, when a background job finishes, and nothing marks that turn's end
     // ponytail: ten quiet seconds with no tool running count as the end; use a real one once its acp sends it
     let quiet: ReturnType<typeof setTimeout> | undefined
-    const running = new Set<string>()
+    const running = new Set<string>(kept?.running)
     const settle = () => {
         clearTimeout(quiet)
         if (!unprompted || prompts || running.size) return
@@ -244,13 +252,13 @@ export const start: Start = async ({ cwd, spec, resume, config, url }, io) => {
         if (!connection.signal.aborted) throw error
         return died
     })
-    let sessionId = '', takesImages: boolean | undefined, wanted = config.effort
+    let sessionId = '', takesImages: boolean | undefined, wanted = kept?.effort ?? config.effort
     const steerFailed = (error: unknown) => Object.assign(new Error(error instanceof Error ? error.message : String(error)), { steer: true })
-    const once = async (params: acp.PromptRequest) => {
+    const turn = async (request: Promise<acp.PromptResponse>) => {
         prompts++; unprompted = false
         clearTimeout(quiet)
         // cleared before end goes out: its handler sends the next queued message, which must be a prompt and not a steer
-        const result = await orDied(remote.request(acp.methods.agent.session.prompt, params)).finally(() => { prompts-- })
+        const result = await orDied(request).finally(() => { prompts-- })
         running.clear()   // updates of a child still at work stop here, so its calls never report an end
         io.chat({ t: 'end', error: result.stopReason !== 'end_turn' && result.stopReason !== 'cancelled', message: result.stopReason })
     }
@@ -266,21 +274,30 @@ export const start: Start = async ({ cwd, spec, resume, config, url }, io) => {
             if (result.outcome === 'promptRequired') throw steerFailed(new Error('the turn had ended'))
             throw steerFailed(new Error('could not deliver the answer'))
         }
-        return once(params)
+        return turn(remote.request(acp.methods.agent.session.prompt, params))
     }
     const setup = async (): Promise<Backend> => {
-        const { agentCapabilities } = await opencode.ready
-        takesImages = agentCapabilities?.promptCapabilities?.image
-        const params: acp.NewSessionRequest = { cwd, mcpServers: url && agentCapabilities?.mcpCapabilities?.http
-            ? [{ type: 'http', name: 'osmium', url, headers: [] }] : [] }
-        // a session opencode does not have, such as one of the claude or codex adapters', is begun again
-        const old = resume?.startsWith('ses_') ? await orDied(remote.request(acp.methods.agent.session.resume, { ...params, sessionId: resume })).catch(error => {
-            io.log('could not resume', resume, String(error))
-        }) : undefined
-        const session = old ? { ...old, sessionId: resume! } : await remote.request(acp.methods.agent.session.new, params)
-        sessionId = session.sessionId
-        opencode.listen(sessionId, client)
-        let options = session.configOptions ?? []
+        let options: acp.SessionConfigOption[] = [], reopened = true
+        const open = async () => {
+            const { agentCapabilities } = await opencode.ready
+            takesImages = agentCapabilities?.promptCapabilities?.image
+            const params: acp.NewSessionRequest = { cwd, mcpServers: url && agentCapabilities?.mcpCapabilities?.http
+                ? [{ type: 'http', name: 'osmium', url, headers: [] }] : [] }
+            // a session opencode does not have, such as one of the claude or codex adapters', is begun again
+            const old = resume?.startsWith('ses_') ? await orDied(remote.request(acp.methods.agent.session.resume, { ...params, sessionId: resume })).catch(error => {
+                io.log('could not resume', resume, String(error))
+            }) : undefined
+            reopened = !!old
+            const session = old ? { ...old, sessionId: resume! } : await remote.request(acp.methods.agent.session.new, params)
+            sessionId = session.sessionId
+            opencode.listen(sessionId, client)
+            options = session.configOptions ?? []
+        }
+        if (kept) {
+            sessionId = kept.session; options = kept.options; takesImages = kept.takesImages
+            opencode.listen(sessionId, client)
+            for (const ending of opencode.turns(sessionId)) void turn(ending).catch(error => io.chat({ t: 'end', error: true, message: String(error) }))
+        } else await open()
         const set = async (configId: string, value: string) => {
             options = (await remote.request(acp.methods.agent.session.setConfigOption, { sessionId, configId, value })).configOptions
         }
@@ -292,12 +309,12 @@ export const start: Start = async ({ cwd, spec, resume, config, url }, io) => {
             if (found === undefined) throw new Error(`opencode does not offer ${name}. connect its provider with \`osm opencode auth login\`, or pick another model`)
             if (found) await set('model', found)
         }
-        if (spec) await pick(spec).catch(async error => {
+        if (spec && !kept) await pick(spec).catch(async error => {
             if (!resume) throw error
             io.chat({ t: 'note', text: `${error.message}. using the default model` })
             await pick(config.model).catch(() => {})
         })
-        if (choices(options.find(o => o.id === 'mode')).some(o => o.value === 'build')) await set('mode', 'build')
+        if (!kept && choices(options.find(o => o.id === 'mode')).some(o => o.value === 'build')) await set('mode', 'build')
         // each model publishes its own effort ladder, so this is redone whenever the model changes
         const setEffort = async () => {
             const effort = options.find(o => o.category === 'thought_level')
@@ -322,9 +339,11 @@ export const start: Start = async ({ cwd, spec, resume, config, url }, io) => {
             io.chat({ t: 'models', models: { current: specFor(option.currentValue), list, ...(effort && { effort }) } })
         }
         const sendSession = (fresh?: boolean) => io.chat({ t: 'session', id: sessionId, spec: specFor(current() ?? ''), ...(fresh && { fresh }) })
-        await setEffort()
-        sendSession(!!resume && !old)
-        sendModels()
+        if (!kept) {
+            await setEffort()
+            sendSession(!!resume && !reopened)
+            sendModels()
+        }
         return {
             died,
             say,
@@ -341,6 +360,7 @@ export const start: Start = async ({ cwd, spec, resume, config, url }, io) => {
                 wanted = value
                 sendModels()
             },
+            keep: () => ({ opencode: key, session: sessionId, options, takesImages, effort: wanted, calls: [...calls], running: [...running], unprompted }),
             stop: () => orDied(remote.notify(acp.methods.agent.session.cancel, { sessionId })),
             close: async () => {
                 clearTimeout(quiet)

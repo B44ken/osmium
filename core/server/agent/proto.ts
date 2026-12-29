@@ -1,3 +1,4 @@
+import type { KeptAgent } from './acp'
 import { writeSync } from "node:fs"
 import type { load } from "../../config"
 import type { Answers, Command, Models, Question } from "../../types"
@@ -35,5 +36,5 @@ export type Ask = {
 }
 
 export type Io = { chat: (o: msgOut) => void, log: typeof log, ask: Ask }
-export type Backend = { say: (text: string, images?: Picture[], steer?: boolean) => Promise<void>, stop: () => Promise<void>, model: (value: string) => Promise<void>, effort: (value: string) => Promise<void>, close: () => Promise<void>, died: Promise<never> }   // died rejects if the agent goes away by itself
-export type Start = (opts: { cwd: string, spec: string, resume?: string, config: ReturnType<typeof load>["agent"], url?: string }, io: Io) => Promise<Backend>
+export type Backend = { say: (text: string, images?: Picture[], steer?: boolean) => Promise<void>, stop: () => Promise<void>, keep: () => KeptAgent, model: (value: string) => Promise<void>, effort: (value: string) => Promise<void>, close: () => Promise<void>, died: Promise<never> }   // died rejects if the agent goes away by itself
+export type Start = (opts: { cwd: string, spec: string, resume?: string, config: ReturnType<typeof load>["agent"], url?: string, kept?: KeptAgent }, io: Io) => Promise<Backend>

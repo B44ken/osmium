@@ -1,9 +1,13 @@
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
+import { join } from "node:path"
 import { load } from "../../config"
 import type { Settings } from "../../types"
 import { atomicWrite } from "../files"
 import { Chats } from "./chats"
-import { Session } from "./session"
+import { Session, type KeptSession } from "./session"
+import { adoptAll, beginAll, keepAll, type KeptOpencode } from "./acp"
+import { endStale, runFolder } from "./wire"
 import { launch as launchAgent } from "./launch"
 import { actions, nameFor, peers } from "./peers"
 import { tool } from "./tool"
@@ -30,7 +34,7 @@ export function serveAgent({ port, extend, home = homedir(), launch = launchAgen
         await session.close()
     }
     let naming: Promise<unknown> = Promise.resolve()
-    const create = (id: string, cwd: string, spec = '', parent?: string, replace?: Session): Promise<Session> => {
+    const create = (id: string, cwd: string, spec = '', parent?: string, replace?: Session, kept?: KeptSession): Promise<Session> => {
         const existing = sessions.get(id)
         if (existing && (!replace || existing !== owners.get(replace))) return existing
         let stale: Promise<void> | undefined
@@ -43,7 +47,7 @@ export function serveAgent({ port, extend, home = homedir(), launch = launchAgen
             const saved = await chats.stored(id)
             const taken = new Set([...names].filter(([other]) => sessions.has(other)).map(([, name]) => name))
             for (const chat of await chats.agents(Date.now() - 7 * 24 * 60 * 60 * 1000)) taken.add(chat.name!)
-            const name = saved?.name ?? names.get(id) ?? nameFor(id, taken)
+            const name = saved?.name ?? kept?.state.name ?? names.get(id) ?? nameFor(id, taken)
             names.set(id, name)
             const session: Session = new Session(id, cwd, chats, name, loop, parent ?? saved?.parent, next => {
                 const clients = [...session.clients]
@@ -54,7 +58,7 @@ export function serveAgent({ port, extend, home = homedir(), launch = launchAgen
                 }, () => {})
             }, replace?.effort)
             session.spec = spec
-            return session.start(launch, `http://127.0.0.1:${server.port}`)
+            return session.start(launch, `http://127.0.0.1:${server.port}`, kept)
         })
         naming = started.then(() => {}, () => {})
         sessions.set(id, started)
@@ -73,6 +77,33 @@ export function serveAgent({ port, extend, home = homedir(), launch = launchAgen
         closing = true
         await Promise.all([...sessions.values()].map(async session => stopSession(await session, 1012)))
         await server.stop(true)
+    }
+    // a restart: every agent goes on working, and is found again by the next server through this file
+    type Left = { opencodes: KeptOpencode[]; agents: { id: string; cwd: string; spec: string; parent?: string; kept?: KeptSession }[] }
+    const leftAt = join(runFolder, `${port}.json`)
+    const leave = async () => {
+        closing = true
+        const live = (await Promise.allSettled(sessions.values())).flatMap(r => r.status === 'fulfilled' && r.value.status !== 'exited' ? [r.value] : [])
+        for (const session of live) { for (const client of session.clients) client.close(1012, 'server restarting'); session.clients.clear() }
+        const opencodes = await keepAll(), agents: Left['agents'] = []
+        for (const session of live) {
+            const kept = opencodes.length ? await session.keep() : undefined
+            if (!kept) void session.close().catch(() => {})   // it begins again from its chat
+            agents.push({ id: session.id, cwd: session.cwd, spec: session.spec, parent: session.parent, kept })
+        }
+        mkdirSync(runFolder, { recursive: true, mode: 0o700 })
+        writeFileSync(leftAt, JSON.stringify({ opencodes, agents } satisfies Left), { mode: 0o600 })
+        await server.stop(true)
+    }
+    const takeOver = async () => {
+        let left: Left | undefined
+        try { left = JSON.parse(readFileSync(leftAt, 'utf8')) } catch {}
+        rmSync(leftAt, { force: true })   // good for once
+        const found = adoptAll(left?.opencodes ?? []), taken = new Set(left?.opencodes.filter(one => found(one.key)).map(one => one.at))
+        try { for (const name of readdirSync(runFolder)) if (name.startsWith(`opencode-${port}-`) && name.endsWith('.json') && !taken.has(join(runFolder, name.slice(0, -5)))) endStale(join(runFolder, name.slice(0, -5))) } catch {}
+        const opened = (left?.agents ?? []).map(({ id, cwd, spec, parent, kept }) => create(id, cwd, spec, parent, undefined, kept && found(kept.agent.opencode) ? kept : undefined))
+        await Promise.allSettled(opened)
+        beginAll()
     }
     const server = Bun.serve({
         hostname: '127.0.0.1', port,
@@ -142,7 +173,8 @@ export function serveAgent({ port, extend, home = homedir(), launch = launchAgen
             },
         },
     })
-    return { server, chats, sessions, stop }
+    void takeOver()
+    return { server, chats, sessions, stop, leave }
 }
 
 // agents share this process, so one agent's stray error must not take the others down

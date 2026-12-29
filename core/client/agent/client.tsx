@@ -256,7 +256,7 @@ function Surface({ id, cwd, spec = '', active, status }: { id: string; cwd: stri
         return () => resize.disconnect()
     }, [])
 
-    // enter steers a running turn; ctrl/cmd+enter queues for its end
+    // enter interrupts a running turn; ctrl/cmd+enter queues for its end
     function say(queue = false) {
         const text = input.trim(), id = crypto.randomUUID(), attached = images.length ? images : undefined
         if (reading.current || (!text && !attached)) return false
@@ -342,7 +342,7 @@ function Surface({ id, cwd, spec = '', active, status }: { id: string; cwd: stri
             </div>)}
             {problem && <span class="error">{problem}</span>}
         </div>}
-        {/* enter sends or steers; ctrl/cmd+enter queues; shift+enter is a new line. stopping takes a click on an empty box */}
+        {/* enter sends, interrupting a running turn; ctrl/cmd+enter queues; shift+enter is a new line. stopping takes a click on an empty box */}
         <form class="composer" ref={composer} onSubmit={sendOrStop} onMouseDown={event => {
             if (coarse && event.target !== field.current) event.preventDefault()   // a button leaves the keyboard as it is
         }} onKeyDown={event => {

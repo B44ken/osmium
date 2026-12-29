@@ -1,6 +1,7 @@
 import type { ServerWebSocket } from "bun"
 import type { msgIn, msgOut, Picture } from "./proto"
 import type { Agent, Launch } from "./launch"
+import type { KeptAgent } from "./acp"
 import { load } from "../../config"
 import { Chats, toolLine } from "./chats"
 import type { Command, Row, State } from "../../types"
@@ -12,6 +13,8 @@ type Sent = { rows?: Row[], head: string, lastSent: number, timer?: ReturnType<t
 const sameRow = (a?: Row, b?: Row) => !!a && !!b && a.id === b.id && a.kind === b.kind && a.text === b.text && a.output === b.output && a.status === b.status
     && (a.images === b.images || (!!a.images && !!b.images && a.images.length === b.images.length && a.images.every((image, i) => image === b.images![i])))
 const copyRows = (rows: Row[]) => rows.map(row => ({ ...row, ...(row.images ? { images: [...row.images] } : {}) }))
+// a running agent as one server leaves it for the next. its rows are in its chat, all but the ids their page and tools know them by
+export type KeptSession = { state: Omit<State, 'rows'>; ids: string[]; session: string; spec: string; title: string; messageId?: string; ended: boolean; stopping: boolean; primed: boolean; handover: boolean; agent: KeptAgent }
 export class Session {
     state: State
     session = ''
@@ -44,7 +47,7 @@ export class Session {
         this.effort = effort
     }
 
-    async start(launch: Launch, url = '') {
+    async start(launch: Launch, url = '', kept?: KeptSession) {
         this.url = url
         const stored = await this.chats.load(this.id, this.cwd)
         if (stored) {
@@ -56,9 +59,15 @@ export class Session {
             if (stored.effort) this.effort = stored.effort
             this.handover = !!stored.handover
         }
+        if (kept) {
+            const { state, ids, agent, ...own } = kept, rows = this.state.rows
+            Object.assign(this, own)
+            // what it was asking comes again, with a new id
+            this.state = { ...state, rows: rows.map((row, i) => ({ ...row, id: ids[i] ?? row.id })), ask: null, askq: null }
+        }
         this.state.spec = this.spec
         const config = load().agent
-        this.agent = launch({ cwd: this.cwd, resume: this.session, spec: this.spec, url: this.url ? `${this.url}/mcp` : undefined, config: { ...config, effort: this.effort ?? config.effort } }, event => this.handle(event))
+        this.agent = launch({ cwd: this.cwd, resume: this.session, spec: this.spec, url: this.url ? `${this.url}/mcp` : undefined, config: { ...config, effort: this.effort ?? config.effort }, kept: kept?.agent }, event => this.handle(event))
         void this.agent.exited.then(reason => {
             const cut = this.ready && this.state.buttonState !== 'send'   // no end comes for a turn cut off like this
             this.state.buttonState = 'send'
@@ -162,11 +171,7 @@ export class Session {
             client.data.viewing = command.active
             if (command.active) this.state.unseen = false
         } else if (command.t === 'say' && this.ready && this.status === 'working' && !command.queue && !command.text.startsWith('/')) {
-            // steering joins the running turn: a normal user row at once, and older queued messages keep waiting
-            const id = crypto.randomUUID()
-            this.row('user', command.text, id, images)
-            this.steering.set(id, { id, from: '', text: command.text, images })
-            this.send(this.say(command.text, this.pictures(images, command.text.length), true, id))
+            this.interrupt('', command.text, images)
         } else if (command.t === 'say' && (command.queue || command.text.startsWith('/') || this.status !== 'idle' || this.state.queued.some(message => !message.from))) {
             // behind a running reply or an earlier message of theirs. one for an agent that has exited is kept for reopening
             this.enqueue('', command.text, images)
@@ -287,7 +292,7 @@ export class Session {
 
     get status() { return !this.agent.alive ? 'exited' : this.state.buttonState === 'send' ? 'idle' : 'working' }
 
-    // a message from another agent joins the running turn, as the person's do. queue waits for that turn to end, and interrupt ends it now
+    // a message from another agent joins the running turn, where the person's own ends it. queue waits for that turn to end, and interrupt ends it now
     receive(from: string, text: string, when?: 'queue' | 'interrupt') {
         const working = this.ready && this.status === 'working'   // checked first: delivering starts a turn
         this.state.loop = this.wait > 0
@@ -302,16 +307,20 @@ export class Session {
             this.publish()
             return 'delivered'
         }
-        const message = this.enqueue(from, text, undefined, when === 'interrupt')
-        if (working && when === 'interrupt') {
-            this.stopping = true
-            this.state.ask = this.state.askq = null   // stopping cancels whatever the turn was waiting on
-            this.send({ t: 'stop' })
-        }
+        const message = working && when === 'interrupt' ? this.interrupt(from, text) : this.enqueue(from, text, undefined, when === 'interrupt')
         this.deliver()
         this.rest()
         this.publish()
         return this.state.queued.includes(message) ? 'queued until it is ready' : 'delivered'
+    }
+
+    // ends the running turn, whatever it is waiting on, and starts the next with this
+    private interrupt(from: string, text: string, images?: string[]) {
+        const message = this.enqueue(from, text, images, !this.stopping)   // a second one goes behind the first
+        if (!this.stopping) this.send({ t: 'stop' })
+        this.stopping = true
+        this.state.ask = this.state.askq = null
+        return message
     }
 
     private enqueue(from: string, text: string, images?: string[], first = false) {
@@ -398,6 +407,18 @@ export class Session {
         const saved = { id: this.id, cwd: this.cwd, name: this.name, parent: this.parent, session: this.session, spec: this.spec, effort: this.effort, title: this.title, renamed: this.state.title, loop: this.state.loop, rows: structuredClone(this.state.rows), queued: structuredClone(this.state.queued), handover: this.handover || undefined }
         // one failed save must not stop the later ones
         this.saving = this.saving.then(() => this.chats.save(saved)).catch(error => console.error('could not save chat', this.id, error))
+    }
+
+    // leaves the agent running. undefined when it is not far enough to be left
+    async keep(): Promise<KeptSession | undefined> {
+        const agent = this.ready ? this.agent.keep?.() : undefined
+        if (!agent) return
+        this.closing = true
+        clearTimeout(this.timer)
+        this.save()
+        await this.saving
+        const { rows, ...state } = this.state, { session, spec, title, messageId, ended, stopping, primed, handover } = this
+        return { state, ids: rows.map(row => row.id), session, spec, title, messageId, ended, stopping, primed, handover, agent }
     }
 
     async close() {

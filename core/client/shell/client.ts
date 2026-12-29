@@ -382,7 +382,15 @@ function reorder(tab: Tab, to: Tab) {
     tabs = tabs.filter(other => other !== tab)
     tabs.splice(at, 0, tab)
     tabs.forEach((other, i) => { other.at = times[i]! })
+    const rows = () => [...list.querySelectorAll<HTMLElement>('[data-tab]')], was = new Map(rows().map(row => [row.dataset.tab, row.getBoundingClientRect().top]))
     draw()
+    for (const row of rows()) {
+        const by = (was.get(row.dataset.tab) ?? NaN) - row.getBoundingClientRect().top
+        if (!by) continue
+        // one sliding past under the mouse would swap them back
+        row.style.pointerEvents = 'none'
+        row.animate({ transform: [`translateY(${by}px)`, 'none'] }, { duration: 40, easing: 'ease-out' }).onfinish = () => { row.style.pointerEvents = '' }
+    }
 }
 window.addEventListener('mouseup', event => {
     if (!dragged) return
@@ -600,6 +608,7 @@ function restore({ folded, tabs: kept, current: at }: Layout, running: string[])
     setTimeout(() => { if (!tabs.length) open('term', settings.home) }, 150)
 }
 
+let renew = false
 // the window's id survives a reload, and goes with the window
 function connect() {
     events = dial('/events', { window: sessionStorage.window ?? '', held: restored ? '1' : '', kind, page: pageId })
@@ -616,7 +625,12 @@ function connect() {
             phone?.quit()
             return
         }
+        if ('restart' in message) { renew = true; return }
         if ('window' in message) {
+            // new code came with the new server. text not saved in an editor is worth more than that
+            const unsaved = () => tabs.some(tab => tab.type === 'edit' && (tab.el.querySelector('iframe')?.contentWindow as any)?.osmUnsaved?.())
+            if (renew && !unsaved()) { location.reload(); return }
+            renew = false
             sessionStorage.window = message.window
             places = { ...message.places, ...places }
             if (!restored) return restore(message.layout, message.running)

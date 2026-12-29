@@ -13,6 +13,7 @@ declare global {
     interface Window {
         FONT: { mono: string; sans: string; size: number }
         osmFont: (size: number) => void
+        osmUnsaved: () => boolean
     }
 }
 
@@ -137,6 +138,7 @@ const take = async (response: Response) => {
 }
 // a file saved elsewhere shows here too, unless there is something unsaved to lose
 const changed = () => !view.state.doc.eq(clean)
+window.osmUnsaved = changed
 const shown = () => !document.hidden && !window.frameElement?.closest('[inert]')
 const follow = async () => {
     if (!shown() || changed()) return

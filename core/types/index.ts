@@ -57,6 +57,7 @@ export type ShellRequest =
 export type ShellMessage =
     | { window: string; layout: Layout; places: Places; running: string[] }
     | { quit: true }
+    | { restart: true }
     | { usage: UsageValues }   // always all of them
     | { family: Saved[]; above: Saved[]; parent?: string; id: string }
     // a tab to open

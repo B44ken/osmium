@@ -190,6 +190,15 @@ export function stopSupervisor(at = Number(process.env.OSM_PORT) || 7222, home =
     })
 }
 
+export async function restart() {
+    const { state, started } = await health()
+    if (state !== 'up') return start()
+    const response = await fetch(`${base()}/restart`, { method: 'POST' })
+    if (!response.ok) throw new Error('the osmium that runs is too old to restart like this. use osm quit')
+    for (let i = 0; i < 300; i++) { await Bun.sleep(100); const now = await health(); if (now.state === 'up' && now.started !== started) return }
+    throw new Error(`osmium did not come back; see ${log}`)
+}
+
 export async function stop() {
     if (await up()) return void await fetch(`${base()}/quit?stop`, { method: 'POST' })
     // no server to tell (it is between crashes or relaunching): tell its supervisor through the control pipe to end

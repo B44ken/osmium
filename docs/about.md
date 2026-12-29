@@ -199,7 +199,7 @@ without those, or before you allow the sandbox on ubuntu, osmium opens in a brow
 
 **update:** `git pull && bun install --frozen-lockfile`, then quit and reopen osmium. the window is rebuilt by itself when its source has changed.
 
-a change in `core/` is picked up the next time you quit and open osmium. to make a release archive, run `bun platform/build.ts`, which leaves it in `dist/`. it makes one for `darwin-arm64`; name `linux-x64` or `linux-arm64` for those, which need docker to build the window. `darwin-x64` and `windows-x64` are accepted too, but nobody has tried them, and the windows one has no window in it.
+a change in `core/` is picked up by `osm restart`. to make a release archive, run `bun platform/build.ts`, which leaves it in `dist/`. it makes one for `darwin-arm64`; name `linux-x64` or `linux-arm64` for those, which need docker to build the window. `darwin-x64` and `windows-x64` are accepted too, but nobody has tried them, and the windows one has no window in it.
 
 `bun test` runs the tests.
 
@@ -238,7 +238,7 @@ you can keep `opt` held between keys: `opt t t` is a new terminal. letters go by
 
 | keys | does |
 |---|---|
-| `enter` | sends. while the agent works, your message joins the running turn |
+| `enter` | sends. while the agent works, your message interrupts it |
 | `ctrl enter` (or `cmd enter`) | sends when the turn ends |
 | `shift enter` | new line |
 | `tab` | completes a slash command |
@@ -399,7 +399,7 @@ the model can be changed at any time except in the middle of a reply. the chat g
 ### the chat
 
 - **the message box** shows the model, its thinking level and how full its context is.
-- **sending while it works** adds to the running turn. `ctrl enter` holds the message until the turn ends; click `×` on a waiting message to take it back.
+- **sending while it works** interrupts the agent, along with any command it is running, and it goes on from your message. `ctrl enter` holds the message until the turn ends; click `×` on a waiting message to take it back.
 - **stopping:** with an empty box, the send button stops the turn. it says `thinking` or `pending` at the time.
 - **pictures:** paste them. png, jpeg, gif and webp go as they are, others become png. a model that can't see pictures says so.
 - **slash commands:** type `/` for what opencode offers, and `tab` to complete the first.
@@ -453,7 +453,7 @@ every agent has a short name, such as luna or otto, shown in the sidebar. ask on
 
 the ones it starts appear under it in the sidebar, without taking you away from your tab. they can run on any model, start agents of their own, and tell the one that started them when they finish.
 
-a message to a working agent joins its running turn once the current tool call is done, like one you type yourself, so nothing is cut off. with `when` set to `queue` it waits until the turn ends, and with `interrupt` it cancels the turn. a message to a stopped agent starts it again.
+a message to a working agent joins its running turn once the current tool call is done, so nothing is cut off. only what you type yourself interrupts. with `when` set to `queue` it waits until the turn ends, and with `interrupt` it cancels the turn. a message to a stopped agent starts it again.
 
 osmium puts a short note before the first message an agent process gets. it says what the agent is called, how to reach the others, how to show a picture and how to end its loop. it also suggests how to share work out: the big thread stays free, and hard, medium and simple work go to `claude/opus`, `claude/sonnet` and `opencode/deepseek-v4.1-flash`. you don't see the note in the chat. it is part of the code, not a setting.
 
@@ -534,6 +534,7 @@ a change to the list shows within half a minute, or at once after a reload.
 | `osm edit PATH...` | each file in an editor tab. with no path, `untitled.txt` |
 | `osm web URL\|PATH` | a web page, a local html file, or a 3d model. with nothing, an empty tab |
 | `osm agent` | an agent in this folder |
+| `osm restart` | restarts the server without stopping your agents. see [closing and quitting](#the-server-closing-and-quitting) |
 | `osm quit` | stops everything, remote access too |
 | `osm server always` | says whether the server starts at login |
 | `osm server always on` | starts it at login from now on |
@@ -611,13 +612,14 @@ the server listens on `http://localhost:7222`, for your own computer only. it st
 | `opt w` | stops what is in that tab |
 | `opt q`, `cmd q`, or closing the window on windows and linux | everything stops: windows, agents and terminals. the tabs are kept |
 | the same with remote on | as above, but the server starts again with no window, so your phone can still reach it |
+| `osm restart` | the server starts again with new code. agents go on working and windows load themselves again, but terminals start over. on windows agents are cut off, and opened again |
 | `osm quit` | stops everything, whether remote is on or not |
 
 **always on.** `osm server always on` starts the server at login. it uses a launch agent on a mac, the registry's `Run` key on windows, and a systemd user service on linux. it counts from your next login.
 
 **agents show up.** an agent that starts working without a tab gets one in the window you have open, and in the one on your phone.
 
-**after an update** the server restarts with the new code the next time you open osmium. it waits while there is a window, a terminal or a busy agent, and an agent in a loop counts as busy. quitting is the sure way.
+**after an update** the server restarts with the new code the next time you open osmium. it waits while there is a window, a terminal or a busy agent, and an agent in a loop counts as busy. `osm restart` does it now.
 
 ## the window on each system
 

@@ -48,3 +48,15 @@ test('interrupt cancels the turn, and what follows does not join it', async () =
     session.receive('nova', 'more')
     expect(last().steer).toBe(true)
 })
+
+test('what the person types interrupts, in the order it was typed', async () => {
+    const { session, sent, emit, last } = await working(), client: any = { data: {} }
+    session.command({ t: 'say', text: 'later', queue: true }, client)
+    expect(sent.length).toBe(1)
+    session.command({ t: 'say', text: 'one' }, client)
+    session.command({ t: 'say', text: 'two' }, client)
+    expect(sent.slice(1)).toEqual([{ t: 'stop' }])
+    emit({ t: 'end', error: false })
+    expect(last()).toMatchObject({ t: 'say', text: 'one\n\nlater\n\ntwo' })
+    expect(session.state.rows.filter(row => row.kind === 'user').map(row => row.text)).toEqual(['one', 'later', 'two'])
+})

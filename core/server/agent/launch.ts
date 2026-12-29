@@ -1,14 +1,14 @@
 // runs one agent for the server: pairs its questions with answers and reports when it is gone
 import { load } from '../../config'
 import { log, type Backend, type Io, type msgIn, type msgOut } from './proto'
-import { start } from './acp'
+import { start, type KeptAgent } from './acp'
 
-export type Agent = { readonly alive: boolean; send(message: msgIn): void; close(): Promise<void>; exited: Promise<string> }
-export type Launch = (options: { cwd: string; resume?: string; spec?: string; config?: ReturnType<typeof load>['agent']; url?: string }, emit: (event: msgOut) => void) => Agent
+export type Agent = { readonly alive: boolean; send(message: msgIn): void; close(): Promise<void>; keep?(): KeptAgent | undefined; exited: Promise<string> }
+export type Launch = (options: { cwd: string; resume?: string; spec?: string; config?: ReturnType<typeof load>['agent']; url?: string; kept?: KeptAgent }, emit: (event: msgOut) => void) => Agent
 
 const describe = (error: any) => [String(error?.message ?? error), error?.data && JSON.stringify(error.data)].filter(Boolean).join('\n')
 
-export const launch: Launch = ({ cwd, resume, spec, config = load().agent, url }, emit) => {
+export const launch: Launch = ({ cwd, resume, spec, config = load().agent, url, kept }, emit) => {
     let alive = true, backend: Backend | undefined, askId = 0
     const { promise: exited, resolve: settle } = Promise.withResolvers<string>()
     const pending = new Map<string, (value: any) => void>()
@@ -47,7 +47,7 @@ export const launch: Launch = ({ cwd, resume, spec, config = load().agent, url }
 
     const model = spec || config.model   // resumed chats carry the spec they were created with
     log('boot', { spec: model, cwd, resume: resume || null, effort: config.effort, perms: config.permissions })
-    const started = start({ cwd, spec: model, resume: resume || undefined, config, url }, { chat, log, ask })
+    const started = start({ cwd, spec: model, resume: resume || undefined, config, url, kept }, { chat, log, ask })
     started.then(value => {
         backend = value
         value.died.catch(died)
@@ -69,6 +69,7 @@ export const launch: Launch = ({ cwd, resume, spec, config = load().agent, url }
             if (message.t === 'answer') pending.get(message.id)?.(message.answers)
             if (message.t === 'stop') { cancel(); backend?.stop().catch(fail) }
         },
+        keep: () => alive ? backend?.keep() : undefined,
         async close() {
             if (!alive) return
             cancel()

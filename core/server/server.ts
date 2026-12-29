@@ -52,6 +52,18 @@ const quit = (stop = false) => {
     }), 150)
 }
 
+// new code without the end of anything but terminals: agents go on, and windows load themselves again
+const restart = () => {
+    if (quitting) return
+    quitting = true
+    for (const timer of leaveTimers) clearTimeout(timer)
+    leaveTimers.clear()
+    for (const page of pages) { try { tell(page, { restart: true }) } catch {} }
+    stopAllTerms(1012, 'server restarting')
+    usage.stop()
+    setTimeout(() => void Promise.race([Promise.allSettled([app.leave().catch(error => console.error('could not leave the agents running', error)), remote.stop()]), Bun.sleep(12_000)]).finally(() => process.exit(RELAUNCH)), 150)
+}
+
 // a working agent always gets a background tab in the newest connected window of each kind that does not show it
 const LEAVE = 5000
 const dismissed = new Set<string>()   // tabs the user closed while their agent was still stopping
@@ -253,6 +265,10 @@ const extend: Extend = async (request, url, server) => {
         case '/quit':
             if (!post) break
             quit(url.searchParams.has('stop'))
+            return new Response('bye')
+        case '/restart':
+            if (!post) break
+            restart()
             return new Response('bye')
         case '/edit': case '/edit.json': case '/client.js': case '/file': case '/lsp': return editor.fetch(request, server)
     }
