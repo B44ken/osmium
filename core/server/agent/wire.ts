@@ -45,7 +45,8 @@ function named(command: string[], env: Record<string, string | undefined>, at: s
     const input = openSync(`${at}.in`, 'r+'), output = openSync(`${at}.out`, 'r+'), bytes = Buffer.alloc(1 << 16)
     let holding = false, writes: Promise<void> = Promise.resolve(), stopped: Promise<void> = Promise.resolve()
     const put = (fd: number, data: Uint8Array) => new Promise<void>((resolve, reject) => {
-        const next = (from: number) => write(fd, data, from, data.length - from, null, (error, n) => error ? reject(error) : from + n < data.length ? next(from + n) : resolve())
+        // in small pieces: one write of more than the pipe holds (8k on a mac) never wakes opencode, which then hears nothing again
+        const next = (from: number) => write(fd, data, from, Math.min(4096, data.length - from), null, (error, n) => error ? reject(error) : from + n < data.length ? next(from + n) : resolve())
         next(0)
     })
     // a read waits until something comes. a zero byte, which json never holds, wakes the last one
