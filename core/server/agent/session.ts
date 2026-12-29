@@ -25,6 +25,7 @@ export class Session {
     private messageId?: string
     private ended = false   // text after a finished turn starts its own row
     private queue: msgIn[] = []
+    private stopping = false   // the turn was told to stop but has not ended yet
     private steering = new Map<string, { id: string; from: string; text: string; images?: string[] }>()
     private held?: State['queued'][number]   // shown as sent while the agent starts, but not sent yet
     private closing = false
@@ -57,7 +58,7 @@ export class Session {
         }
         this.state.spec = this.spec
         const config = load().agent
-        this.agent = launch({ cwd: this.cwd, resume: this.session, spec: this.spec, url: this.url ? `${this.url}/mcp/${this.id}` : undefined, config: { ...config, effort: this.effort ?? config.effort } }, event => this.handle(event))
+        this.agent = launch({ cwd: this.cwd, resume: this.session, spec: this.spec, url: this.url ? `${this.url}/mcp` : undefined, config: { ...config, effort: this.effort ?? config.effort } }, event => this.handle(event))
         void this.agent.exited.then(reason => {
             const cut = this.ready && this.state.buttonState !== 'send'   // no end comes for a turn cut off like this
             this.state.buttonState = 'send'
@@ -156,7 +157,7 @@ export class Session {
         }
         // what the person says turns the loop on, and stopping them means stop
         if (command.t === 'say') this.state.loop = this.wait > 0
-        if (command.t === 'stop' || command.t === 'cancel') { this.state.loop = false; this.save() }
+        if (command.t === 'stop' || command.t === 'cancel') { this.stopping = this.ready && this.status === 'working'; this.state.loop = false; this.save() }
         if (command.t === 'viewing') {
             client.data.viewing = command.active
             if (command.active) this.state.unseen = false
@@ -271,6 +272,7 @@ export class Session {
             }
             case 'end': {
                 this.ended = true
+                this.stopping = false
                 this.state.buttonState = 'send'
                 if (![...this.clients].some(c => c.data.viewing)) this.state.unseen = true
                 if (event.error) this.row('error', event.message ?? 'turn failed')
@@ -285,12 +287,24 @@ export class Session {
 
     get status() { return !this.agent.alive ? 'exited' : this.state.buttonState === 'send' ? 'idle' : 'working' }
 
-    // a message from another agent waits for the current turn, then starts one of its own. interrupt ends that turn now
-    receive(from: string, text: string, interrupt = false) {
-        const stop = interrupt && this.ready && this.status === 'working'   // checked first: delivering starts a turn
+    // a message from another agent joins the running turn, as the person's do. queue waits for that turn to end, and interrupt ends it now
+    receive(from: string, text: string, when?: 'queue' | 'interrupt') {
+        const working = this.ready && this.status === 'working'   // checked first: delivering starts a turn
         this.state.loop = this.wait > 0
-        const message = this.enqueue(from, text, undefined, interrupt)
-        if (stop) {
+        // a turn that is stopping would take the message down with it
+        if (working && !when && !this.stopping) {
+            const id = crypto.randomUUID()
+            this.row('peer', `${from}: ${text}`, id)
+            this.steering.set(id, { id, from, text })
+            this.send(this.say(`[message from ${from}]\n${text}`, [], true, id))
+            this.save()
+            this.rest()
+            this.publish()
+            return 'delivered'
+        }
+        const message = this.enqueue(from, text, undefined, when === 'interrupt')
+        if (working && when === 'interrupt') {
+            this.stopping = true
             this.state.ask = this.state.askq = null   // stopping cancels whatever the turn was waiting on
             this.send({ t: 'stop' })
         }

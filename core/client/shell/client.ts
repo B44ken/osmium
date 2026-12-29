@@ -5,7 +5,7 @@ import './style.css'
 import type { Entry, Layout, PastChat, Places, Saved, Settings, ShellMessage, ShellRequest, TermMessage } from '../../types'
 import { coarse } from '../gestures'
 import { touch } from './touch'
-import { ask, dial, pc } from './pc'
+import { agents, ask, dial, pc } from './pc'
 import { usageBars } from './usage-bars'
 
 type Type = Saved['type']
@@ -49,6 +49,14 @@ const theme = {
 // webkit's canvas cannot see fonts the user installed, so xterm would size its cells for times and space the letters out.
 // without this it measures in the page instead, where the real font is
 delete (window as any).OffscreenCanvas
+
+// alt or ctrl with left or right moves by a word. zsh and macos's bash know only the older esc b and esc f for that.
+// a full screen program gets the keys as they are, and so does powershell, which knows them
+const atPrompt = (term: Terminal) => term.buffer.active.type === 'normal' && settings.home.startsWith('/')
+const byWord = (term: Terminal, input: string) => {
+    const [, way] = /^\x1b\[1;[35]([CD])$/.exec(input) ?? []
+    return way && atPrompt(term) ? way === 'D' ? '\x1bb' : '\x1bf' : input
+}
 
 function makeTerm(tab: Tab) {
     const box = document.createElement('div')
@@ -95,7 +103,15 @@ function makeTerm(tab: Tab) {
         }
     }
     connect()
-    term.onData(input => { if (!replaying && !closed) send({ input: phone?.typed(term, input) ?? input }) })
+    term.onData(input => { if (!replaying && !closed) send({ input: byWord(term, phone?.typed(term, input) ?? input) }) })
+    // cmd with left or right goes to the end of the line, which xterm leaves out: ctrl a and ctrl e at a prompt, else home and end
+    term.attachCustomKeyEventHandler(event => {
+        const way = ['ArrowLeft', 'ArrowRight'].indexOf(event.key)
+        if (way < 0 || !event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return true
+        event.preventDefault()
+        if (event.type === 'keydown') term.input(atPrompt(term) ? '\x01\x05'[way]! : `\x1b${term.modes.applicationCursorKeysMode ? 'O' : '['}${'HF'[way]}`)
+        return false
+    })
     term.onResize(({ cols, rows }) => send({ size: [cols, rows] }))
     term.parser.registerOscHandler(9, data => {
         if (!data.startsWith('9;')) return false
@@ -142,7 +158,7 @@ function makeAgent(tab: Tab) {
         tab.load = undefined
         makeFrame(tab, `/agent?${new URLSearchParams({ id: tab.id, cwd: tab.cwd, ...(tab.spec ? { spec: tab.spec } : {}) })}`)
     }
-    tab.close = () => void ask(`/session?${new URLSearchParams({ id: tab.id, cwd: tab.cwd })}`, { method: 'DELETE' })
+    tab.close = () => void agents({ action: 'stop', name: tab.id })
 }
 
 function makeWeb(tab: Tab, address: string) {
@@ -208,7 +224,7 @@ function add({ type, path, id, parent: from, at, label, name, spec }: Saved & { 
 function open(type: Type, path: string, id: string = crypto.randomUUID(), background = false, from?: string, name?: string, spec?: string) {
     const existing = tabs.find(tab => tab.id === id)
     // in the background it is an agent that is running again, which must not take the user from their tab
-    if (existing) { if (!background) return show(existing); existing.load?.(); return draw() }
+    if (existing) { if (!background) return show(existing); existing.load?.(); (existing.el.querySelector('iframe')?.contentWindow as any)?.osmResume?.(); return draw() }
     const place = places[id]
     const tab = add({ type, path, id, name, parent: from ?? place?.parent, at: place?.at ?? Math.max(Date.now(), (tabs.at(-1)?.at ?? 0) + 1), spec })
     if (background && current) { tab.load?.(); draw() } else show(tab)
@@ -344,14 +360,18 @@ async function loadList(dir?: string) {
 // clicked into, the sidebar stays open until a click or a key goes to the tab instead
 let pinned = false
 const leave = () => { if (!pinned) sidebar(false) }
-function sidebar(on: boolean) {
+// a key or the mouse holds on for a moment before it opens, so a quick shortcut neither flashes it nor looks anything up
+let opening: ReturnType<typeof setTimeout> | undefined
+const soon = (then = () => {}) => { opening ??= setTimeout(() => { sidebar(true, 0); then() }, settings.sidebar.slidedelay * 1000) }
+function sidebar(on: boolean, delay = settings.sidebar.slidedelay) {
+    clearTimeout(opening); opening = undefined
     if (on === shown || renaming || (dragged && !on)) return
     shown = on; pinned = false
     aside.classList.toggle('visible', on); aside.inert = !on
     phone?.sidebar(on)
     if (!on) edge.classList.remove('wide')
     clearTimeout(timer)
-    if (on) timer = setTimeout(() => void loadList(), settings.sidebar.slidedelay * 1000)
+    if (on) timer = setTimeout(() => void loadList(), delay * 1000)
 }
 // a tab dragged onto another of its kind takes that one's place
 let dragged: Tab | undefined
@@ -403,7 +423,7 @@ function draw() {
     const section = (name: string, rows: () => HTMLElement[]) => {
         const head = row(name, () => toggle(name), 'heading')
         head.setAttribute('aria-expanded', String(!closed.has(name)))
-        head.append(icon('chevron'))
+        head.append(chevron())
         return [head, ...(closed.has(name) ? [] : rows())]
     }
     const tabRow = (tab: Tab, depth = 0, seen = new Set<string>()): HTMLElement[] => {
@@ -422,7 +442,7 @@ function draw() {
             const fold = document.createElement('span')
             fold.className = 'fold'; fold.title = folded ? 'show the agents it started' : 'hide the agents it started'
             fold.setAttribute('aria-expanded', String(!folded))
-            if (folded) fold.append(icon('branch'), String(family(tab).length - 1)); else fold.append(icon('chevron'))
+            fold.append(chevron(), folded ? String(family(tab).length - 1) : '')
             fold.onclick = event => { event.stopPropagation(); toggle(tab.id) }
             item.append(fold)
         }
@@ -432,7 +452,7 @@ function draw() {
     }
     const items = Object.entries(headings).flatMap(([type, name]) => under(type).length ? section(name, () => under(type).flatMap(tab => tabRow(tab))) : []), files = listing, elsewhere = phone?.elsewhere() ?? [], chats = past.filter(chat => !elsewhere.some(agent => agent.id === chat.id))
     if (elsewhere.length) items.push(...section('running elsewhere', () => elsewhere.map(agent => {
-        const item = row([agent.name, agent.title || tilde(agent.cwd)].filter(Boolean).join(' · '), () => open('agent', agent.cwd, agent.id, false, agent.parent, agent.name))
+        const item = row([agent.name, agent.title || tilde(agent.cwd)].filter(Boolean).join(' · '), () => open('agent', agent.cwd, agent.id, false, agent.parentId, agent.name))
         item.append(mark([agent]) ?? '')
         return item
     })))
@@ -459,7 +479,7 @@ function rename(tab: Tab) {
         const label = input.value.trim()
         if (save && label !== before) {
             tab.label = label
-            if (tab.type === 'agent') void ask(`/agents`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'rename', name: tab.id, text: label }) })
+            if (tab.type === 'agent') void agents({ action: 'rename', name: tab.id, text: label })
         }
         dismissed = false
         document.title = `${titled(current!)} · osmium`
@@ -469,11 +489,10 @@ function rename(tab: Tab) {
     input.onblur = () => finish(true)
 }
 const sections = [...Object.values(headings), 'running elsewhere', 'past chats', 'files']
-const icon = (name: 'chevron' | 'branch') => {
+const chevron = () => {
     const span = document.createElement('span')
-    span.className = `icon ${name}`
-    span.innerHTML = name === 'chevron' ? '<svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg>'
-        : '<svg viewBox="0 0 16 16"><circle cx="4" cy="3" r="1.7"/><circle cx="4" cy="13" r="1.7"/><circle cx="12" cy="10" r="1.7"/><path d="M4 4.7v6.6M4 6c0 3 2 4 6.300 4"/></svg>'
+    span.className = 'icon chevron'
+    span.innerHTML = '<svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg>'
     return span
 }
 
@@ -509,9 +528,10 @@ aside.querySelector<HTMLElement>('.new')!.onclick = showMenu
 // pages from other sites swallow the keyboard, so the left edge opens the sidebar by mouse too
 // while it is open the edge widens to cover the page, since frames also swallow the mouse leaving
 edge.onmousemove = event => {
-    if (!shown && event.clientX <= 12) { sidebar(true); edge.classList.add('wide') }
+    if (!shown && event.clientX <= 12) soon(() => edge.classList.add('wide'))
     else if (shown && event.clientX > aside.getBoundingClientRect().right) leave()
 }
+edge.onmouseleave = event => { if (!shown && !event.altKey) sidebar(false) }
 aside.onmouseleave = event => { if (event.clientX > 12) leave() }
 document.documentElement.onmouseleave = () => { if (edge.classList.contains('wide')) leave() }
 aside.onmousedown = () => { if (!phone) { pinned = true; edge.classList.remove('wide') } }
@@ -542,7 +562,7 @@ function listen(target: Window) {
         if (pinned && !event.altKey && !['Alt', 'Shift', 'Control', 'Meta'].includes(event.key)) sidebar(false)
         // ctrl+alt is altgr, which types characters. webkitgtk does not count alt as held on its own keydown
         if (!event.altKey && event.key !== 'Alt' || event.ctrlKey) return
-        if (event.key === 'Alt') { event.preventDefault(); if (!event.repeat && !dismissed) sidebar(true); return }
+        if (event.key === 'Alt') { event.preventDefault(); if (!event.repeat && !dismissed) soon(); return }
         const action = keys[event.code]
         if (!event.code.startsWith('Bracket')) { dismissed = true; sidebar(false) }
         // the agent page handles this itself when focused; forward it when the shell has focus

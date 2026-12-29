@@ -6,7 +6,7 @@ import type { Client, Session } from './session'
 const pool = ['luna', 'nova', 'iris', 'milo', 'otto', 'juno', 'remy', 'cleo', 'hugo', 'vera', 'finn', 'opal', 'ezra', 'wren', 'theo', 'maya', 'arlo', 'jade', 'enzo', 'ruby', 'kai', 'thea', 'nico', 'lark']
 const week = 7 * 24 * 60 * 60 * 1000
 
-export const ACTIONS = ['list', 'read', 'message', 'start', 'rename', 'end_loop'] as const
+export const ACTIONS = ['list', 'read', 'message', 'start', 'rename', 'end_loop', 'stop'] as const
 export type Action = typeof ACTIONS[number]
 export type Caller = { id?: string; name?: string }
 export type Outcome = { status: number; body: any }
@@ -15,6 +15,10 @@ export type Act = (input: unknown, caller?: Caller) => Promise<Outcome>
 export const actionsHint = `actions: ${ACTIONS.join(', ')}`
 const bad = (error: string): Outcome => ({ status: 400, body: { error: `${error}; ${actionsHint}` } })
 const plain = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+// an agent nobody is watching keeps going; this only says whether it is in the middle of something
+export const busy = (session: Session) => session.status !== 'exited'
+    && (session.status === 'working' || session.state.loop || session.state.queued.length > 0 || !!session.state.ask || !!session.state.askq)
 
 // derived from the chat id, so a reopened chat normally keeps its name
 export function nameFor(id: string, taken: Set<string>) {
@@ -27,7 +31,7 @@ export function nameFor(id: string, taken: Set<string>) {
 
 // goes in front of the first message each agent process gets; the page never shows it
 export const primer = (name: string, url: string, loop = true) => `<osmium>
-You are agent "${name}" in osmium, alongside other agents that may run on other providers. Use osmium's own agent tool to list, read, message, start and rename them: osmium_agent, not a built-in tool of a similar name. Messages wait for the receiver's turn to end unless interrupt is true; messaging a stopped agent reopens it; replies arrive as new messages, so end your turn instead of polling.
+You are agent "${name}" in osmium, alongside other agents that may run on other providers. Use osmium's own agent tool to list, read, message, start, rename and stop them: osmium_agent, not a built-in tool of a similar name. A message joins the receiver's running turn after its current tool call; when: queue waits for that turn to end, when: interrupt cancels it; messaging a stopped agent reopens it; replies arrive as new messages, so end your turn instead of polling.
 Scripts can do the same with curl and JSON: curl -s ${url}/agents -d '{"action":"list"}'
 To show the user a picture (png, jpeg, gif or webp), such as a screenshot, copy it to ~/.osm/chats/images/NAME.png, where NAME is letters, digits, - and _, and write ![what it shows](/images/NAME.png) in your reply.
 If your shell tool takes a description, always give one: a short plain summary of what the command does. The user sees it in place of the command.
@@ -43,7 +47,7 @@ if you are a root-level agent, try not to do much work yourself. i prefer the ro
 
 type Create = (id: string, cwd: string, spec?: string, parent?: string, replace?: Session) => Promise<Session>
 type Spawn = (session: Session, parent?: { id: string }, sender?: { id: string }) => void
-type Deps = { sessions: Map<string, Promise<Session>>; create: Create; chats: Chats; onSpawn?: Spawn }
+type Deps = { sessions: Map<string, Promise<Session>>; create: Create; chats: Chats; stop: (id: string) => Promise<Session | undefined>; onSpawn?: Spawn }
 
 // a rename, or else the title the chat saves from its first message
 const defaultTitle = (rows: { kind: string; text: string }[], queued?: { text: string }[]) => {
@@ -51,13 +55,19 @@ const defaultTitle = (rows: { kind: string; text: string }[], queued?: { text: s
     return first ? Array.from(first.text || '[image]').slice(0, 80).join('') : ''
 }
 
-export function actions({ sessions, create, chats, onSpawn }: Deps): Act {
+export function actions({ sessions, create, chats, stop, onSpawn }: Deps): Act {
     return async (input, caller) => {
         if (!plain(input)) return bad('body: must be a JSON object')
         const action = input.action
         if (typeof action !== 'string') return bad('action: must be a string')
         if (!(ACTIONS as readonly string[]).includes(action)) return bad(`action: unknown action ${JSON.stringify(action)}`)
         if (!caller && input.from !== undefined && typeof input.from !== 'string') return bad('from: must be a string')
+
+        // by id it is a tab being closed, which does not wait for other agents to start
+        if (action === 'stop' && typeof input.name === 'string' && input.name !== caller?.id) {
+            const session = await stop(input.name)
+            if (session) return { status: 200, body: { name: session.name, status: 'stopped' } }
+        }
 
         const all = (await Promise.allSettled(sessions.values())).flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
         const recent = await chats.agents(Date.now() - week)
@@ -85,11 +95,11 @@ export function actions({ sessions, create, chats, onSpawn }: Deps): Act {
         if (action === 'list') {
             const running = await Promise.all(all.map(async session => {
                 const parent = await parentName(session.parent)
-                return { name: session.name, title: runningTitle(session), status: session.status, model: session.spec || 'default model', cwd: session.cwd, loop: session.state.loop, ...(parent ? { parent } : {}) }
+                return { id: session.id, name: session.name, title: runningTitle(session), status: session.status, busy: busy(session), model: session.spec || 'default model', cwd: session.cwd, loop: session.state.loop, ...(parent ? { parent } : {}), ...(session.parent ? { parentId: session.parent } : {}) }
             }))
             const stopped = await Promise.all(stoppedList.slice(0, 20).map(async chat => {
                 const parent = await parentName(chat.parent)
-                return { name: chat.name, title: stoppedTitle(chat), status: 'stopped', model: chat.spec || 'default model', cwd: chat.cwd, loop: !!chat.loop, ...(parent ? { parent } : {}) }
+                return { id: chat.id, name: chat.name, title: stoppedTitle(chat), status: 'stopped', busy: false, model: chat.spec || 'default model', cwd: chat.cwd, loop: !!chat.loop, ...(parent ? { parent } : {}), ...(chat.parent ? { parentId: chat.parent } : {}) }
             }))
             return { status: 200, body: { agents: [...running, ...stopped] } }
         }
@@ -119,12 +129,12 @@ export function actions({ sessions, create, chats, onSpawn }: Deps): Act {
             if (typeof input.text !== 'string') return bad('text: must be a string')
             const text = input.text.trim()
             if (!text) return bad('text: must not be empty')
-            if (input.interrupt !== undefined && typeof input.interrupt !== 'boolean') return bad('interrupt: must be a boolean')
-            const interrupt = input.interrupt === true, name = input.name
+            const { when, name } = input
+            if (when !== undefined && when !== 'queue' && when !== 'interrupt') return bad('when: must be queue or interrupt')
             const { running, stopped } = lookup(name)
             if (!running && !stopped) return unknown(name)
             if (running && running.status !== 'exited') {
-                const result = running.receive(from, text, interrupt)
+                const result = running.receive(from, text, when)
                 return { status: 200, body: { name: running.name, status: result.startsWith('queued') ? 'queued' : 'delivered' } }
             }
             const parentOf = (id?: string) => id ? all.find(session => session.id === id) ?? { id } : undefined
@@ -183,6 +193,16 @@ export function actions({ sessions, create, chats, onSpawn }: Deps): Act {
             if (running) running.endLoop()
             else await chats.amend(stopped!.id, { loop: false })
             return { status: 200, body: { name: running ? running.name : stopped!.name, loop: false } }
+        }
+
+        if (action === 'stop') {
+            if (typeof input.name !== 'string' || !input.name.trim()) return bad('name: must be a non-empty string')
+            const { running, stopped } = lookup(input.name)
+            if (!running && !stopped) return unknown(input.name)
+            // its own answer would never reach it
+            if (running && running.id === caller?.id) return bad('name: you cannot stop yourself; end your turn instead')
+            if (running) await stop(running.id)
+            return { status: 200, body: { name: running ? running.name : stopped!.name, status: 'stopped' } }
         }
         return bad(`action: unknown action ${JSON.stringify(action)}`)
     }

@@ -34,7 +34,7 @@
     .row.heading:hover { background: none; }
     .row:active { background: #ffffff38; }
     .fold { justify-content: center; min-width: 44px; min-height: 44px; margin: -6px 0; }
-    .fold:not(:has(.branch)) { margin-left: -8px; }
+    .fold[aria-expanded=true] { margin-left: -8px; }
     .rename { min-height: 44px; padding: 6px 12px; user-select: text; }
     .new { min-height: 48px; margin: 0 8px 8px; }
     .new:hover { background: #ffffff1a; }

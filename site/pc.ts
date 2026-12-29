@@ -4,7 +4,7 @@ import './pc.css'
 import type { PC } from '../core/client/shell/pc'
 
 // what this page and a pc must agree on. the pc has its own copy in core/server/remote/hello.ts: change both together
-const API = 1
+const API = 2
 const helloText = (host: string, nonce: string) => `osmium hello ${host} ${nonce}`
 const RETRY = 3000, LOOKUP = 60_000, TIMEOUT = 8000 // ms
 const name = location.pathname.split('/')[2]!, stored = `pc ${name}`

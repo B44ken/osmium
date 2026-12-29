@@ -9,7 +9,7 @@ export type Launch = (options: { cwd: string; resume?: string; spec?: string; co
 const describe = (error: any) => [String(error?.message ?? error), error?.data && JSON.stringify(error.data)].filter(Boolean).join('\n')
 
 export const launch: Launch = ({ cwd, resume, spec, config = load().agent, url }, emit) => {
-    let alive = true, backend: Backend | undefined, askId = 0, tail = ''
+    let alive = true, backend: Backend | undefined, askId = 0
     const { promise: exited, resolve: settle } = Promise.withResolvers<string>()
     const pending = new Map<string, (value: any) => void>()
     const cancel = () => { for (const resolve of [...pending.values()]) resolve(undefined) }
@@ -42,14 +42,12 @@ export const launch: Launch = ({ cwd, resume, spec, config = load().agent, url }
         if (!alive) return
         cancel()
         alive = false
-        settle(['agent exited', describe(error), tail.trim()].filter(Boolean).join('\n\n'))
+        settle(['agent exited', describe(error)].filter(Boolean).join('\n\n'))
     }
-    // keep recent diagnostics without retaining a whole chat's logs
-    const stderr = (text: string) => { process.stderr.write(text); tail = (tail + text).slice(-64 * 1024) }
 
     const model = spec || config.model   // resumed chats carry the spec they were created with
     log('boot', { spec: model, cwd, resume: resume || null, effort: config.effort, perms: config.permissions })
-    const started = start({ cwd, spec: model, resume: resume || undefined, config, stderr, url }, { chat, log, ask })
+    const started = start({ cwd, spec: model, resume: resume || undefined, config, url }, { chat, log, ask })
     started.then(value => {
         backend = value
         value.died.catch(died)

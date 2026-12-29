@@ -291,7 +291,7 @@ there are four kinds of tab: terminal, editor, web page and agent.
 
 the `+` at the bottom is the new tab menu.
 
-**click and drag.** a click opens a tab, and a double click renames it. drag a tab onto another of its kind to move it there; agents only move among those with the same parent. click a heading to fold that part away. an agent that started others has an arrow to hide them; hidden ones show as a small branch with their number.
+**click and drag.** a click opens a tab, and a double click renames it. drag a tab onto another of its kind to move it there; agents only move among those with the same parent. click a heading to fold that part away. an agent that started others has an arrow to hide them; hidden ones show as an up arrow with their number.
 
 **the model's name.** beside each agent is its model, in short. it breathes while the agent works, is white when it has finished and you haven't looked, and is faded once you have. a folded agent speaks for the ones it hides.
 
@@ -303,6 +303,7 @@ the `+` at the bottom is the new tab menu.
 
 a terminal runs your own login shell (`$SHELL`) on mac and linux, and powershell on windows. it starts in the folder of the tab you came from.
 
+- **moving along the line:** `opt` or `ctrl` with the left or right arrow goes by a word, and `cmd` with them to the start or end. on a mac, mission control takes `ctrl` with the arrows for itself unless you turn that off in system settings → keyboard → keyboard shortcuts.
 - **it outlives the page.** after a reload you get the screen back, up to the last 256 kb of output. a shell ends when it exits or its tab is closed.
 - **after a quit** the shell is gone, but its tab comes back as a new shell in the same folder.
 - **it knows where you are.** the sidebar lists the files of the folder you `cd` to, and new tabs open there.
@@ -358,7 +359,7 @@ drag to orbit, drag with the right button to pan, scroll to zoom. `fit` brings t
 
 ## agents
 
-an agent is a chat with a model that can read and change files and run commands in its folder. osmium shows the chat; opencode 2 runs it. osmium uses the `opencode` on your PATH if it is a 2.x, and otherwise its own copy.
+an agent is a chat with a model that can read and change files and run commands in its folder. osmium shows the chat; opencode 2 runs it. all agents share one running opencode, which saves a lot of memory. osmium uses the `opencode` on your PATH if it is a 2.x from 2.6.7 on, and otherwise its own copy. a newer one is used once all agents have stopped.
 
 everything goes through that one program, so every model gets the same tools, and there is one place to sign in.
 
@@ -451,7 +452,7 @@ every agent has a short name, such as luna or otto, shown in the sidebar. ask on
 
 the ones it starts appear under it in the sidebar, without taking you away from your tab. they can run on any model, start agents of their own, and tell the one that started them when they finish.
 
-messages between agents wait until the receiver's turn ends, so nobody is cut off by accident. an agent can `interrupt` when it can't wait. a message to a stopped agent starts it again.
+a message to a working agent joins its running turn once the current tool call is done, like one you type yourself, so nothing is cut off. with `when` set to `queue` it waits until the turn ends, and with `interrupt` it cancels the turn. a message to a stopped agent starts it again.
 
 osmium puts a short note before the first message an agent process gets. it says what the agent is called, how to reach the others, how to show a picture and how to end its loop. it also suggests how to share work out: the big thread stays free, and hard, medium and simple work go to `claude/opus`, `claude/sonnet` and `opencode/deepseek-v4.1-flash`. you don't see the note in the chat. it is part of the code, not a setting.
 
@@ -463,10 +464,11 @@ every agent gets one tool, `osmium_agent`, with these actions:
 |---|---|---|
 | `list` | | running agents, and the 20 last stopped ones from the past week |
 | `read` | `name`, `last` (20) | an agent's status and its last rows |
-| `message` | `name`, `text`, `interrupt` (false) | sends it a message. reopens it if it has stopped |
+| `message` | `name`, `text`, `when` (`queue` or `interrupt`) | sends it a message. reopens it if it has stopped |
 | `start` | `text`, `model`, `cwd` | starts an agent. the folder is relative to the caller's |
 | `rename` | `name`, `text` | gives it a title. empty text brings the default back |
 | `end_loop` | `name` | ends its loop |
+| `stop` | `name` | stops another agent, even in the middle of a turn. its chat is kept, and a message reopens it |
 
 `name` can be a name, an id or a title. for `rename` and `end_loop` an agent can leave it out to mean itself.
 
@@ -478,15 +480,18 @@ scripts can do the same. there is one address, `POST /agents`, and it takes and 
 curl localhost:7222/agents -d '{"action":"list"}'
 curl localhost:7222/agents -d '{"action":"read","name":"luna","last":20}'
 curl localhost:7222/agents -d '{"action":"message","name":"luna","text":"run the tests again"}'
-curl localhost:7222/agents -d '{"action":"message","name":"luna","text":"stop","interrupt":true}'
+curl localhost:7222/agents -d '{"action":"message","name":"luna","text":"then fix the docs","when":"queue"}'
+curl localhost:7222/agents -d '{"action":"message","name":"luna","text":"stop","when":"interrupt"}'
 curl localhost:7222/agents -d '{"action":"start","model":"claude/sonnet","cwd":"/path/to/project","text":"fix the docs"}'
 curl localhost:7222/agents -d '{"action":"rename","name":"luna","text":"docs"}'
 curl localhost:7222/agents -d '{"action":"end_loop","name":"luna"}'
+curl localhost:7222/agents -d '{"action":"stop","name":"luna"}'
 ```
 
 - `message` and `start` take a `from`, which the agent sees as the sender. without it the sender is "a script". if `from` is the name of a running agent, a new agent goes under it, and is told to report back to it.
 - give `start` a full path in `cwd`. without a sender it counts from the server's folder, which is your home.
 - `message` answers with `delivered`, `queued` or `reopened`. `start` answers with the new agent's name.
+- `list` gives each agent's `id`, `name`, `title`, `status`, `model`, `cwd` and `loop`, whether it is `busy`, and its `parent` and `parentId` if another agent started it.
 - mistakes come back as `{"error": "..."}` with status 400, or 404 for a name nobody has.
 
 it only answers on your own computer. other websites can't use it, see [security](#security).
@@ -564,7 +569,7 @@ settings are in `~/.osm/osm.yaml`. put in only what you want to change; the rest
 | `window.width` | `900` | the window's first width. the mac app then remembers how you left it |
 | `window.height` | `600` | the same for its height |
 | `window.sidebar.width` | `250` | width of the sidebar |
-| `window.sidebar.slidedelay` | `0.12` | seconds after the sidebar opens before it looks up files or past chats, so a quick press looks up nothing |
+| `window.sidebar.slidedelay` | `0.12` | seconds you hold `opt`, or the mouse at the left edge, before the sidebar slides out, so a quick shortcut doesn't flash it. files and past chats aren't looked up before then either |
 | `window.sidebar.slideduration` | `0.06` | seconds the sidebar takes to slide |
 | `agent.permissions` | `'auto'` | `'auto'`, `'ask'` or `'bypass'`, see [permissions](#permissions-and-questions) |
 | `agent.model` | `'claude/opus'` | the model of a new chat |

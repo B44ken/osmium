@@ -15,10 +15,6 @@ import model from "../../client/editor/model.html"
 export type Handler = { open?(ws: any): void; message?(ws: any, message: string | Buffer): void; close?(ws: any): void }
 export type Extend = (request: Request, url: URL, server: Bun.Server<any>) => Promise<Response | undefined | 'upgraded'>
 
-// an agent nobody is watching keeps going; this only says whether it is in the middle of something
-export const busy = (session: Session) => session.status !== 'exited'
-    && (session.status === 'working' || session.state.loop || session.state.queued.length > 0 || !!session.state.ask || !!session.state.askq)
-
 export function serveAgent({ port, extend, home = homedir(), launch = launchAgent, onSpawn, onSession, loop }: { port: number; extend: Extend; home?: string; launch?: typeof launchAgent; onSpawn?: (session: Session, parent?: { id: string }, sender?: { id: string }) => void; onSession?: (session: Session) => void; loop?: number }) {
     const chats = new Chats(home)
     const modelList = new Models({ home, ids: () => load().agent.models ?? [] })
@@ -67,7 +63,12 @@ export function serveAgent({ port, extend, home = homedir(), launch = launchAgen
         void started.then(() => chats.touch(id), () => {})
         return started
     }
-    const act = actions({ sessions, create, chats, onSpawn })
+    const stopOne = async (id: string) => {
+        const session = await sessions.get(id)
+        if (session) { sessions.delete(id); await stopSession(session) }
+        return session
+    }
+    const act = actions({ sessions, create, chats, stop: stopOne, onSpawn })
     const stop = async () => {
         closing = true
         await Promise.all([...sessions.values()].map(async session => stopSession(await session, 1012)))
@@ -99,15 +100,14 @@ export function serveAgent({ port, extend, home = homedir(), launch = launchAgen
                 const config: any = await file.exists() ? Bun.YAML.parse(await file.text()) ?? {} : {}
                 config.font ??= {}; config.font.sizes ??= {}
                 config.font.sizes[type] = Math.min(48, Math.max(6, Math.round(size)))
-                await atomicWrite(file.name!, Bun.YAML.stringify(config))
+                await atomicWrite(file.name!, Bun.YAML.stringify(config, null, 2) + '\n')
                 return Response.json({ size: config.font.sizes[type] })
             }
-            if (url.pathname === '/running') {
-                const live = (await Promise.allSettled(sessions.values())).flatMap(r => r.status === 'fulfilled' ? [r.value] : [])
-                return Response.json(live.map(s => ({ id: s.id, name: s.name, title: s.state.title, cwd: s.cwd, model: s.spec || 'default model', busy: busy(s), parent: s.parent })))
-            }
             if (url.pathname === '/agents' || url.pathname.startsWith('/agents/')) return peers(request, url, act)
-            if (url.pathname.startsWith('/mcp/')) return tool(request, url, act)
+            if (url.pathname === '/mcp') return tool(request, act, async opencode => {
+                const live = (await Promise.allSettled(sessions.values())).flatMap(r => r.status === 'fulfilled' ? [r.value] : [])
+                return live.find(session => session.session === opencode)
+            })
             if (url.pathname === '/chats') return Response.json(await chats.list(url.searchParams.get('cwd') ?? process.cwd()))
             if (url.pathname.startsWith('/images/')) {
                 const name = url.pathname.slice('/images/'.length), file = Bun.file(chats.image(name))
@@ -115,11 +115,8 @@ export function serveAgent({ port, extend, home = homedir(), launch = launchAgen
             }
             if (url.pathname === '/session') {
                 const id = url.searchParams.get('id')!, cwd = chats.cwd(url.searchParams.get('cwd') ?? process.cwd())
-                if (request.method === 'DELETE') {
-                    const session = await sessions.get(id)
-                    if (session) { sessions.delete(id); await stopSession(session) }
-                    return new Response(null, { status: 204 })
-                }
+                // only a socket opens an agent, so a DELETE from an older page does not start one
+                if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') return new Response('websocket required', { status: 400 })
                 if (!sessions.has(id)) void create(id, cwd, url.searchParams.get('spec') ?? '')
                 const session = await sessions.get(id)!
                 if (server.upgrade(request, { data: { session, viewing: false } as any })) return
@@ -136,7 +133,7 @@ export function serveAgent({ port, extend, home = homedir(), launch = launchAgen
                 session.publish()
             },
             message(client: any, message: string | Buffer) { if (client.data.handler) return client.data.handler.message?.(client, message); client.data.session.command(JSON.parse(message.toString()), client) },
-            // a page leaving stops nothing: only closing its tab (DELETE /session) does
+            // a page leaving stops nothing: only closing its tab (`stop` in peers.ts) does
             close(client: any) {
                 if (client.data.handler) return client.data.handler.close?.(client)
                 const session = client.data.session

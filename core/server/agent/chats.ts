@@ -18,10 +18,11 @@ const agentArguments = (named?: Record<string, unknown>) => {
     const action = text("action"), target = text("name")
     if (action === "list") return "list"
     if (action === "read") return target ? `read ${target}${named?.last !== undefined ? ` last ${shown(named.last)}` : ""}` : "read"
-    if (action === "message") return `${target ? `message ${target}${named?.interrupt === true ? " (interrupt)" : ""}: ` : "message: "}${text("text")}`
+    if (action === "message") return `${target ? `message ${target}${text("when") ? ` (${text("when")})` : ""}: ` : "message: "}${text("text")}`
     if (action === "start") return `${text("model") ? `start ${text("model")}: ` : "start: "}${text("text")}`
     if (action === "rename") return `${target ? `rename ${target}: ` : "rename: "}${text("text")}`
     if (action === "end_loop") return target ? `end_loop ${target}` : "end_loop"
+    if (action === "stop") return target ? `stop ${target}` : "stop"
     return [action, target, text("text")].filter(Boolean).join(" ")
 }
 export const toolLine = (name: string, input: unknown = {}) => {

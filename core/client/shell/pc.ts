@@ -13,6 +13,10 @@ export function ask(path: string, init?: RequestInit) {
     return fetch(pc.address + path, { ...init, headers })
 }
 
+// one action on the pc's agents, the same ones they have on each other (core/server/agent/peers.ts)
+export const agents = (body: { action: string; name?: string; text?: string }) =>
+    ask('/agents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+
 // a websocket cannot carry headers, so the token rides as a second subprotocol
 export function dial(path: string, params: Record<string, string>) {
     if (pc.socket) return pc.socket(path, params)

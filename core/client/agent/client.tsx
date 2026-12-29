@@ -7,13 +7,14 @@ import DOMPurify from "dompurify"
 import type { Command, Row, Settings, State, Update } from "../../types"
 import { ModelPicker } from "./picker"
 import { PHOTO, coarse, onBack, touches } from "../gestures"
-import { ask, dial, pc, pictures } from "../shell/pc"
+import { agents, ask, dial, pc, pictures } from "../shell/pc"
 
 declare global {
     interface Window {
         osmActive: (active: boolean) => void
         osmFont: (size: number) => void
         osmModels?: () => void
+        osmResume?: () => void
     }
 }
 
@@ -193,14 +194,15 @@ function Surface({ id, cwd, spec = '', active, status }: { id: string; cwd: stri
                 writeState(next)
                 status(next)
             }
-            // the server has gone: keep trying, and a new one resumes the chat. 4000 means it stopped this agent on purpose
+            // the server has gone: keep trying, and a new one resumes the chat. 4000 means it stopped this agent on purpose, and the shell says when it runs again
             socket.onclose = event => {
                 if (!lost.current) {
                     lost.current = true
                     changeState(old => ({ ...old, buttonState: 'send' }))
                     setOptimisticRows(old => [...old, { id: crypto.randomUUID(), kind: 'error', text: 'agent disconnected' }])
                 }
-                if (event.code !== 4000) retry = setTimeout(() => void pc.ready().then(connect), wait = Math.min(wait * 2, 5000))
+                if (event.code === 4000) window.osmResume = () => { window.osmResume = undefined; connect() }
+                else retry = setTimeout(() => void pc.ready().then(connect), wait = Math.min(wait * 2, 5000))
             }
         }
         connect()
@@ -362,7 +364,7 @@ function Surface({ id, cwd, spec = '', active, status }: { id: string; cwd: stri
                     : <button type="button" class="model" aria-label="model" onClick={() => setPicking(old => !old)}>{model || 'model'}</button>}
             </>}
             {state.loop && <button type="button" class="loop" aria-label="end loop" title="end loop"
-                onClick={() => { void ask('/agents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'end_loop', name: id }) }); refocus() }}>loop ×</button>}
+                onClick={() => { void agents({ action: 'end_loop', name: id }); refocus() }}>loop ×</button>}
             {coarse && drafting && state.buttonState !== 'send' && <button type="button" class="queue" title="send when this turn ends" onClick={() => hold.current()}>queue</button>}
             <button class="send">{state.buttonState}</button>
         </form>

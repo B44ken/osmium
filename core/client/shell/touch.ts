@@ -3,10 +3,10 @@ import type { Terminal } from '@xterm/xterm'
 import type { Tab } from './client'
 import { COAST, FLICK, GONE, HOLD, NOTCH, REPEAT, SIZES, SWIPE, onBack, scrolls, touches, type Drag } from '../gestures'
 import './touch.css'
-import { ask, pc } from './pc'
+import { agents, ask, pc } from './pc'
 
-// what GET /running lists: every agent alive on the pc, whichever window it belongs to
-export type Running = { id: string; name: string; title: string; cwd: string; model: string; busy: boolean; parent?: string }
+// every agent alive on the pc, whichever window it belongs to
+export type Running = { id: string; name: string; title: string; cwd: string; model: string; busy: boolean; status: string; parentId?: string }
 type Sized = keyof typeof SIZES
 type Shell = {
     aside: HTMLElement; sizes: Record<string, number>
@@ -159,7 +159,7 @@ export function touch(shell: Shell) {
     // agents of other windows. listed only while they have no tab here
     let running: Running[] = []
     const look = async () => {
-        running = await ask('/running').then(r => r.ok ? r.json() : []).catch(() => [])
+        running = await agents({ action: 'list' }).then(r => r.json()).then(r => (r.agents as Running[]).filter(agent => agent.status !== 'stopped')).catch(() => [])
         shell.draw()
     }
 

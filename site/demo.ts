@@ -201,15 +201,15 @@ async function answer(path: string, init?: RequestInit): Promise<unknown> {
             if (init?.method === 'POST') { await disk.write(at('path'), String(init.body)); return null }
             return new Response(await disk.read(at('path')).catch(() => '')) // a new file is empty
         }
-        case '/agents': { // a new name for a tab
-            const { name, text } = JSON.parse(String(init?.body)), chat = chats.get(name)
-            if (chat) { chat.title = text; chat.show() }
+        case '/agents': { // a tab was closed or got a new name
+            const { action, name, text } = JSON.parse(String(init?.body)), chat = chats.get(name)
+            if (action === 'list') return { agents: [] }
+            if (action === 'stop') chat?.close()
+            if (action === 'rename' && chat) { chat.title = text; chat.show() }
             return {}
         }
         case '/framable': return { ok: new RegExp(`^${location.origin}/(?!remote/)`).test(new URL(JSON.parse(String(init?.body)).url).href) } // no other site (_headers), and nothing that asks for a password
         case '/quit': location.reload(); return null
-        case '/running': return []
-        case '/session': chats.get(at('id'))?.close(); return null
         default: return null
     }
 }

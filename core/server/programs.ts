@@ -15,7 +15,7 @@ function opencodeBuild() {
 // file is a pattern inside node_modules. least says which of the user's own will do
 const programs: Record<string, { packages: string[], file: string, least?: string }> = {
     // opencode 2's npm package only picks a build in a postinstall script, so this takes the build's own package
-    opencode: { packages: ['@opencode/cli'], file: `@opencode/cli-${opencodeBuild()}/bin/opencode{,.exe}`, least: '^2.0.0' },
+    opencode: { packages: ['@opencode/cli'], file: `@opencode/cli-${opencodeBuild()}/bin/opencode{,.exe}`, least: '^2.6.7' },
     'typescript-language-server': { packages: ['typescript-language-server', 'typescript'], file: 'typescript-language-server/lib/cli.mjs' },
     pyright: { packages: ['pyright'], file: 'pyright/langserver.index.js' },
     'yaml-language-server': { packages: ['yaml-language-server'], file: 'yaml-language-server/bin/yaml-language-server' },

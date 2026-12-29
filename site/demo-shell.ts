@@ -139,6 +139,8 @@ export function terminal(cwd: string, write: (text: string) => void, exit: () =>
         if (key === '\x7f') { if (at) line.splice(--at, 1) }
         else if (/^\x1b[[O]D$/.test(key)) at = Math.max(0, at - 1)
         else if (/^\x1b[[O]C$/.test(key)) at = Math.min(line.length, at + 1)
+        else if (key === '\x1bb') at = Array.from(line.slice(0, at).join('').replace(/\S*\s*$/, '')).length
+        else if (key === '\x1bf') at += Array.from(/^\s*\S*/.exec(line.slice(at).join(''))![0]).length
         else if (/^\x1b[[O]A$/.test(key)) step(recall - 1)
         else if (/^\x1b[[O]B$/.test(key)) step(recall + 1)
         else if (key >= ' ') line.splice(at++, 0, key)
@@ -152,7 +154,7 @@ export function terminal(cwd: string, write: (text: string) => void, exit: () =>
     void load().catch(() => {})
 
     return input => {
-        const keys: string[] = input.replace(/\r\n|\n/g, '\r').match(/\x1b(\[[\d;?]*[ -/]*[@-~]|O.)?|./gsu) ?? []
+        const keys: string[] = input.replace(/\r\n|\n/g, '\r').match(/\x1b(\[[\d;?]*[ -/]*[@-~]|O.|[bf])?|./gsu) ?? []
         for (const key of keys) {
             const size = /^\x1b\[\d+;(\d+)R$/.exec(key)
             if (size) cols = +size[1]!
