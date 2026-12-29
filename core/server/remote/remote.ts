@@ -196,7 +196,7 @@ export function createRemote(options: RemoteOptions = {}): RemoteControl {
     const control: RemoteControl = {
         get state(): RemoteState {
             const address = on ? tunnel?.state.address ?? null : null
-            return { on, kind, address, doorPort, ...(error ? { error } : {}), ...(siteError ? { siteError } : {}) }
+            return { on, kind, address, doorPort, ...(error ?? tunnel?.state.error ? { error: error ?? tunnel?.state.error } : {}), ...(siteError ? { siteError } : {}) }
         },
         async handle(request: Request) {
             if (request.method !== 'POST') return Response.json({ ok: false, error: 'method not allowed' }, { status: 405 })

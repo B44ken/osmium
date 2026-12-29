@@ -4,9 +4,10 @@ import { mkdir, rename, rm, chmod } from 'node:fs/promises'
 import { devNull, homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { readStore, updateStore } from './password'
+import { reachable } from './reach'
 
 export type TunnelKind = 'quick' | 'cloudflare' | 'tailscale' | 'none'
-export type TunnelTimings = { initial: number; max: number; stable: number }
+export type TunnelTimings = { initial: number; max: number; stable: number; check: number }
 export type TunnelState = { kind: TunnelKind; address: string | null; restarts: number; running: boolean; error?: string }
 
 export type TunnelOptions = {
@@ -28,6 +29,7 @@ export type TunnelOptions = {
     ensureCloudflared?: typeof ensureCloudflared
     inspectProcess?: (pid: number) => Promise<{ name?: string; path?: string } | null>
     killProcess?: (pid: number) => void | Promise<void>
+    reachable?: (address: string) => Promise<boolean | undefined>
 }
 
 export type ProcessInfo = { name?: string; path?: string } | null
@@ -99,7 +101,8 @@ export const normalizeAddress = (host?: string) => {
     return /^https?:\/\//i.test(value) ? value : `https://${value}`
 }
 
-export const quickUrl = (text: string) => /https:\/\/[a-z0-9][a-z0-9-]*\.trycloudflare\.com/i.exec(text)?.[0]?.toLowerCase() ?? null
+// api is cloudflare's own, named in its errors
+export const quickUrl = (text: string) => /https:\/\/(?!api\.)[a-z0-9][a-z0-9-]*\.trycloudflare\.com/i.exec(text)?.[0]?.toLowerCase() ?? null
 
 export function parseTailscaleAddress(text: string) {
     try {
@@ -214,7 +217,7 @@ async function runCapture(cmd: string, args: string[], spawn: any, env: Record<s
 export function makeTunnel(options: TunnelOptions): Tunnel {
     const kind = options.kind
     if (!['quick', 'cloudflare', 'tailscale', 'none'].includes(kind)) throw new Error(`unknown tunnel kind: ${kind}`)
-    const timings: TunnelTimings = { initial: 1000, max: 60000, stable: 60000, ...(options.timings ?? {}) }
+    const timings: TunnelTimings = { initial: 1000, max: 60000, stable: 60000, check: 60_000, ...(options.timings ?? {}) }
     const home = options.home ?? homedir()
     const log = options.log ?? (() => {})
     const spawn = options.spawn ?? ((cmd: string, args: string[], opts: any) => Bun.spawn([cmd, ...args], opts))
@@ -236,6 +239,27 @@ export function makeTunnel(options: TunnelOptions): Tunnel {
         home, platform: options.platform, arch: options.arch, which: options.which, log, fetch: options.fetch, verify: options.verify,
     })
 
+    // cloudflare can hand out a quick address that never works, or drop one, while cloudflared still says it is connected.
+    // one that stays dead is given up for another, less and less often, since cloudflare limits how many it gives
+    let patience = 3
+    async function guard(proc: any) {
+        for (let dead = 0; ;) {
+            await Bun.sleep(timings.check)
+            if (stopping || current !== proc) return
+            const address = state.address, ok = address ? await (options.reachable ?? reachable)(address).catch(() => undefined) : undefined
+            if (stopping || current !== proc) return
+            if (ok) { dead = 0; patience = 3; state.error = undefined }
+            if (ok !== false) continue
+            state.error = 'the tunnel address does not answer'
+            if (++dead < patience) continue
+            patience = Math.min(30, patience * 2)
+            log(`tunnel: ${address} does not answer, asking for another`)
+            state.address = null
+            try { proc.kill() } catch {}
+            return
+        }
+    }
+
     async function supervise(cmd: string, args: string[], extraEnv: Record<string, string>) {
         let backoff = timings.initial
         while (!stopping) {
@@ -252,6 +276,7 @@ export function makeTunnel(options: TunnelOptions): Tunnel {
                 continue
             }
             current = proc
+            if (kind === 'quick') void guard(proc)
             let tail = ''
             const onData = (text: string) => {
                 if (kind !== 'quick') return
@@ -273,7 +298,7 @@ export function makeTunnel(options: TunnelOptions): Tunnel {
             if (stopping) break
             if (Date.now() - began >= timings.stable) backoff = timings.initial
             state.restarts++
-            state.error = `tunnel exited (code ${code})`
+            if (kind !== 'quick' || state.address) state.error = `tunnel exited (code ${code})`
             await pause(backoff)
             backoff = Math.min(timings.max, backoff * 2)
         }

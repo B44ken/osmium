@@ -1,4 +1,5 @@
 // the `osm remote` commands
+import { dohAddress, httpsViaIp } from './reach'
 import { homedir } from 'node:os'
 import { load } from '../../config'
 import { ensureServer, openWindow } from '../open'
@@ -100,51 +101,9 @@ async function register(wanted?: string) {
     }
 }
 
-async function dohAddress(host: string) {
-    for (const url of [
-        `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(host)}&type=A`,
-        `https://dns.google/resolve?name=${encodeURIComponent(host)}&type=A`,
-    ]) {
-        try {
-            const response = await fetch(url, { headers: { accept: 'application/dns-json' }, signal: AbortSignal.timeout(4000) })
-            if (!response.ok) continue
-            const data = await response.json() as any
-            const answer = (data?.Answer ?? []).find((row: any) => row?.type === 1 && /^\d{1,3}(\.\d{1,3}){3}$/.test(String(row.data)))
-            if (answer) return String(answer.data)
-        } catch {}
-    }
-    return null
-}
-
-async function httpsViaIp(address: string, ip: string, timeout: number): Promise<number | null> {
-    const url = new URL(address)
-    const { request } = await import('node:https')
-    return new Promise(resolve => {
-        let done = false
-        const finish = (value: number | null) => { if (done) return; done = true; resolve(value) }
-        const req = request({
-            host: url.hostname, port: url.port ? Number(url.port) : 443, path: `${url.pathname}${url.search}` || '/', method: 'GET',
-            servername: url.hostname, headers: { host: url.host, accept: '*/*' }, timeout,
-            lookup: ((_host: string, options: any, callback: any) => {
-                if (typeof options === 'function') return options(null, ip, 4)
-                if (options?.all) return callback(null, [{ address: ip, family: 4 }])
-                return callback(null, ip, 4)
-            }) as any,
-        } as any, response => {
-            const status = response.statusCode ?? 0
-            response.resume()
-            response.on('end', () => finish(status))
-            response.on('error', () => finish(null))
-        })
-        req.on('timeout', () => { req.destroy(); finish(null) })
-        req.on('error', () => finish(null))
-        req.end()
-    })
-}
-
 async function waitForTunnel(address: string) {
     const end = Date.now() + 60_000, target = address.replace(/\/+$/, '') + '/', { protocol, hostname } = new URL(target)
-    let ip: string | null = null
+    let ip: string | null | undefined
     while (Date.now() < end) {
         let status: number | null = await fetch(target, { redirect: 'manual', signal: AbortSignal.timeout(5000) })
             .then(response => { void response.body?.cancel().catch(() => {}); return response.status }, () => 0)
@@ -156,7 +115,7 @@ async function waitForTunnel(address: string) {
         if (status === 200 || status === 401) return
         await Bun.sleep(500)
     }
-    throw new Error(`the tunnel address did not answer: ${address}`)
+    throw new Error(`the tunnel address does not answer yet: ${address}\nremote stays on, and osmium asks for another address if this one stays dead. \`osm remote\` shows how it goes`)
 }
 
 // a named pc has one address that stays, whatever the tunnel's is
