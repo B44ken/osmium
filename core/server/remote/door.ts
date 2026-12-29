@@ -303,7 +303,7 @@ export function openDoor(options: DoorOptions = {}): Door {
         async fetch(request, server) {
             const response = await fetchHandler(request, server)
             // only the hosted page may read what another origin is sent
-            if (response && request.headers.get('origin') === SITE) { response.headers.set('access-control-allow-origin', SITE); response.headers.set('vary', 'origin') }
+            if (response && request.headers.get('origin') === SITE) { response.headers.set('access-control-allow-origin', SITE); response.headers.set('access-control-expose-headers', 'x-osmium-version'); response.headers.set('vary', 'origin') }
             return response
         },
         websocket: {

@@ -12,6 +12,9 @@ const servers: Record<string, string> = {
   python: 'pyright', c: 'clangd', cpp: 'clangd', yaml: 'yaml-language-server',
 }
 
+// what a file holds, in short. an editor says which version it has, to hear of a newer one and not to save over it
+const versionOf = (bytes: Uint8Array) => Bun.hash(bytes).toString(36)
+
 // rebuilt per request (~20ms) so a tab never opens a stale bundle
 const clientJS = async () => (await bundle('core/client/editor/client.ts')).js
 
@@ -23,7 +26,11 @@ const fonts = () => {
   return { mono, sans, size: sizes.edit ?? size }
 }
 export const editPage = (script: string, inline = '') => `<!doctype html><meta charset=utf8>
-<style>html,body{margin:0;height:100%;color-scheme:dark}.cm-editor{height:100vh}.cm-scroller{font-family:ui-monospace,Menlo,monospace}</style>
+<style>html,body{margin:0;height:100%;color-scheme:dark}.cm-editor{height:100vh}.cm-scroller{font-family:ui-monospace,Menlo,monospace}
+dialog{box-sizing:border-box;width:300px;max-width:calc(100% - 16px);padding:8px;border:1px solid #ffffff29;border-radius:12px;color:white;background:#292a2d;font:13px/18px -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+dialog::backdrop{background:#0006}dialog p{margin:0;padding:8px 10px;overflow-wrap:anywhere}
+dialog button{display:block;width:100%;padding:8px 10px;border:0;border-radius:6px;font:inherit;color:inherit;text-align:left;background:none}dialog button:is(:hover,:focus){background:#ffffff26;outline:none}
+@media (pointer:coarse){dialog button{min-height:48px;font-size:16px}}</style>
 <body>${inline}<script type=module src=${script}></script>`
 
 type Sock = Bun.ServerWebSocket<{ lang: string; closed?: boolean; proc?: ChildProcess; writer?: Promise<StreamMessageWriter | undefined> }>
@@ -38,12 +45,21 @@ export const editor = {
     if (pathname === "/client.js")
       return new Response(await clientJS(), { headers: { "content-type": "text/javascript", "cache-control": "no-store" } })
     if (pathname === "/file") {
-      const path = searchParams.get("path")!
-      if (req.method === "POST") { await Bun.write(path, await req.text()); return new Response("ok") }
+      const path = searchParams.get("path")!, f = Bun.file(path)
+      const reply = (status: number, version: string, body?: Uint8Array<ArrayBuffer>) =>
+        new Response(body, { status, headers: { "x-osmium-version": version, "content-type": "text/plain;charset=utf-8", "cache-control": "no-store" } })
+      const now = await f.exists() ? await f.bytes() : undefined, version = now ? versionOf(now) : "none"
+      if (req.method === "POST") {
+        const body = await req.bytes(), was = searchParams.get("was"), next = versionOf(body)
+        // someone else saved it since this editor read it. one that is gone, or already the same, has nothing to lose
+        if (was && now && was !== version && next !== version) return reply(409, version)
+        await Bun.write(path, body)
+        return reply(200, next)
+      }
+      if (searchParams.get("not") === version) return reply(204, version)
       // a path that doesn't exist yet opens as an empty buffer and the POST above creates it on save;
       // streaming a missing Bun.file instead makes bun swap in its 66kb error page as the document
-      const f = Bun.file(path)
-      return new Response(await f.exists() ? f : "")
+      return reply(200, version, now)
     }
     if (pathname === "/edit.json") return Response.json(fonts())
     return new Response(editPage('/client.js', `<script>window.FONT=${JSON.stringify(fonts())}</script>`), { headers: { "content-type": "text/html" } })

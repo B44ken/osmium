@@ -318,6 +318,7 @@ on a mac, `opt` also works as meta for the shell, for the keys osmium doesn't us
 a small code editor for quick changes, built on [codemirror](https://codemirror.net). open a file from the sidebar, with `osm edit file`, or on mac and linux with **open with → osmium**.
 
 - `mod s` saves. **nothing is saved for you**, and closing the tab does not ask.
+- when something else saves the file, such as an agent, the editor shows the new text within a second or so. with unsaved changes of your own it leaves them alone, and asks before a save would undo what the other one wrote.
 - a file that doesn't exist opens empty, and is made when you save. a new editor tab is `untitled.txt` in the current folder.
 - syntax colours for the many languages codemirror knows, picked by the file's name.
 - line numbers, folding, bracket matching, several cursors, find and replace. long lines wrap.
@@ -641,13 +642,13 @@ the first time, it asks for a password. enter gives you a random one. to change 
 
 the door is on port 7225 (three above osmium's own), also only on your own computer. the tunnel is what connects it to the outside.
 
-your computer stays awake while remote is on, though its screen may turn off. on a laptop, closing the lid can still put it to sleep. on linux this needs systemd. remote stays on across restarts of the server until you turn it off.
+your computer stays awake while remote is on, though its screen may turn off. on a laptop, closing the lid can still put it to sleep. on linux this needs systemd. remote stays on across restarts until you turn it off.
 
 ### tunnels
 
 `remote.tunnel` in `osm.yaml` says which:
 
-- **`quick`** needs no account. its address is new each time, unless you claim a [name](#names).
+- **`quick`** needs no account. its address is new each time, unless you claim a [name](#names). osmium checks every minute that the address works, and gets another when it stays dead.
 - **`cloudflare`** is a named tunnel on your own domain. make one at cloudflare, point it at `http://localhost:7225`, put the address in `remote.host`, and `osm remote on` asks for its token. to give it another one, take `token` out of `~/.osm/remote.json` first.
 - **`tailscale`** can be reached only from your own tailscale devices. tailscale must be installed and signed in. osmium uses `tailscale serve` on port 443 and turns that off again after.
 - **`none`** is for a tunnel you already have. point it at port 7225.

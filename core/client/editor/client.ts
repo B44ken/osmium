@@ -1,7 +1,7 @@
 import { basicSetup } from "codemirror"
 import { EditorState, Compartment } from "@codemirror/state"
 import { EditorView, keymap, crosshairCursor } from "@codemirror/view"
-import { indentWithTab } from "@codemirror/commands"
+import { indentWithTab, isolateHistory } from "@codemirror/commands"
 import { LanguageDescription } from "@codemirror/language"
 import { languages } from "@codemirror/language-data"
 import { oneDark } from "@codemirror/theme-one-dark"
@@ -65,12 +65,53 @@ const ls = id ? languageServerWithTransport({
     rootUri: uri(dir), documentUri: uri(path), languageId: id, workspaceFolders: [{ name: dir, uri: uri(dir) }]
 }) : []
 
-const save = (view: EditorView) =>
-    Boolean(ask(`/file?path=${encodeURIComponent(path)}`, { method: "POST", body: view.state.doc.toString() }))
+const file = (params: Record<string, string> = {}, init?: RequestInit) => ask(`/file?${new URLSearchParams({ path, ...params })}`, init)
+const versionOf = (response: Response) => response.headers.get('x-osmium-version') ?? ''
+const opened = await file(), text = await opened.text()
+// the file as this editor last read or wrote it: what differs from it here is not saved yet
+let version = versionOf(opened)
 
-const text = await (await ask(`/file?path=${encodeURIComponent(path)}`)).text()
+// one thing at a time with the file, so a second save knows what the first one wrote
+let busy: Promise<unknown> = Promise.resolve()
+const alone = (work: () => Promise<void>) => { busy = busy.then(work).catch(error => console.error(error)) }
 
-const view = new EditorView({
+// asks about something, and gives the number of the button picked. escape is the last one, which is safe and has the focus
+const choose = (question: string, ...labels: string[]) => new Promise<number>(resolve => {
+    const dialog = document.createElement('dialog'), p = document.createElement('p')
+    p.textContent = question
+    const buttons = labels.map((label, i) => {
+        const button = document.createElement('button')
+        button.textContent = label; button.onclick = () => dialog.close(String(i))
+        return button
+    })
+    buttons.at(-1)!.autofocus = true
+    dialog.append(p, ...buttons)
+    dialog.onclose = () => { dialog.remove(); resolve(Number(dialog.returnValue || labels.length - 1)) }
+    document.body.append(dialog)
+    dialog.showModal()
+})
+
+const name = path.slice(path.lastIndexOf('/') + 1)
+let waiting = false   // a save that has not begun takes the text as it is by then, so one is enough
+const save = () => {
+    if (waiting) return true
+    waiting = true
+    alone(async () => {
+        waiting = false
+        for (;;) {
+            const doc = view.state.doc
+            const response = await file({ was: version }, { method: 'POST', body: doc.toString() }).catch(() => undefined)
+            if (response?.ok) { version = versionOf(response); clean = doc; return }
+            if (response?.status !== 409) { await choose(`${name} could not be saved.`, 'ok'); return }
+            const pick = await choose(`warning: ${name} was modified by another program`, 'overwrite (use mine)', 'overwrite (use theirs)', 'cancel')
+            if (pick === 0) version = versionOf(response)   // changed yet again, it asks again
+            else { if (pick === 1) (await take(await file()))(); return }
+        }
+    })
+    return true
+}
+
+const view: EditorView = new EditorView({
     parent: document.body, state: EditorState.create({
         doc: text, extensions: [
             basicSetup, backgroundTheme, oneDark, EditorView.lineWrapping, crosshairCursor(),
@@ -79,6 +120,39 @@ const view = new EditorView({
         ].concat(lang ? [lang] : [], ls)
     })
 })
+let clean = view.state.doc
+
+// puts the file's text in, touching only what changed so the cursor and the scroll stay where they are
+const take = async (response: Response) => {
+    const text = await response.text()
+    return () => {
+        const doc = view.state.toText(text), old = view.state.doc.toString(), next = doc.toString()
+        let from = 0, end = 0
+        const least = Math.min(old.length, next.length)
+        while (from < least && old[from] === next[from]) from++
+        while (end < least - from && old.at(-1 - end) === next.at(-1 - end)) end++
+        if (old !== next) view.dispatch({ changes: { from, to: old.length - end, insert: view.state.toText(next.slice(from, next.length - end)) }, annotations: isolateHistory.of('full') })
+        version = versionOf(response); clean = view.state.doc
+    }
+}
+// a file saved elsewhere shows here too, unless there is something unsaved to lose
+const changed = () => !view.state.doc.eq(clean)
+const shown = () => !document.hidden && !window.frameElement?.closest('[inert]')
+const follow = async () => {
+    if (!shown() || changed()) return
+    const response = await file({ not: version }, { signal: AbortSignal.timeout(5000) })
+    // one that was deleted keeps its text here, so it can be saved again
+    if (response.status !== 200 || versionOf(response) === 'none') return
+    const show = await take(response)
+    if (!changed()) show()   // something may have been typed meanwhile
+}
+let following = false
+setInterval(() => {
+    if (following) return
+    following = true
+    alone(() => follow().catch(() => {}).finally(() => { following = false }))   // out of reach for now, it is asked again
+}, 1000)
+
 // a tab restored behind another must not take its keys, so it waits until it is shown
 const focus = () => { if (!window.frameElement?.closest('[inert]') && document.activeElement === document.body) view.focus() }
 if (!matchMedia('(pointer: coarse)').matches) { focus(); window.addEventListener('focus', focus) } // on a phone that would open the keyboard
