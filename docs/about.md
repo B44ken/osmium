@@ -1,6 +1,6 @@
 # about osmium
 
-osmium is one quiet window for your terminals, files, web pages and coding agents. each is a tab. the tabs live in a sidebar that stays out of sight until you hold `opt` (`alt` on windows and linux).
+osmium is one quiet window for your terminals, files, local pages and coding agents. each is a tab. the tabs live in a sidebar that stays out of sight until you hold `opt` (`alt` on windows and linux).
 
 a small server runs on your computer and does the work. the window only shows it. so you can close the window, reload it, or open the same osmium on your phone, and your agents and terminals keep going.
 
@@ -207,7 +207,7 @@ a change in `core/` is picked up by `osm restart`. to make a release archive, ru
 
 1. open osmium. with no tabs from last time, it starts a terminal in your home folder.
 2. hold `opt`. the sidebar slides out. let go and it is gone.
-3. press `opt t`, then `a` for an agent, `t` for a terminal, `w` for the web or `e` for the editor.
+3. press `opt t`, then `a` for an agent, `t` for a terminal, `w` for a web tab or `e` for the editor.
 4. if you have no account connected yet, run `osm opencode auth login` in a terminal tab.
 5. ask the agent something. press `opt m` to change its model.
 
@@ -278,9 +278,9 @@ these are the main ones. the rest are [codemirror's defaults](https://codemirror
 
 ## tabs and the sidebar
 
-there are four kinds of tab: terminal, editor, web page and agent.
+there are four kinds of tab: terminal, editor, web and agent.
 
-**opening it.** hold `opt`, or move the mouse to the left edge of the window (the last 12 pixels). the mouse way is there because a web page from another site can keep the keyboard to itself.
+**opening it.** hold `opt`, or move the mouse to the left edge of the window (the last 12 pixels). the mouse way is there because a page in a web tab can keep the keyboard to itself.
 
 **keeping it open.** without a click, it closes when you let go of `opt` or move the mouse away. click anywhere in it and it stays open after that. it then closes when you click in the tab, type, go to another app, or use an `opt` shortcut other than `opt [` and `opt ]`. this came after version 2, so for now only osmium from source has it.
 
@@ -342,19 +342,27 @@ it is for finding and opening. to move, rename or delete files, use a terminal o
 
 ## web tabs
 
-`opt t w` opens an empty tab that asks for an address, once. after that the page has the whole tab. `osm web github.com` does it from a terminal. links in an agent's reply open in your browser instead.
+a web tab shows a file from your computer: a page, a note or a picture. sites are for your browser.
 
-you can leave out `https://`. addresses on your own computer, such as `localhost:3000`, get `http://`.
+`opt t w` opens an empty tab that asks for a path, once. it counts from the folder of the tab you came from, and `~` is your home. `osm web notes.md` does the same from a terminal.
 
-**some sites refuse.** a page can say that it may not be shown inside another. osmium asks first, and then shows a button to open it in your browser instead of a blank tab.
+| file | shows as |
+|---|---|
+| `.html` `.htm` | the page. its scripts run |
+| `.md` | rendered, with its pictures. links to other files open in the tab |
+| `.png` `.jpg` `.jpeg` `.gif` `.webp` `.svg` `.avif` `.pdf` | your browser's own view of them |
+| other text | plain text |
+| `.step` `.stp` `.glb` | a [3d model](#3d-models) |
 
-**local pages.** `osm web ./index.html` shows a file from your computer. its scripts run, but in a sandbox: it can't reach osmium or read anything from it.
+**sites.** `osm web https://github.com` opens your default browser, and no tab. so does `localhost:3000`, or `github.com` when there is no file by that name. an address typed into an empty web tab does the same. links in an agent's reply or in a `.md` file open in your browser too. tabs that showed a site in an older osmium are dropped.
 
-**the keyboard.** once you click into a page from another site, that page gets the keys. the mac and linux apps still pass osmium's `opt` shortcuts on. on windows and in a browser they don't get through, so move the mouse to the left edge.
+**shut in.** a local page, picture or note is in a sandbox of its own: it can't reach osmium or read anything from it. a `.md` file runs no scripts at all, whatever html is in it. a pdf is left to your browser's pdf viewer.
+
+**the keyboard.** once you click into a page, that page gets the keys. the mac and linux apps still pass osmium's `opt` shortcuts on. on windows and in a browser they don't get through, so move the mouse to the left edge.
 
 ## 3d models
 
-`osm web ./part.step` shows a 3d model. `.step`, `.stp` and `.glb` work, from your computer or from an address.
+`osm web ./part.step` shows a 3d model. `.step`, `.stp` and `.glb` work, from your computer. for one on a site, download it first.
 
 drag to orbit, drag with the right button to pan, scroll to zoom. `fit` brings the whole model back into view. your file is read on your computer, but the code that decodes step files comes from jsdelivr.
 
@@ -532,7 +540,8 @@ a change to the list shows within half a minute, or at once after a reload.
 | `osm` | prints the list of commands. on windows it opens a terminal tab |
 | `osm term` | a terminal in this folder |
 | `osm edit PATH...` | each file in an editor tab. with no path, `untitled.txt` |
-| `osm web URL\|PATH` | a web page, a local html file, or a 3d model. with nothing, an empty tab |
+| `osm web PATH` | a local file in a [web tab](#web-tabs): a page, markdown, a picture, pdf, text or a 3d model. with nothing, an empty tab |
+| `osm web URL` | your default browser, not a tab |
 | `osm agent` | an agent in this folder |
 | `osm restart` | restarts the server without stopping your agents. see [closing and quitting](#the-server-closing-and-quitting) |
 | `osm quit` | stops everything, remote access too |
@@ -547,7 +556,7 @@ a change to the list shows within half a minute, or at once after a reload.
 | `osm remote connect TARGET` | opens the osmium of [another computer](#from-another-computer). TARGET is its name or `https://...` |
 | `osm opencode ARGS...` | runs the opencode that agents use |
 
-`term`, `edit`, `web` and `agent` start the server if it isn't running, and use the window you have open, or open one.
+`term`, `edit`, `web` and `agent` start the server if it isn't running, and use the window you have open, or open one. `osm web` with an address does neither.
 
 three environment variables, for unusual cases:
 
@@ -725,7 +734,7 @@ this opens a window on the osmium there, which must have remote on. closing the 
 
 **names.** the site keeps a name's public key, its current tunnel address, and a salted hash of the name's password. that password is not the one you type: your computer makes it from yours and the name with a slow hash (scrypt), so the site never sees yours. only guessing could find it, one slow try at a time, which is another reason for a long one. anyone who knows a name can look up the address and key, and then meets your password. five wrong passwords stop a name from being moved for 15 minutes. your sign-in password goes from the page to your computer and not to the site, but you do trust the site to serve an honest page. if you'd rather not, use the direct address.
 
-**web tabs** are other people's pages in frames: they can't see osmium or your other tabs. local html files are shut in further, and can't even see each other.
+**web tabs** show your own files, each shut in an origin of its own: they can't see osmium, your other tabs or each other. that matters for a page or a note you downloaded.
 
 **agents** can run commands as you. `ask` is the careful setting. `bypass` is for when you are fine with anything they do.
 
@@ -778,7 +787,7 @@ osmium has no analytics, no account and no update check. this is what it does se
 | a lookup of the tunnel's address | cloudflare's and google's dns | at `osm remote on` with a tunnel, if your own dns doesn't know it yet |
 | the tunnel's address, and the key that proves the name is yours | osm.boratto.ca | while remote is on, if you claimed a name |
 | whatever your usage commands ask | wherever you point them | every 5 minutes while osmium is open, if you listed any |
-| the pages you open | the sites themselves | in web tabs. osmium asks each page once more, to see if it can be shown in a tab |
+| whatever a local file links in | the sites it names | when a web tab shows a page or a note with pictures or scripts from a site |
 | a request for the step decoder | jsdelivr | when you open a step file. the file itself is not sent |
 
 opencode is a program of its own, and may do more by itself. osmium turns its automatic updates off.
@@ -819,9 +828,9 @@ each request first sets aside the most it could cost, and corrects that when the
 
 **a usage limit has no bar, or an old number.** run its command in a terminal tab. its last line has to have a percentage in it. the log has a line that starts with `usage:` for each failure.
 
-**`opt` shortcuts do nothing on a web page.** the page has the keyboard. move the mouse to the left edge of the window.
+**`opt` shortcuts do nothing in a web tab.** the page has the keyboard. move the mouse to the left edge of the window.
 
-**a web tab says the site refuses.** that is the site's choice. the button opens it in your browser.
+**`osm web` says there is no such file.** it takes a path from the folder you are in. for a site, start with `https://`.
 
 **no errors or suggestions in a c file.** install clangd and make sure it is on your PATH. for other languages, look in the log for `could not start`.
 
@@ -840,13 +849,16 @@ each request first sets aside the most it could cost, and corrects that when the
 - the mac app is not signed by apple.
 - the editor does not warn about unsaved changes when you close its tab, reload or quit.
 - the editor goes to a definition only within the same file.
-- the editor is for text. it doesn't show pictures or other binary files.
+- the editor is for text. it doesn't show pictures or other binary files: a web tab shows pictures.
 - changing the text size with `opt -` or `opt +` drops comments from `osm.yaml`.
 - the setting `font.sans` does nothing.
 - quitting ends terminals and whatever runs in them.
-- on windows, `opt` shortcuts don't work while a page from another site has the keyboard.
-- many big sites refuse to be shown in a web tab.
-- web tabs have no back button and no address bar. the address is asked for once.
+- on windows, `opt` shortcuts don't work while a page in a web tab has the keyboard.
+- web tabs are for local files. sites open in your browser.
+- over remote access, a page or `.md` file in a web tab shows without its pictures and the other files beside it.
+- web tabs have no back button and no address bar. the path is asked for once, and a reload comes back to the first file.
+- a web tab doesn't notice that its file has changed. close it and open it again.
+- a pdf linked from a `.md` file doesn't open there. open it by its path.
 - names work only with quick tunnels.
 - the phone app is made for android. others are untried.
 - agents remember nothing of a chat from before opencode 2 except by reading its transcript.

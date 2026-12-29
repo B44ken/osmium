@@ -3,6 +3,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import './style.css'
 import type { Entry, Layout, PastChat, Places, Saved, Settings, ShellMessage, ShellRequest, TermMessage } from '../../types'
+import { address as site } from '../../address'
 import { coarse } from '../gestures'
 import { touch } from './touch'
 import { agents, ask, dial, pc } from './pc'
@@ -161,46 +162,66 @@ function makeAgent(tab: Tab) {
     tab.close = () => void agents({ action: 'stop', name: tab.id })
 }
 
+// web tabs show files of this pc. sites are the browser's, but for our own pages, as the homepage's demo has in one
+const foreign = (path: string) => /^https?:/i.test(path) && !path.startsWith(`${location.origin}/`)
+const gone = (saved: Saved) => saved.type === 'web' && foreign(saved.path) // saved when tabs still showed sites
+const browse = (url: string) => window.open(url, '_blank', 'noopener,noreferrer')
+// a typed path as a file address, from a folder. ~ is home, and windows has drives and backslashes
+function fileURL(path: string, cwd: string) {
+    let full = path.replace(/^~(?=$|[\\/])/, settings.home)
+    if (!/^([\\/]|[a-z]:)/i.test(full)) full = `${cwd}/${full}`
+    if (!settings.home.startsWith('/')) full = full.replaceAll('\\', '/')
+    return new URL(`file://${full.replace(/^(?!\/)/, '/').replace(/[%#?\\]/g, encodeURIComponent)}`).href
+}
+// where the server has a file, and the file at an address
+const served = (url: string) => `/local/${new URL(url).pathname.slice(1)}`
+const filePath = (url: string) => decodeURIComponent(new URL(url).pathname).replace(/^\/(?=[a-z]:)/i, '')
+
 function makeWeb(tab: Tab, address: string) {
     const note = document.createElement('p')
     tab.el.append(note)
     // focus stays on the tab until the page is clicked, because shortcuts die inside other origins
     tab.el.tabIndex = -1
     const focus = () => tab.el.focus()
-    const go = async (value: string) => {
-        const local = /^file:\/\//i.test(value)
-        const url = local || /^https?:\/\//i.test(value) ? value : `${/^(localhost|127\.|\[::1\])/.test(value) ? 'http' : 'https'}://${value}`
-        tab.title = tab.path = url
+    const go = (url: string) => {
+        const local = url.startsWith('file:')
+        tab.path = url
+        tab.title = local ? filePath(url) : url
+        if (local) tab.cwd = parent(tab.title) // what the sidebar lists, and new tabs start in
         tab.focus = focus
         if (tab === current) focus()
         draw()
+        if (!local) { makeFrame(tab, url); tab.focus = focus; return }
         // a frame cannot carry the hosted page's token to the pc
-        if (pc.token && (local || /\.(step|stp|glb)$/i.test(url))) { note.textContent = 'files on your pc open only from its own address.'; return }
-        if (!local && !(await ask('/framable', { method: 'POST', body: JSON.stringify({ url }) }).then(r => r.json())).ok) {
-            const out = document.createElement('button')
-            out.textContent = 'open in new window'
-            out.onclick = () => window.open(url, '_blank', 'noopener,noreferrer')
-            note.append('this site refuses to be embedded in another page. ', out)
-            return
-        }
-        // sites keep their own origin but cannot navigate the shell away
-        const { pathname } = new URL(url), file = decodeURIComponent(pathname).replace(/^\/(?=[a-z]:)/i, '')
-        if (/\.(step|stp|glb)$/i.test(pathname)) { makeFrame(tab, `/model?${new URLSearchParams(local ? { path: file } : { url })}`); return }
-        makeFrame(tab, local ? `/local/${new URL(url).pathname.slice(1)}` : url,
-            local ? 'allow-scripts allow-forms allow-popups' : 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads')
+        if (pc.token) { note.textContent = 'files on your pc open only from its own address.'; return }
+        if (/\.(step|stp|glb)$/i.test(tab.title)) { makeFrame(tab, `/model?${new URLSearchParams({ path: tab.title })}`); return }
+        // no sandbox around a pdf, which a browser would not show in one. the server shuts in all the rest itself too
+        makeFrame(tab, served(url), /\.pdf$/i.test(tab.title) ? undefined : 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox')
         tab.focus = focus
     }
-    if (address.trim()) { void go(address.trim()); return }
-    // a new tab asks where to go, once
+    if (address) { go(address); return }
+    // a new tab asks for a file, once
     const bar = document.createElement('form'), input = document.createElement('input')
     bar.className = 'address'
-    input.placeholder = 'url'; input.setAttribute('aria-label', 'url'); input.spellcheck = false
+    input.placeholder = 'path'; input.setAttribute('aria-label', 'path'); input.spellcheck = false
     bar.append(input); tab.el.prepend(bar)
-    bar.onsubmit = event => {
+    const leave = (url: string) => { browse(url); remove(tab) }
+    bar.onsubmit = async event => {
         event.preventDefault()
-        if (!input.value.trim()) return
-        bar.remove()
-        void go(input.value.trim())
+        const typed = input.value.trim()
+        if (!typed) return
+        // at once while the browser still counts it as the user's doing, unless it may yet be a file's name
+        const web = site(typed)
+        if (web && (/^https?:/i.test(typed) || /^(localhost|127\.|\[::1\]|www\.)/i.test(typed))) return leave(web)
+        const url = /^file:\/\//i.test(typed) ? typed : fileURL(typed, tab.cwd)
+        if (!pc.token && !(await ask(served(url), { method: 'HEAD' })).ok) {
+            if (web) return leave(web)
+            note.textContent = `no file at ${filePath(url)}`
+            return
+        }
+        if (!bar.isConnected) return
+        bar.remove(); note.textContent = ''
+        go(url)
     }
     tab.focus = () => input.focus()
 }
@@ -222,6 +243,7 @@ function add({ type, path, id, parent: from, at, label, name, spec }: Saved & { 
 }
 
 function open(type: Type, path: string, id: string = crypto.randomUUID(), background = false, from?: string, name?: string, spec?: string) {
+    if (type === 'web' && foreign(path)) return void browse(path)
     const existing = tabs.find(tab => tab.id === id)
     // in the background it is an agent that is running again, which must not take the user from their tab
     if (existing) { if (!background) return show(existing); existing.load?.(); (existing.el.querySelector('iframe')?.contentWindow as any)?.osmResume?.(); return draw() }
@@ -532,7 +554,7 @@ menu.oncancel = () => setTimeout(focus)
 const showMenu = () => { void locate(current); sidebar(false); phone?.rest(); window.focus(); menu.showModal() }
 aside.querySelector<HTMLElement>('.new')!.onclick = showMenu
 
-// pages from other sites swallow the keyboard, so the left edge opens the sidebar by mouse too
+// local pages are shut in their own origin and swallow the keyboard, so the left edge opens the sidebar by mouse too
 // while it is open the edge widens to cover the page, since frames also swallow the mouse leaving
 edge.onmousemove = event => {
     if (!shown && event.clientX <= 12) soon(() => edge.classList.add('wide'))
@@ -587,7 +609,7 @@ function listen(target: Window) {
         event.preventDefault(); dismissed = false; leave()
     }, true)
     target.addEventListener('mousedown', event => { if (pinned && !(target === window && aside.contains(event.target as Node))) sidebar(false) }, true)
-    // focus moving between our own frames is not leaving the window. a page from another site tells of a click in it only by taking the focus
+    // focus moving between our own frames is not leaving the window. a shut in page tells of a click in it only by taking the focus
     target.addEventListener('blur', () => setTimeout(() => {
         const frame = document.activeElement
         if (!document.hasFocus()) { dismissed = false; sidebar(false) }
@@ -595,7 +617,7 @@ function listen(target: Window) {
     }))
 }
 listen(window)
-// a page of another site keeps its keys to itself, so the native windows pass alt's on from there
+// a local page in its sandbox keeps its keys to itself, so the native windows pass alt's on from there
 ;(window as any).osmKey = ({ type, ...event }: KeyboardEventInit & { type: string }) => {
     const frame = document.activeElement
     if (frame instanceof HTMLIFrameElement && !frame.contentDocument) window.dispatchEvent(new KeyboardEvent(type, event))
@@ -605,7 +627,7 @@ aside.inert = true
 // the same tabs as last time: running agents reattach, stopped ones resume when picked, terminals start again in their directory
 function restore({ folded, tabs: kept, current: at }: Layout, running: string[]) {
     for (const key of folded) closed.add(key)
-    for (const saved of kept) { const tab = add(saved); if (running.includes(tab.id)) tab.load?.() }
+    for (const saved of kept.filter(saved => !gone(saved))) { const tab = add(saved); if (running.includes(tab.id)) tab.load?.() }
     restored = true
     pick(tabs.find(tab => tab.id === at) ?? tabs.at(-1), false)
     // the server sends anything the cli queued right after this; otherwise start with a terminal
@@ -644,7 +666,7 @@ function connect() {
         } else if ('family' in message) {
             const trigger = tabs.find(tab => tab.id === message.id)
             if (trigger && message.parent) trigger.parent = message.parent
-            for (const saved of [...message.above, ...message.family]) if (!tabs.some(tab => tab.id === saved.id)) add(saved)
+            for (const saved of [...message.above, ...message.family]) if (!gone(saved) && !tabs.some(tab => tab.id === saved.id)) add(saved)
             if (trigger && trigger === current && trigger.type === 'agent') reveal(trigger)
             if (awaiting?.from === message.id) {
                 const parent = tabs.find(tab => tab.id === awaiting!.parent)

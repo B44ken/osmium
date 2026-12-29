@@ -208,7 +208,6 @@ async function answer(path: string, init?: RequestInit): Promise<unknown> {
             if (action === 'rename' && chat) { chat.title = text; chat.show() }
             return {}
         }
-        case '/framable': return { ok: new RegExp(`^${location.origin}/(?!remote/)`).test(new URL(JSON.parse(String(init?.body)).url).href) } // no other site (_headers), and nothing that asks for a password
         case '/quit': location.reload(); return null
         default: return null
     }

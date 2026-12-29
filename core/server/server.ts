@@ -1,4 +1,4 @@
-// the whole app as one page on one local port: terminals, editors, web pages and agents.
+// the whole app as one page on one local port: terminals, editors, local files and agents.
 import { existsSync, readlinkSync, realpathSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
@@ -10,6 +10,7 @@ import { serveAgent, surviveErrors, type Extend, type Handler } from './agent/se
 import { busy } from './agent/peers'
 import type { Session } from './agent/session'
 import { editor } from './editor'
+import { local } from './local'
 import { Tabs } from './tabs'
 import { terminals, termSocket, endTerm, pruneTerminals, stopAllTerms } from './terminals'
 import { watchUsage } from './usage'
@@ -185,18 +186,13 @@ const extend: Extend = async (request, url, server) => {
         } })
     }
     if (quitting && (path === '/open' || path === '/events')) return new Response('quitting', { status: 503 })
-    // opaque origin: a local html file is shown, but can never act as the shell or read its data
-    if (path.startsWith('/local/')) {
-        const file = Bun.file(decodeURIComponent(path.slice(windows ? 7 : 6)))
-        return await file.exists()
-            ? new Response(file, { headers: { 'content-security-policy': 'sandbox allow-scripts allow-forms allow-popups', 'cache-control': 'no-store' } })
-            : new Response('not found', { status: 404 })
-    }
+    if (path.startsWith('/local/')) return local(decodeURIComponent(path.slice(windows ? 7 : 6)))
     if (request.headers.get('sec-fetch-site') === 'cross-site') return new Response('forbidden', { status: 403 })
     if (path === '/remote') return remote.handle(request)
     if (path.startsWith('/model-file/')) {
         const file = Bun.file(at('path') ?? '')
-        return await file.exists() ? new Response(file) : new Response('not found', { status: 404 })
+        // read by the model viewer only. opened as a page, it must not be one of ours
+        return await file.exists() ? new Response(file, { headers: { 'content-security-policy': 'sandbox' } }) : new Response('not found', { status: 404 })
     }
     const post = request.method === 'POST', asset = install[path]
     if (asset) return new Response(Bun.file(join(root, 'core/client/shell', asset[0])), { headers: { ...ours, 'content-type': asset[1] } })
@@ -250,17 +246,6 @@ const extend: Extend = async (request, url, server) => {
             if (target) for (const tab of asked) tell(target, tab)
             else queued = asked
             return Response.json({ windows: pages.size })
-        }
-        // sites can refuse to be framed; ask first so the tab can say so instead of showing a blank page
-        case '/framable': {
-            if (!post) break
-            const { url: target } = await request.json() as { url: string }
-            try {
-                const response = await fetch(target, { signal: AbortSignal.timeout(6000) })
-                void response.body?.cancel()
-                const ancestors = /frame-ancestors([^;]*)/i.exec(response.headers.get('content-security-policy') ?? '')?.[1]
-                return Response.json({ ok: !response.headers.has('x-frame-options') && (ancestors === undefined || /(^|\s)\*(\s|$)/.test(ancestors)) })
-            } catch { return Response.json({ ok: true }) } // let the frame show the browser's own network error
         }
         case '/quit':
             if (!post) break

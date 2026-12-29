@@ -36,7 +36,7 @@ export function touch(shell: Shell) {
     Object.assign(shell.sizes, SIZES, JSON.parse(localStorage.sizes ?? '{}'))
     if (!pc.name) void navigator.serviceWorker?.register('/sw.js', { updateViaCache: 'none' }).catch(() => {}) // only https and localhost have one
 
-    // the frame of the tab on screen, unless it shows another site
+    // the frame of the tab on screen, unless it is shut in an origin of its own
     const page = () => { try { const frame = shell.current()?.el.querySelector('iframe')?.contentWindow; return frame?.document ? frame : undefined } catch { return undefined } }
     // nothing holds the keyboard up, or gets it back when what is about to open closes
     const rest = () => {

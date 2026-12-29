@@ -1,11 +1,9 @@
 import { EmbeddedViewer, RGBColor, RGBAColor } from 'online-3d-viewer'
 
 const params = new URLSearchParams(location.search)
-const path = params.get('path')
-const source = path
-    ? `/model-file/${encodeURIComponent(path.split('/').at(-1)!)}?${new URLSearchParams({ path })}`
-    : params.get('url')!
-document.title = (path ?? new URL(source).pathname).split('/').at(-1)!
+const path = params.get('path')!
+const source = `/model-file/${encodeURIComponent(path.split('/').at(-1)!)}?${new URLSearchParams({ path })}`
+document.title = path.split('/').at(-1)!
 
 const parent = document.getElementById('model')!
 const fit = document.getElementById('fit') as HTMLButtonElement

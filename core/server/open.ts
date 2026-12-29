@@ -1,9 +1,10 @@
 // `osm`: make sure the server is up, then hand the tab to an open window or start one.
 import { execFileSync } from 'node:child_process'
-import { closeSync, existsSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { connect as connectSocket } from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { address as site } from '../address'
 import { load } from '../config'
 import { app, appChanged, buildApp, changed, log, mtime, osm, root } from '../paths'
 import { controlAddress } from './daemon'
@@ -93,12 +94,28 @@ export function openWindow(address?: string) {
         { detached: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).unref()
 }
 
+// in the default browser, which needs no server and no window of ours
+export function browse(url: string) {
+    const command = process.platform === 'darwin' ? ['open'] : process.platform === 'win32' ? ['rundll32.exe', 'url.dll,FileProtocolHandler'] : ['xdg-open']
+    Bun.spawn([...command, url], { detached: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).unref()
+}
+
 export async function open(type: string, args: string[]) {
     const [arg] = args
-    const paths = type === 'edit' ? (args.length ? args : ['untitled.txt']).map(path => resolve(path))
+    let paths = type === 'edit' ? (args.length ? args : ['untitled.txt']).map(path => resolve(path))
         : type !== 'web' ? [process.cwd()]
-        : arg === undefined ? ['']
-        : [await Bun.file(arg).exists() ? Bun.pathToFileURL(resolve(arg)).href : arg]
+        : ['']
+    if (type === 'web' && arg !== undefined) {
+        if (/^https?:\/\//i.test(arg)) return browse(arg)
+        const path = /^file:\/\//i.test(arg) ? Bun.fileURLToPath(arg) : resolve(arg), found = statSync(path, { throwIfNoEntry: false })
+        if (found?.isDirectory()) throw new Error(`that is a folder: ${arg}`)
+        if (!found) {
+            const url = site(arg)
+            if (!url) throw new Error(`no such file: ${arg}`)
+            return browse(url)
+        }
+        paths = [Bun.pathToFileURL(path).href]
+    }
     await ensureServer()
     const { windows } = await fetch(`${base()}/open`, { method: 'POST', body: JSON.stringify({ type, paths }) }).then(r => r.json()) as { windows: number }
     if (!windows) openWindow()

@@ -1,6 +1,6 @@
 # osmium
 
-osmium is a nice minimalist shell & editor & stuff: terminals, files, web pages and coding agents, each a tab in one quiet window. agents run on [opencode](https://opencode.ai) 2, with your claude plan, chatgpt account or any other provider you connect to it.
+osmium is a nice minimalist shell & editor & stuff: terminals, files, local pages and coding agents, each a tab in one quiet window. agents run on [opencode](https://opencode.ai) 2, with your claude plan, chatgpt account or any other provider you connect to it.
 
 https://github.com/user-attachments/assets/45b2af43-8a52-429a-8e30-2b74f2397556
 
@@ -33,7 +33,7 @@ open osmium from your apps, or run `osm term`. `opt` is `alt` on windows and lin
 | keys | does |
 |---|---|
 | hold `opt` | shows the sidebar |
-| `opt t` | new tab: then `t` terminal, `a` agent, `w` web, `e` editor |
+| `opt t` | new tab: then `t` terminal, `a` agent, `w` web (local files), `e` editor |
 | `opt [` `opt ]` | switch tabs |
 | `opt r` | rename a tab |
 | `opt w` | close a tab, and stop what is in it |
@@ -46,7 +46,8 @@ from a terminal:
 ```bash
 osm term
 osm edit ~/.osm/osm.yaml # your settings
-osm web github.com       # or ./index.html, or ./part.step
+osm web notes.md         # or ./index.html, ./shot.png, ./part.step
+osm web github.com       # sites open in your browser
 osm agent
 ```
 
