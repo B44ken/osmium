@@ -352,7 +352,7 @@ a web tab shows a file from your computer: a page, a note or a picture. sites ar
 | `.md` | rendered, with its pictures. links to other files open in the tab |
 | `.png` `.jpg` `.jpeg` `.gif` `.webp` `.svg` `.avif` `.pdf` | your browser's own view of them |
 | other text | plain text |
-| `.step` `.stp` `.glb` | a [3d model](#3d-models) |
+| `.step` `.stp` `.stl` `.glb` | a [3d model](#3d-models) |
 
 **sites.** `osm web https://github.com` opens your default browser, and no tab. so does `localhost:3000`, or `github.com` when there is no file by that name. an address typed into an empty web tab does the same. links in an agent's reply or in a `.md` file open in your browser too. tabs that showed a site in an older osmium are dropped.
 
@@ -362,7 +362,7 @@ a web tab shows a file from your computer: a page, a note or a picture. sites ar
 
 ## 3d models
 
-`osm web ./part.step` shows a 3d model. `.step`, `.stp` and `.glb` work, from your computer. for one on a site, download it first.
+`osm web ./part.step` shows a 3d model. `.step`, `.stp`, `.stl` and `.glb` work, from your computer. for one on a site, download it first.
 
 drag to orbit, drag with the right button to pan, scroll to zoom. `fit` brings the whole model back into view. your file is read on your computer, but the code that decodes step files comes from jsdelivr.
 

@@ -2,7 +2,7 @@
 // the one way in: the commands, and the parts of osmium that run as processes of their own
 import { always, close, open, restart, start, stop } from '../server/open'
 
-const help = `osmium\n  osm term\n  osm edit PATH...\n  osm web PATH (html, md, pictures, pdf, text, step, stp, glb)\n  osm web URL (in your browser)\n  osm agent\n  osm restart\n  osm quit\n  osm server always [on|off]\n  osm remote [on|off|register|connect]\n  osm opencode ARGS... (the one agents use, such as: osm opencode auth login)`
+const help = `osmium\n  osm term\n  osm edit PATH...\n  osm web PATH (html, md, pictures, pdf, text, step, stp, stl, glb)\n  osm web URL (in your browser)\n  osm agent\n  osm restart\n  osm quit\n  osm server always [on|off]\n  osm remote [on|off|register|connect]\n  osm opencode ARGS... (the one agents use, such as: osm opencode auth login)`
 
 const [sub, ...rest] = process.argv.slice(2)
 const [action, ...options] = rest

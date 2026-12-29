@@ -194,7 +194,7 @@ function makeWeb(tab: Tab, address: string) {
         if (!local) { makeFrame(tab, url); tab.focus = focus; return }
         // a frame cannot carry the hosted page's token to the pc
         if (pc.token) { note.textContent = 'files on your pc open only from its own address.'; return }
-        if (/\.(step|stp|glb)$/i.test(tab.title)) { makeFrame(tab, `/model?${new URLSearchParams({ path: tab.title })}`); return }
+        if (/\.(step|stp|stl|glb)$/i.test(tab.title)) { makeFrame(tab, `/model?${new URLSearchParams({ path: tab.title })}`); return }
         // no sandbox around a pdf, which a browser would not show in one. the server shuts in all the rest itself too
         makeFrame(tab, served(url), /\.pdf$/i.test(tab.title) ? undefined : 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox')
         tab.focus = focus
