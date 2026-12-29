@@ -595,6 +595,11 @@ function listen(target: Window) {
     }))
 }
 listen(window)
+// a page of another site keeps its keys to itself, so the native windows pass alt's on from there
+;(window as any).osmKey = ({ type, ...event }: KeyboardEventInit & { type: string }) => {
+    const frame = document.activeElement
+    if (frame instanceof HTMLIFrameElement && !frame.contentDocument) window.dispatchEvent(new KeyboardEvent(type, event))
+}
 aside.inert = true
 
 // the same tabs as last time: running agents reattach, stopped ones resume when picked, terminals start again in their directory

@@ -3,37 +3,15 @@ import AppKit
 import WebKit
 
 @MainActor
-class Osmium: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate {
-    var window: GlassWindow?
-    var web: WKWebView!
-    var home: URL?          // the page's address, once the server is up
-    var waiting: [String] = []   // files finder asked for before that
-    var told = false        // the server is already quitting
+class Osmium: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+    let window: GlassWindow
+    let web: WKWebView
+    let home: URL           // the page's address
+    var told: Bool          // the server is already quitting
 
-    override init() {
-        super.init()
-        setupMenu()
-        NSApp.delegate = self
-        let args = CommandLine.arguments
-        if let at = args.firstIndex(of: "--url"), args.count > at + 3, let url = URL(string: args[at + 1]), let width = Double(args[at + 2]), let height = Double(args[at + 3]) {
-            told = true   // another computer's osmium stays on when its window here closes
-            open(url, CGSize(width: width, height: height))
-            return
-        }
-        // `osm start` makes sure the server is up, then prints: url width height
-        osm(["start"]) { ok, out in
-            let line = out.split(separator: "\n").last { $0.hasPrefix("http") }?.split(separator: " ") ?? []
-            guard ok, line.count == 3, let url = URL(string: String(line[0])), let width = Double(line[1]), let height = Double(line[2]) else {
-                self.told = true   // there is no server to quit
-                self.alert("the osmium server did not start", "see ~/.osm/log.txt")
-                return NSApp.terminate(nil)
-            }
-            self.open(url, CGSize(width: width, height: height))
-        }
-    }
-
-    func open(_ url: URL, _ size: CGSize) {
+    init(_ url: URL, _ size: CGSize, remote: Bool) {
         home = url
+        told = remote   // another computer's osmium stays on when its window here closes
         let config = WKWebViewConfiguration()
         config.preferences.inactiveSchedulingPolicy = .none   // cmd+w only hides the window
         // the page shows the real glass behind it, and uses this mac's accent colour
@@ -45,45 +23,34 @@ class Osmium: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegat
                 document.documentElement.style.setProperty('--accent', 'rgb(\(rgb))')
             }
             """, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        // a page of another site keeps its keys to itself, so this runs in each and passes option's on to the shell. it is in a
+        // world of its own, so that a page can't pass on keys nobody pressed
+        let world = WKContentWorld.world(name: "osmium")
+        config.userContentController.addUserScript(WKUserScript(source: """
+            for (const type of ['keydown', 'keyup']) addEventListener(type, ({ isTrusted, code, key, altKey, ctrlKey, repeat }) => {
+                if (isTrusted && (altKey || key === 'Alt') && !ctrlKey) webkit.messageHandlers.key.postMessage(JSON.stringify({ type, code, key, altKey, repeat }))
+            }, true)
+            """, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world))
         web = WKWebView(frame: .zero, configuration: config)
         web.setValue(false, forKey: "drawsBackground")
         web.underPageBackgroundColor = .clear
+        window = GlassWindow(size, web)
+        super.init()
         web.uiDelegate = self
         web.navigationDelegate = self
-        let window = GlassWindow(size: size, web)
-        self.window = window
-        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { self.forward($0); return $0 }
+        config.userContentController.add(self, contentWorld: world, name: "key")
         web.load(URLRequest(url: url))
-        show()
-        if !waiting.isEmpty { osm(["edit"] + waiting); waiting = [] }
     }
 
     func show() {
-        window?.makeKeyAndOrderFront(nil)
-        window?.makeFirstResponder(web)
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(web)
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    // a page of another site keeps its keys to itself, so option's are played to the shell as well
-    func forward(_ event: NSEvent) {
-        guard event.window === window else { return }
-        let codes: [UInt16: String] = [58: "AltLeft", 61: "AltRight", 17: "KeyT", 13: "KeyW", 15: "KeyR", 12: "KeyQ", 33: "BracketLeft", 30: "BracketRight", 24: "Equal", 27: "Minus"]
-        let alt = event.modifierFlags.contains(.option)
-        guard let code = codes[event.keyCode], alt || code.hasPrefix("Alt"), !event.modifierFlags.contains(.control) else { return }
-        let down = event.type == .flagsChanged ? alt : event.type == .keyDown
-        let again = event.type != .flagsChanged && event.isARepeat
-        web.evaluateJavaScript("""
-            (() => {
-                const frame = document.activeElement
-                if (frame?.tagName !== 'IFRAME') return
-                try { if (frame.contentWindow.document) return } catch {}
-                window.dispatchEvent(new KeyboardEvent('\(down ? "keydown" : "keyup")', { code: '\(code)', key: '\(code.hasPrefix("Alt") ? "Alt" : "")', altKey: \(alt), repeat: \(again) }))
-            })()
-            """)
+    func userContentController(_ content: WKUserContentController, didReceive message: WKScriptMessage) {
+        web.evaluateJavaScript("window.osmKey?.(\(message.body))")
     }
-
-    // MARK: the page
-
     // the page closes itself when the server says it is quitting
     func webViewDidClose(_ webView: WKWebView) { told = true; NSApp.terminate(nil) }
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
@@ -92,53 +59,36 @@ class Osmium: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegat
     }
     // nothing may take the shell's own page away, such as a dropped file
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-        guard let url = action.request.url, action.targetFrame?.isMainFrame == true, url.host() != home?.host() || url.port != home?.port else { return decisionHandler(.allow) }
+        guard let url = action.request.url, action.targetFrame?.isMainFrame == true, url.host() != home.host() || url.port != home.port else { return decisionHandler(.allow) }
         decisionHandler(.cancel)
         browse(url)
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
     private func browse(_ url: URL?) { if let url, ["http", "https"].contains(url.scheme) { NSWorkspace.shared.open(url) } }
 
-    // MARK: the app
-
+    // before the window, so files that osmium was opened with find it there
+    func applicationWillFinishLaunching(_ notification: Notification) { show() }
     func application(_ application: NSApplication, open urls: [URL]) {
-        let files = urls.filter(\.isFileURL).map(\.path)
-        if home == nil { waiting += files } else if !files.isEmpty { show(); osm(["edit"] + files) }
+        show()
+        _ = try? osm(["edit"] + urls.map(\.path))
     }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { show(); return true }
     // cmd+q quits, as opt+q does; the server keeps the tabs for next time, and starts again unseen if remote is on
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard !told, let home else { return .terminateNow }
-        told = true
-        var request = URLRequest(url: home.appending(path: "quit"), timeoutInterval: 3)
-        request.httpMethod = "POST"
-        URLSession.shared.dataTask(with: request) { _, _, _ in Task { @MainActor in sender.reply(toApplicationShouldTerminate: true) } }.resume()
-        return .terminateLater
-    }
+    func applicationWillTerminate(_ notification: Notification) { if !told { _ = try? osm(["close"]).readToEnd() } }
+}
 
-    func alert(_ title: String, _ text: String) {
-        let alert = NSAlert()
-        alert.messageText = title; alert.informativeText = text
-        alert.runModal()
+// osm is beside this program: the whole of osmium in a release, else a script mkapp wrote that runs the source
+func osm(_ args: [String]) throws -> FileHandle {
+    let process = Process(), out = Pipe()
+    process.executableURL = Bundle.main.url(forAuxiliaryExecutable: "osm")
+    // finder starts apps with a bare PATH, so whatever installed this noted the one of its terminal
+    if let path = Bundle.main.object(forInfoDictionaryKey: "OsmiumPath") as? String {
+        process.environment = ProcessInfo.processInfo.environment.merging(["PATH": path]) { $1 }
     }
-
-    // osm is beside this program: the whole of osmium in a release, else a script mkapp wrote that runs the source
-    func osm(_ args: [String], done: @escaping @MainActor (Bool, String) -> Void = { _, _ in }) {
-        let process = Process(), out = Pipe()
-        process.executableURL = Bundle.main.url(forAuxiliaryExecutable: "osm")
-        // finder starts apps with a bare PATH, so whatever installed this noted the one of its terminal
-        if let path = Bundle.main.object(forInfoDictionaryKey: "OsmiumPath") as? String {
-            process.environment = ProcessInfo.processInfo.environment.merging(["PATH": path]) { $1 }
-        }
-        process.arguments = args
-        process.standardOutput = out
-        process.terminationHandler = { process in
-            let text = String(decoding: out.fileHandleForReading.availableData, as: UTF8.self), ok = process.terminationStatus == 0
-            Task { @MainActor in done(ok, text) }
-        }
-        do { try process.run() } catch { done(false, "") }
-    }
+    process.arguments = args
+    process.standardOutput = out
+    try process.run()
+    return out.fileHandleForReading
 }
 
 final class GlassWindow: NSWindow {
@@ -146,9 +96,8 @@ final class GlassWindow: NSWindow {
     override var canBecomeMain: Bool { true }
 
     // osm.yaml has the first size; after that the window comes back as it was left
-    init(size: CGSize, _ content: NSView) {
+    init(_ size: CGSize, _ content: NSView) {
         super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .resizable], backing: .buffered, defer: false)
-        isReleasedWhenClosed = false
         isOpaque = false
         backgroundColor = .clear
         let glass = NSVisualEffectView()
@@ -169,31 +118,38 @@ final class GlassWindow: NSWindow {
 
     // a borderless window has no title bar: the 8pt at its edges resize it, and the 8pt inside those move it
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown, let b = contentView?.bounds {
-            let resize = !b.insetBy(dx: 8, dy: 8).contains(event.locationInWindow)
-            let drag = !b.insetBy(dx: 16, dy: 16).contains(event.locationInWindow)
-            if drag && !resize { return performDrag(with: event) }
+        if event.type == .leftMouseDown, let edge = contentView?.bounds.insetBy(dx: 8, dy: 8),
+           edge.contains(event.locationInWindow), !edge.insetBy(dx: 8, dy: 8).contains(event.locationInWindow) {
+            return performDrag(with: event)
         }
         super.sendEvent(event)
     }
 }
 
-@MainActor
-func setupMenu() {
-    let app = NSApplication.shared
-    app.setActivationPolicy(.regular)
-    let bar = NSMenu()
-    func add(_ title: String, _ items: [NSMenuItem]) {
-        let item = NSMenuItem(), menu = NSMenu(title: title)
-        items.forEach(menu.addItem)
-        item.submenu = menu
-        bar.addItem(item)
-    }
-    func item(_ title: String, _ action: String, _ key: String) -> NSMenuItem { NSMenuItem(title: title, action: Selector((action)), keyEquivalent: key) }
-    add("Osmium", [item("Quit", "terminate:", "q")])
-    let redo = item("Redo", "redo:", "z")
-    redo.keyEquivalentModifierMask = [.command, .shift]
-    add("Edit", [item("Undo", "undo:", "z"), redo, .separator(), item("Cut", "cut:", "x"), item("Copy", "copy:", "c"), item("Paste", "paste:", "v"), item("Select All", "selectAll:", "a")])
-    add("Window", [item("Close", "orderOut:", "w")])   // hides it; nothing in it stops
-    app.mainMenu = bar
+let app = NSApplication.shared
+app.setActivationPolicy(.regular)
+app.mainMenu = NSMenu()
+@MainActor func add(_ title: String, _ items: [(String, Selector, String)]) {
+    let menu = NSMenu(title: title)
+    for (title, action, key) in items { menu.addItem(withTitle: title, action: action, keyEquivalent: key) }
+    app.mainMenu!.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = menu
 }
+add("Osmium", [("Quit", #selector(NSApplication.terminate), "q")])
+add("Edit", [("Undo", Selector(("undo:")), "z"), ("Redo", Selector(("redo:")), "Z"), ("Cut", #selector(NSText.cut), "x"),
+    ("Copy", #selector(NSText.copy(_:)), "c"), ("Paste", #selector(NSText.paste), "v"), ("Select All", #selector(NSText.selectAll), "a")])
+add("Window", [("Close", #selector(NSWindow.orderOut), "w")])   // hides it; nothing in it stops
+
+// url width height, for another computer's osmium after --url. else `osm start` makes sure the server is up and prints them
+let remote = CommandLine.arguments.dropFirst().first == "--url"
+let out = remote ? nil : try? osm(["start"]).readToEnd()
+let line = remote ? Array(CommandLine.arguments.dropFirst(2)) : String(decoding: out ?? Data(), as: UTF8.self).split(whereSeparator: \.isWhitespace).map(String.init)
+guard line.count == 3, let url = URL(string: line[0]), let width = Double(line[1]), let height = Double(line[2]) else {
+    let alert = NSAlert()
+    alert.messageText = "the osmium server did not start"
+    alert.informativeText = "see ~/.osm/log.txt"
+    alert.runModal()
+    exit(1)
+}
+let osmium = Osmium(url, CGSize(width: width, height: height), remote: remote)
+app.delegate = osmium
+app.run()

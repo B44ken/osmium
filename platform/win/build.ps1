@@ -9,35 +9,20 @@ try {
     $version = '1.0.2903.40'; $package = "$out\webview2-$version"
     if (-not (Test-Path $package)) {
         Invoke-WebRequest -UseBasicParsing "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$version/microsoft.web.webview2.$version.nupkg" -OutFile "$package.zip"
+        if ((Get-FileHash "$package.zip").Hash -ne 'ef128016dd1e51c59178c827ed5b8aa3322c57afa8675d930f8109505542ad74') { throw 'webview2 is not the one osmium was made with' }
         Expand-Archive "$package.zip" $package; Remove-Item "$package.zip"
     }
-    $dlls = "$package\lib\net462\Microsoft.Web.WebView2.Core.dll", "$package\lib\net462\Microsoft.Web.WebView2.WinForms.dll", "$package\runtimes\win-x64\native\WebView2Loader.dll"
-    foreach ($dll in $dlls) {
-        $signature = Get-AuthenticodeSignature $dll
-        if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw "bad signature on $dll" }
-        $target = Join-Path $out (Split-Path $dll -Leaf)
-        # a running Osmium.exe may have these loaded; the same file is already in place
-        if ((Test-Path $target) -and (Get-FileHash $target).Hash -eq (Get-FileHash $dll).Hash) { continue }
-        Copy-Item $dll $target -Force
-    }
+    # a running Osmium.exe has these loaded; they change only with $version, and then with the next build
+    Copy-Item "$package\lib\net462\*.Core.dll", "$package\lib\net462\*.WinForms.dll", "$package\runtimes\win-x64\native\WebView2Loader.dll" $out -Force -ErrorAction SilentlyContinue
 
     $exe = "$out\Osmium.exe"; $new = "$out\Osmium.new.exe"; $old = "$out\Osmium.old.exe"
-    if (Test-Path $new) { Remove-Item $new -Force }
-    $ErrorActionPreference = 'Continue'
     $output = & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 "/out:$new" "/win32icon:$PSScriptRoot\osmium.ico" `
-        "/r:$out\Microsoft.Web.WebView2.Core.dll" "/r:$out\Microsoft.Web.WebView2.WinForms.dll" /r:System.Windows.Forms.dll /r:System.Drawing.dll "$PSScriptRoot\Osmium.cs" 2>&1 | Out-String
-    $code = $LASTEXITCODE
-    $ErrorActionPreference = 'Stop'
-    if ($code) { throw "compile failed`n$output" }
-
-    # the running exe can be renamed but not replaced; an .old still in use blocks the swap until a later run
-    if (Test-Path $old) { Remove-Item $old -Force -ErrorAction SilentlyContinue }
-    try {
-        if (Test-Path $exe) { Rename-Item $exe $old -ErrorAction Stop }
-        Move-Item $new $exe -Force -ErrorAction Stop
-    } catch {
-        if (-not (Test-Path $exe) -and (Test-Path $old)) { Rename-Item $old $exe -ErrorAction SilentlyContinue }
-    }
+        "/r:$out\Microsoft.Web.WebView2.Core.dll" "/r:$out\Microsoft.Web.WebView2.WinForms.dll" /r:System.Windows.Forms.dll /r:System.Drawing.dll "$PSScriptRoot\Osmium.cs" | Out-String
+    if ($LASTEXITCODE) { throw "compile failed`n$output" }
+    # the running exe can be renamed but not replaced. an .old still in use means that this one isn't
+    Remove-Item $old -Force -ErrorAction SilentlyContinue
+    Move-Item $exe $old -ErrorAction SilentlyContinue
+    Move-Item $new $exe -Force
 
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Programs'))\Osmium.lnk")
     $shortcut.TargetPath = "$out\Osmium.exe"; $shortcut.WorkingDirectory = $env:USERPROFILE; $shortcut.Description = 'terminal, editor and agents'; $shortcut.Save()

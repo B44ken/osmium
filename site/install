@@ -1,6 +1,6 @@
 #!/bin/bash
 # installs or updates osmium on a mac or linux: curl -fsSL osm.boratto.ca/install | bash
-# no sudo, and safe to run again. it downloads the app that platform/build.ts makes
+# no sudo, and safe to run again. it downloads the app that platform/build.sh makes
 
 say() { printf '%s\n' "$*"; }
 die() { printf '\n%s\n' "$*" >&2; exit 1; }

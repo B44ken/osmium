@@ -9,51 +9,35 @@ NEW="$APP.new"
 rm -rf "$NEW"
 trap 'rm -rf "$NEW"' EXIT
 mkdir -p "$NEW/Contents/MacOS"
-swiftc -O -swift-version 6 -target "${ARCH:-$(uname -m)}-apple-macosx26.0" main.swift window.swift -o "$NEW/Contents/MacOS/Osmium"
+swiftc -O -swift-version 6 -target "${ARCH:-$(uname -m)}-apple-macosx26.0" window.swift -o "$NEW/Contents/MacOS/Osmium"
 if [ -n "$2" ]; then cp "$2" "$NEW/Contents/MacOS/osm"
 else
-  root=$(cd ../.. && pwd) bun=$(command -v bun)
-  printf '#!/bin/sh\nexec "%s" "%s/core/cmd/osm.ts" "$@"\n' "$bun" "$root" > "$NEW/Contents/MacOS/osm"
+  printf '#!/bin/sh\nexec "%s" "%s/core/cmd/osm.ts" "$@"\n' "$(command -v bun)" "$(cd ../.. && pwd)" > "$NEW/Contents/MacOS/osm"
   chmod +x "$NEW/Contents/MacOS/osm"
 fi
 
-cat > "$NEW/Contents/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleExecutable</key>      <string>Osmium</string>
-  <key>CFBundleIdentifier</key>      <string>com.brad.osmium</string>
-  <key>CFBundleName</key>            <string>Osmium</string>
-  <key>CFBundlePackageType</key>     <string>APPL</string>
-  <key>CFBundleShortVersionString</key> <string>1.0</string>
-  <key>CFBundleVersion</key>         <string>1</string>
-  <key>LSMinimumSystemVersion</key>  <string>26.0</string>
-  <key>NSHighResolutionCapable</key> <true/>
-  <key>NSPrincipalClass</key>        <string>NSApplication</string>
-  <key>NSAppTransportSecurity</key>  <dict><key>NSAllowsLocalNetworking</key><true/></dict>
-  <key>CFBundleDocumentTypes</key>
-  <array><dict>
-    <key>CFBundleTypeName</key>     <string>Text</string>
-    <key>CFBundleTypeRole</key>     <string>Editor</string>
-    <key>LSHandlerRank</key>        <string>Alternate</string>
-    <key>LSItemContentTypes</key>   <array><string>public.text</string><string>public.data</string></array>
-  </dict><dict>
-    <key>CFBundleTypeName</key>     <string>Source and configuration</string>
-    <key>CFBundleTypeRole</key>     <string>Editor</string>
-    <key>LSHandlerRank</key>        <string>Alternate</string>
-    <key>CFBundleTypeExtensions</key><array><string>ts</string><string>tsx</string><string>toml</string></array>
-  </dict></array>
-</dict>
-</plist>
-PLIST
+plutil -convert xml1 -o "$NEW/Contents/Info.plist" - <<'JSON'
+{
+  "CFBundleExecutable": "Osmium",
+  "CFBundleIdentifier": "com.brad.osmium",
+  "CFBundleName": "Osmium",
+  "CFBundlePackageType": "APPL",
+  "CFBundleShortVersionString": "1.0",
+  "CFBundleVersion": "1",
+  "LSMinimumSystemVersion": "26.0",
+  "NSHighResolutionCapable": true,
+  "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true },
+  "CFBundleDocumentTypes": [
+    { "CFBundleTypeName": "Text", "CFBundleTypeRole": "Editor", "LSHandlerRank": "Alternate", "LSItemContentTypes": ["public.text", "public.data"] },
+    { "CFBundleTypeName": "Source and configuration", "CFBundleTypeRole": "Editor", "LSHandlerRank": "Alternate", "CFBundleTypeExtensions": ["ts", "tsx", "toml"] }
+  ]
+}
+JSON
 # finder starts apps with a bare PATH, which would leave the server without what your terminal has. site/install notes a release's
 [ -n "$2" ] || plutil -insert OsmiumPath -string "$PATH" "$NEW/Contents/Info.plist"
 codesign -f -s - "$NEW/Contents/MacOS/osm" "$NEW" 2>/dev/null
-# a release is only packed
-[ -z "$2" ] || { rm -rf "$APP"; mv "$NEW" "$APP"; exit; }
-
 rm -rf "$APP"
 mv "$NEW" "$APP"
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"
-echo "installed $APP"
+# a release is only packed
+[ -n "$2" ] || /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"
+echo "made $APP"

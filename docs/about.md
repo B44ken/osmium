@@ -199,7 +199,7 @@ without those, or before you allow the sandbox on ubuntu, osmium opens in a brow
 
 **update:** `git pull && bun install --frozen-lockfile`, then quit and reopen osmium. the window is rebuilt by itself when its source has changed.
 
-a change in `core/` is picked up by `osm restart`. to make a release archive, run `bun platform/build.ts`, which leaves it in `dist/`. it makes one for `darwin-arm64`; name `linux-x64` or `linux-arm64` for those, which need docker to build the window. `darwin-x64` and `windows-x64` are accepted too, but nobody has tried them, and the windows one has no window in it.
+a change in `core/` is picked up by `osm restart`. to make a release archive, run `sh platform/build.sh`, which leaves it in `dist/`. it makes one for `darwin-arm64`; name `linux-x64` or `linux-arm64` for those, which need docker to build the window. `darwin-x64` and `windows-x64` are accepted too, but nobody has tried them, and the windows one has no window in it.
 
 `bun test` runs the tests.
 

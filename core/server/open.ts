@@ -199,6 +199,9 @@ export async function restart() {
     throw new Error(`osmium did not come back; see ${log}`)
 }
 
+// for the native window, when it closes. unlike stop, a server that remote needs starts again
+export const close = () => fetch(`${base()}/quit`, { method: 'POST', signal: AbortSignal.timeout(3000) }).catch(() => {})
+
 export async function stop() {
     if (await up()) return void await fetch(`${base()}/quit?stop`, { method: 'POST' })
     // no server to tell (it is between crashes or relaunching): tell its supervisor through the control pipe to end

@@ -1,17 +1,15 @@
 // the linux app: one window around the page, as platform/win/Osmium.cs is on windows. built by build.sh.
 #include <gtk/gtk.h>
 #include <webkit/webkit.h>
-#include <libsoup/soup.h>
 #include <stdlib.h>
 #include <string.h>
 
 static GtkWindow *window;
 static WebKitWebView *web;
-static const char *address;         // set by --url: another computer's osmium, which stays on when its window here closes
-static char *home;                  // the page's address
+static gboolean remote;             // set by --url: another computer's osmium, which stays on when its window here closes
+static char *home = "http://localhost/";   // the page's address, once it is known
 static int width = 900, height = 600;
 static gboolean told;               // the server is already quitting
-static gboolean held[256];          // keys down, to tell a repeat
 
 // osm is beside this program: the whole of osmium in a release, else a script build.sh wrote that runs the source
 static GSubprocess *osm(GSubprocessFlags flags, const char *command, GFile **files, int count) {
@@ -30,70 +28,32 @@ static GSubprocess *osm(GSubprocessFlags flags, const char *command, GFile **fil
 static gboolean start(void) {
     g_autoptr(GSubprocess) process = osm(G_SUBPROCESS_FLAGS_STDOUT_PIPE, "start", NULL, 0);
     g_autofree char *out = NULL;
-    if (!process || !g_subprocess_communicate_utf8(process, NULL, NULL, &out, NULL, NULL) || !g_subprocess_get_successful(process) || !out) return FALSE;
-    g_auto(GStrv) lines = g_strsplit(out, "\n", -1);
-    for (int i = 0; lines[i]; i++) {
-        if (!g_str_has_prefix(lines[i], "http")) continue;
-        g_auto(GStrv) parts = g_strsplit(lines[i], " ", -1);
-        if (g_strv_length(parts) != 3) continue;
-        g_free(home);
-        home = g_strdup(parts[0]);
-        width = atoi(parts[1]);
-        height = atoi(parts[2]);
-    }
-    return home != NULL;
+    if (!process || !g_subprocess_communicate_utf8(process, NULL, NULL, &out, NULL, NULL) || !out) return FALSE;
+    return sscanf(out, "%ms %d %d", &home, &width, &height) == 3;
 }
 
 // closing the window stops everything, as alt+q does; the server keeps the tabs for next time
 static gboolean closing(GtkWindow *w, gpointer data) {
-    if (address || told) return FALSE;
-    told = TRUE;
-    g_autofree char *url = g_strconcat(home, "quit", NULL);
-    g_autoptr(SoupSession) session = soup_session_new_with_options("timeout", 3, "proxy-resolver", NULL, NULL);
-    g_autoptr(SoupMessage) message = soup_message_new("POST", url);
-    g_autoptr(GBytes) reply = soup_session_send_and_read(session, message, NULL, NULL);
+    g_autoptr(GSubprocess) process = told ? NULL : osm(G_SUBPROCESS_FLAGS_NONE, "close", NULL, 0);
+    if (process) g_subprocess_wait(process, NULL, NULL);
     return FALSE;
 }
 
-// a page of another site keeps its keys to itself, so alt's are played to the shell as well
-static void forward(GtkEventControllerKey *controller, guint keyval, guint code, GdkModifierType state, gboolean down) {
-    static const struct { guint code; const char *name; } keys[] = { // where the key is, not what the layout types
-        {64, "AltLeft"}, {108, "AltRight"}, {28, "KeyT"}, {25, "KeyW"}, {27, "KeyR"}, {24, "KeyQ"}, {34, "BracketLeft"}, {35, "BracketRight"}, {21, "Equal"}, {20, "Minus"},
-    };
-    static guint32 at[G_N_ELEMENTS(held)];
-    if (code >= G_N_ELEMENTS(held)) return;
-    // webkit sends a press the page did not use round again: the same time, maybe after the release
-    guint32 time = gtk_event_controller_get_current_event_time(GTK_EVENT_CONTROLLER(controller));
-    if (down && time == at[code]) return;
-    if (down) at[code] = time;
-    gboolean again = down && held[code];
-    held[code] = down;
-    const char *name = NULL;
-    for (guint i = 0; i < G_N_ELEMENTS(keys); i++) if (keys[i].code == code) name = keys[i].name;
-    if (!name || state & GDK_CONTROL_MASK) return;
-    gboolean is_alt = g_str_has_prefix(name, "Alt");
-    if (is_alt && keyval == GDK_KEY_ISO_Level3_Shift) return;   // altgr types characters
-    gboolean alt = is_alt ? down : (state & GDK_ALT_MASK) != 0;
-    if (!alt && !is_alt) return;
-    g_autofree char *script = g_strdup_printf(
-        "(() => {"
-        "    const frame = document.activeElement;"
-        "    if (frame?.tagName !== 'IFRAME') return;"
-        "    try { if (frame.contentWindow.document) return } catch {}"
-        "    window.dispatchEvent(new KeyboardEvent('%s', { code: '%s', key: '%s', altKey: %s, repeat: %s }));"
-        "})()", down ? "keydown" : "keyup", name, is_alt ? "Alt" : "", alt ? "true" : "false", again ? "true" : "false");
+// a page of another site keeps its keys to itself, so this runs in each and passes alt's on to the shell. it is in a world
+// of its own, so that a page can't pass on keys nobody pressed
+static const char *listener =
+    "for (const type of ['keydown', 'keyup']) addEventListener(type, ({ isTrusted, code, key, altKey, ctrlKey, repeat }) => {"
+    "    if (isTrusted && (altKey || key === 'Alt') && !ctrlKey) webkit.messageHandlers.key.postMessage(JSON.stringify({ type, code, key, altKey, repeat }))"
+    "}, true);"
+    // ctrl+shift+c copies, as in any linux terminal; webkit has the other clipboard keys already
+    "addEventListener('keydown', event => {"
+    "    if (!event.isTrusted || !event.ctrlKey || event.key !== 'C') return;"
+    "    event.preventDefault(); event.stopImmediatePropagation(); document.execCommand('copy');"
+    "}, true)";
+static void passed(WebKitUserContentManager *content, JSCValue *event, gpointer data) {
+    g_autofree char *json = jsc_value_to_string(event), *script = g_strdup_printf("window.osmKey?.(%s)", json);
     webkit_web_view_evaluate_javascript(web, script, -1, NULL, NULL, NULL, NULL, NULL);
 }
-static gboolean pressed(GtkEventControllerKey *c, guint keyval, guint code, GdkModifierType state, gpointer data) {
-    // ctrl+shift+c copies, as in any linux terminal; webkit has the other clipboard keys already
-    if (state & GDK_CONTROL_MASK && keyval == GDK_KEY_C) {
-        webkit_web_view_execute_editing_command(web, WEBKIT_EDITING_COMMAND_COPY);
-        return TRUE;
-    }
-    forward(c, keyval, code, state, TRUE);
-    return FALSE;
-}
-static void released(GtkEventControllerKey *c, guint keyval, guint code, GdkModifierType state, gpointer data) { forward(c, keyval, code, state, FALSE); }
 
 static void browse(const char *uri) {
     if (uri && (g_str_has_prefix(uri, "http://") || g_str_has_prefix(uri, "https://"))) g_app_info_launch_default_for_uri(uri, NULL, NULL);
@@ -110,11 +70,8 @@ static gboolean decide(WebKitWebView *view, WebKitPolicyDecision *decision, WebK
     WebKitResponsePolicyDecision *response = WEBKIT_RESPONSE_POLICY_DECISION(decision);
     if (!webkit_response_policy_decision_is_main_frame_main_resource(response)) return FALSE;
     const char *uri = webkit_uri_request_get_uri(webkit_response_policy_decision_get_request(response));
-    g_autofree char *host = NULL, *ours = NULL;
-    int port = -1, our_port = -1;
-    g_uri_split_network(uri, G_URI_FLAGS_NONE, NULL, &host, &port, NULL);
-    g_uri_split_network(home, G_URI_FLAGS_NONE, NULL, &ours, &our_port, NULL);
-    if (!g_strcmp0(host, ours) && port == our_port) return FALSE;
+    g_autofree char *ours = g_uri_resolve_relative(home, "/", G_URI_FLAGS_NONE, NULL);
+    if (ours && g_str_has_prefix(uri, ours)) return FALSE;
     webkit_policy_decision_ignore(decision);
     browse(uri);
     return TRUE;
@@ -123,14 +80,6 @@ static gboolean decide(WebKitWebView *view, WebKitPolicyDecision *decision, WebK
 // the page closes itself when the server says it is quitting
 static void closed(WebKitWebView *view, gpointer data) { told = TRUE; gtk_window_destroy(window); }
 static void crashed(WebKitWebView *view, WebKitWebProcessTerminationReason reason, gpointer data) { webkit_web_view_reload(view); }
-static void titled(WebKitWebView *view, GParamSpec *p, gpointer data) {
-    const char *title = webkit_web_view_get_title(view);
-    if (title && *title) gtk_window_set_title(window, title);
-}
-static void activity(GtkWindow *w, GParamSpec *p, gpointer data) {
-    memset(held, 0, sizeof held);   // a key let go of elsewhere was never seen going up
-    if (gtk_window_is_active(w)) gtk_widget_grab_focus(GTK_WIDGET(web));
-}
 
 static void create(GtkApplication *app) {
     g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", TRUE, NULL);
@@ -144,10 +93,9 @@ static void create(GtkApplication *app) {
     g_autofree char *cache = g_build_filename(data, "cache", NULL);
     g_autofree char *cookies = g_build_filename(data, "cookies.sqlite", NULL);
     g_mkdir_with_parents(data, 0700);
-    WebKitNetworkSession *session = webkit_network_session_new(data, cache);
+    g_autoptr(WebKitNetworkSession) session = webkit_network_session_new(data, cache);
     webkit_cookie_manager_set_persistent_storage(webkit_network_session_get_cookie_manager(session), cookies, WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
     web = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "network-session", session, NULL));
-    g_object_unref(session);
 
     GdkRGBA background = { 0x30 / 255.0, 0x31 / 255.0, 0x33 / 255.0, 1 };
     webkit_web_view_set_background_color(web, &background);
@@ -155,46 +103,30 @@ static void create(GtkApplication *app) {
     g_signal_connect(web, "create", G_CALLBACK(opened), NULL);
     g_signal_connect(web, "decide-policy", G_CALLBACK(decide), NULL);
     g_signal_connect(web, "web-process-terminated", G_CALLBACK(crashed), NULL);
-    g_signal_connect(web, "notify::title", G_CALLBACK(titled), NULL);
+    g_object_bind_property(web, "title", window, "title", G_BINDING_DEFAULT);
     g_signal_connect(window, "close-request", G_CALLBACK(closing), NULL);
-    g_signal_connect(window, "notify::is-active", G_CALLBACK(activity), NULL);
-    GtkEventController *keys = gtk_event_controller_key_new();
-    gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
-    g_signal_connect(keys, "key-pressed", G_CALLBACK(pressed), NULL);
-    g_signal_connect(keys, "key-released", G_CALLBACK(released), NULL);
-    gtk_widget_add_controller(GTK_WIDGET(window), keys);
-
+    WebKitUserContentManager *content = webkit_web_view_get_user_content_manager(web);
+    webkit_user_content_manager_add_script(content, webkit_user_script_new_for_world(listener,
+        WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, "osmium", NULL, NULL));
+    g_signal_connect(content, "script-message-received::key", G_CALLBACK(passed), NULL);
+    webkit_user_content_manager_register_script_message_handler(content, "key", "osmium");
     gtk_window_set_child(window, GTK_WIDGET(web));
-    webkit_web_view_load_uri(web, home);
-}
-
-static void failed(GtkApplication *app) {
-    GtkWindow *alert = GTK_WINDOW(gtk_application_window_new(app));
-    gtk_window_set_title(alert, "Osmium");
-    const char *text = "The osmium server did not start. See ~/.osm/log.txt";
-    GtkWidget *label = gtk_label_new(text);
-    gtk_label_set_wrap(GTK_LABEL(label), TRUE);
-    gtk_label_set_selectable(GTK_LABEL(label), TRUE);
-    gtk_widget_set_margin_top(label, 24); gtk_widget_set_margin_bottom(label, 24);
-    gtk_widget_set_margin_start(label, 24); gtk_widget_set_margin_end(label, 24);
-    gtk_window_set_child(alert, label);
-    gtk_window_present(alert);
 }
 
 // one window: opening the app again brings it to the front
-static void present(GtkApplication *app) {
+static void present(GtkApplication *app, gpointer data) {
     if (!window) {
-        if (address) { g_free(home); home = g_strdup(address); told = TRUE; }
-        else { told = FALSE; if (!start()) return failed(app); }
+        gboolean ok = remote || start();
+        told = remote || !ok;
         create(app);
+        if (ok) webkit_web_view_load_uri(web, home);
+        else webkit_web_view_load_html(web, "<title>Osmium</title><body style='color: white'>The osmium server did not start. See ~/.osm/log.txt", home);
     }
     gtk_window_present(window);
     gtk_widget_grab_focus(GTK_WIDGET(web));
 }
-static void activate(GtkApplication *app, gpointer data) { present(app); }
 static void files(GtkApplication *app, GFile **list, int count, const char *hint, gpointer data) {
-    present(app);
-    if (!window) return;
+    present(app, NULL);
     g_autoptr(GSubprocess) process = osm(G_SUBPROCESS_FLAGS_NONE, "edit", list, count);
 }
 
@@ -207,19 +139,20 @@ int main(int argc, char **argv) {
         return status ? 1 : 0;
     }
     if (argc > 2 && !strcmp(argv[1], "--url")) {
-        address = argv[2];
+        remote = TRUE;
+        home = argv[2];
         if (argc > 4) { width = atoi(argv[3]); height = atoi(argv[4]); }
         argc = 1;
     }
     // one app per address: a second server or another computer has a window of its own
     const char *port = g_getenv("OSM_PORT");
-    g_autofree char *id = address || (port && strcmp(port, "7222"))
-        ? g_strdup_printf("com.brad.osmium.w%08x", g_str_hash(address ? address : port))
+    g_autofree char *id = remote || (port && strcmp(port, "7222"))
+        ? g_strdup_printf("com.brad.osmium.w%08x", g_str_hash(remote ? home : port))
         : g_strdup("com.brad.osmium");
     g_set_prgname("com.brad.osmium");   // matches the .desktop file, so docks show its icon
     gtk_window_set_default_icon_name("com.brad.osmium");
     g_autoptr(GtkApplication) app = gtk_application_new(id, G_APPLICATION_HANDLES_OPEN);
-    g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
+    g_signal_connect(app, "activate", G_CALLBACK(present), NULL);
     g_signal_connect(app, "open", G_CALLBACK(files), NULL);
     return g_application_run(G_APPLICATION(app), argc, argv);
 }

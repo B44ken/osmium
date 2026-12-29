@@ -1,10 +1,10 @@
 #!/bin/sh
 # builds platform/linux/build/osmium and adds it to the app menu. `osm` runs this too, when the window's source has changed
-# `build.sh FILE` only builds the window, there, which is how platform/build.ts gets the one in a release
+# `build.sh FILE` only builds the window, there, which is how platform/build.sh gets the one in a release
 set -e
 cd "$(dirname "$0")"
 root=$(cd ../.. && pwd)
-libs="gtk4 webkitgtk-6.0 libsoup-3.0"
+libs="gtk4 webkitgtk-6.0"
 if ! command -v cc >/dev/null || ! pkg-config --exists $libs 2>/dev/null; then
     echo "osmium: its window needs a C compiler, gtk4 and webkitgtk-6.0
   debian, ubuntu:  sudo apt install gcc libc6-dev pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
@@ -14,13 +14,12 @@ if ! command -v cc >/dev/null || ! pkg-config --exists $libs 2>/dev/null; then
 fi
 window() { cc -O2 -Wall -Wno-unused-parameter osmium.c -o "$1" $(pkg-config --cflags --libs $libs); }
 if [ -n "$1" ]; then window "$1"; exit; fi
-bun=$(command -v bun) || { echo "osmium: bun is not on PATH" >&2; exit 1; }
 
 # built beside the old one, which stays as it is if this fails
 mkdir -p build
 window build/osmium.new
 # desktop launchers may start apps with a bare PATH, so this notes the one of your terminal
-printf '#!/bin/sh\nPATH="%s" exec "%s" "%s/core/cmd/osm.ts" "$@"\n' "$PATH" "$bun" "$root" > build/osm
+printf '#!/bin/sh\nPATH="%s" exec "%s" "%s/core/cmd/osm.ts" "$@"\n' "$PATH" "$(command -v bun || echo bun)" "$root" > build/osm
 chmod +x build/osm
 mv build/osmium.new build/osmium
 # without its sandbox webkit dies on start, so no window is better than that one

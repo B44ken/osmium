@@ -1,12 +1,12 @@
 // where osmium's own files are, and how to run it again: from this source folder, or as the one compiled file that
-// build.ts makes. nothing else asks which of the two it is
+// platform/build.sh makes. nothing else asks which of the two it is
 import { readdirSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
 const compiled = Bun.isStandaloneExecutable
 const self = realpathSync(process.execPath)
-// build.ts puts what is read from here at the same places inside the compiled file
+// build.sh puts what is read from here at the same places inside the compiled file
 export const root = compiled ? dirname(Bun.main) : resolve(import.meta.dir, '..')
 // the command that runs osmium with these arguments. a .env where it happens to run is not for osmium
 export const osm = (...args: string[]) => compiled ? [self, ...args] : [self, '--no-env-file', join(root, 'core/cmd/osm.ts'), ...args]
@@ -37,7 +37,7 @@ export const appChanged = () => {
     return readdirSync(folder, { withFileTypes: true }).some(entry => entry.isFile() && !entry.name.startsWith('.') && mtime(join(folder, entry.name)) > built)
 }
 
-// a client for the browser. build.ts keeps what this returns inside the compiled file, beside where its source would be
+// a client for the browser. build.sh keeps what this returns inside the compiled file, beside where its source would be
 export async function bundle(entry: string) {
     const built = (type: string) => join(root, entry.replace(/\.ts$/, `.${type}`))
     if (compiled) return { js: await Bun.file(built('js')).text(), css: await Bun.file(built('css')).text() }
