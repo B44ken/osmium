@@ -342,7 +342,7 @@ it is for finding and opening. to move, rename or delete files, use a terminal o
 
 ## web tabs
 
-`opt t w` opens an empty tab that asks for an address, once. after that the page has the whole tab. `osm web github.com` does it from a terminal, and links in an agent's reply open in one too.
+`opt t w` opens an empty tab that asks for an address, once. after that the page has the whole tab. `osm web github.com` does it from a terminal. links in an agent's reply open in your browser instead.
 
 you can leave out `https://`. addresses on your own computer, such as `localhost:3000`, get `http://`.
 
@@ -630,7 +630,7 @@ it is the same page everywhere, in a thin native window.
 - **linux:** a gtk 4 window, using webkitgtk. it is offered under **open with** for text files.
 - **a browser:** `http://localhost:7222` works in any browser on the same computer. your browser may keep some shortcuts to itself.
 
-links that open a new window go to your default browser.
+links in an agent's reply, and links that open a new window, go to your default browser.
 
 ## remote access
 

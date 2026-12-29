@@ -83,7 +83,10 @@ function RowViewInner({ row }: { row: Row }) {
         // separate elements, so a table keeps its sideways scroll while the reply streams
         return <div class="row assistant" onClick={event => {
             const link = (event.target as Element).closest('a')
-            if (link) { event.preventDefault(); post({ link: link.href }) }
+            if (!link) return
+            // in the default browser: most sites refuse to be shown in a tab here
+            if (/^https?:/i.test(link.getAttribute('href') ?? '')) { link.target = '_blank'; link.rel = 'noopener noreferrer' }
+            else event.preventDefault()
         }} dangerouslySetInnerHTML={parts ? undefined : { __html: inline(row.text) }}>
             {parts?.map(part => {
                 const Tag = (part.level ? `h${part.level}` : part.code ? 'pre' : 'div') as 'div'

@@ -15,7 +15,7 @@ static class Osmium
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int how);
-    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int process);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
     [STAThread]
@@ -42,49 +42,18 @@ static class Osmium
         }
         string address = url ?? "http://localhost:" + port + "/";
         bool first;
-        using (new Mutex(true, "Osmium-" + address, out first))
+        // one window per address: a second one wakes the first, and lets it come to the front
+        using (var wake = new EventWaitHandle(false, EventResetMode.AutoReset, "Osmium-" + address, out first))
         {
-            if (!first) { FocusExisting(address); return; }
+            if (!first) { AllowSetForegroundWindow(-1); wake.Set(); return; }
             try
             {
                 string[] settings = url != null
                     ? new string[] { url, (width > 0 ? width : 900).ToString(), (height > 0 ? height : 600).ToString() }
                     : StartServer();
-                Application.Run(new Window(settings, address, url == null));
+                Application.Run(new Window(settings, address, url == null, wake));
             }
             catch (Exception error) { MessageBox.Show(error.Message, "Osmium", MessageBoxButtons.OK, MessageBoxIcon.Error); }
-        }
-    }
-
-    // one small file per address remembers the window that holds its mutex
-    static string Key(string address)
-    {
-        uint hash = 2166136261;
-        foreach (char c in address) { hash ^= c; hash *= 16777619; }
-        return Path.Combine(Path.GetTempPath(), "osmium-" + hash.ToString("x8") + ".hwnd");
-    }
-
-    static void FocusExisting(string address)
-    {
-        for (int attempt = 0; attempt < 40; attempt++)
-        {
-            try
-            {
-                string file = Key(address);
-                if (File.Exists(file))
-                {
-                    long raw = long.Parse(File.ReadAllText(file).Trim());
-                    IntPtr window = new IntPtr(raw);
-                    if (window != IntPtr.Zero)
-                    {
-                        if (IsIconic(window)) ShowWindow(window, 9);
-                        SetForegroundWindow(window);
-                        return;
-                    }
-                }
-            }
-            catch { }
-            Thread.Sleep(50);
         }
     }
 
@@ -116,28 +85,13 @@ static class Osmium
         catch { } // already gone
     }
 
-    // a changed window is built on the way out, so the next open has it
-    static void Rebuild()
-    {
-        try
-        {
-            string win = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..")), script = Path.Combine(win, "build.ps1");
-            DateTime built = File.GetLastWriteTimeUtc(Path.Combine(win, "build", "Osmium.exe"));
-            if (File.GetLastWriteTimeUtc(Path.Combine(win, "Osmium.cs")) <= built && File.GetLastWriteTimeUtc(script) <= built) return;
-            Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\"") { UseShellExecute = false, CreateNoWindow = true });
-        }
-        catch { }
-    }
-
     class Window : Form
     {
         readonly WebView2 web = new WebView2();
-        readonly string file;
         bool told; // the server is already quitting
 
-        public Window(string[] settings, string address, bool local)
+        public Window(string[] settings, string address, bool local, EventWaitHandle wake)
         {
-            file = Key(address);
             var background = Color.FromArgb(0x30, 0x31, 0x33);
             Text = "Osmium";
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -147,14 +101,17 @@ static class Osmium
             float scale; using (var graphics = CreateGraphics()) scale = graphics.DpiX / 96;
             ClientSize = new Size((int)(int.Parse(settings[1]) * scale), (int)(int.Parse(settings[2]) * scale));
             int dark = 1; DwmSetWindowAttribute(Handle, 20, ref dark, 4);
-            try { File.WriteAllText(file, Handle.ToInt64().ToString()); } catch { }   // handle made above
-            FormClosed += delegate { try { if (File.Exists(file)) File.Delete(file); } catch { } };
+            var waiting = ThreadPool.RegisterWaitForSingleObject(wake, delegate
+            {
+                try { BeginInvoke(new Action(delegate { if (WindowState == FormWindowState.Minimized) ShowWindow(Handle, 9); SetForegroundWindow(Handle); })); }
+                catch (InvalidOperationException) { } // closing
+            }, null, -1, false);
+            FormClosed += delegate { waiting.Unregister(null); };
             // alt+f4 and the x quit osmium, as alt+q does. a window on another pc's osmium only closes
             if (local) FormClosed += (sender, e) =>
             {
                 if (e.CloseReason == CloseReason.WindowsShutDown) return;
                 if (!told) Quit(address);
-                Rebuild();
             };
             web.Dock = DockStyle.Fill;
             web.DefaultBackgroundColor = background;

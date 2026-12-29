@@ -21,30 +21,10 @@ try {
         Copy-Item $dll $target -Force
     }
 
-    # icon: osmium's tile from the periodic table
-    Add-Type -AssemblyName System.Drawing
-    $images = foreach ($size in 16, 32, 48, 256) {
-        $bitmap = New-Object Drawing.Bitmap $size, $size; $g = [Drawing.Graphics]::FromImage($bitmap)
-        $g.SmoothingMode = 'AntiAlias'; $g.TextRenderingHint = 'AntiAliasGridFit'
-        $r = [single]($size * .4); $e = [single]($size - 1); $path = New-Object Drawing.Drawing2D.GraphicsPath
-        $path.AddArc(0, 0, $r, $r, 180, 90); $path.AddArc($e - $r, 0, $r, $r, 270, 90); $path.AddArc($e - $r, $e - $r, $r, $r, 0, 90); $path.AddArc(0, $e - $r, $r, $r, 90, 90); $path.CloseFigure()
-        $g.FillPath((New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(40, 44, 52))), $path)
-        $font = New-Object Drawing.Font 'Segoe UI Semibold', ([single]($size * .5)), ([Drawing.FontStyle]::Regular), ([Drawing.GraphicsUnit]::Pixel)
-        $format = New-Object Drawing.StringFormat; $format.Alignment = 'Center'; $format.LineAlignment = 'Center'; $format.FormatFlags = 'NoWrap, NoClip'
-        $g.DrawString('Os', $font, (New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(97, 175, 239))), (New-Object Drawing.RectangleF 0, 0, $size, $size), $format)
-        $stream = New-Object IO.MemoryStream; $bitmap.Save($stream, [Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bitmap.Dispose()
-        , @($size, $stream.ToArray())
-    }
-    $ico = New-Object IO.MemoryStream; $w = New-Object IO.BinaryWriter $ico
-    $w.Write([uint16]0); $w.Write([uint16]1); $w.Write([uint16]$images.Count); $offset = 6 + 16 * $images.Count
-    foreach ($i in $images) { $b = [byte]($i[0] % 256); $w.Write($b); $w.Write($b); $w.Write([uint16]0); $w.Write([uint16]1); $w.Write([uint16]32); $w.Write([uint32]$i[1].Length); $w.Write([uint32]$offset); $offset += $i[1].Length }
-    foreach ($i in $images) { $w.Write([byte[]]$i[1]) }
-    [IO.File]::WriteAllBytes("$out\osmium.ico", $ico.ToArray())
-
     $exe = "$out\Osmium.exe"; $new = "$out\Osmium.new.exe"; $old = "$out\Osmium.old.exe"
     if (Test-Path $new) { Remove-Item $new -Force }
     $ErrorActionPreference = 'Continue'
-    $output = & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 "/out:$new" "/win32icon:$out\osmium.ico" `
+    $output = & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 "/out:$new" "/win32icon:$PSScriptRoot\osmium.ico" `
         "/r:$out\Microsoft.Web.WebView2.Core.dll" "/r:$out\Microsoft.Web.WebView2.WinForms.dll" /r:System.Windows.Forms.dll /r:System.Drawing.dll "$PSScriptRoot\Osmium.cs" 2>&1 | Out-String
     $code = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'

@@ -289,7 +289,6 @@ window.addEventListener('message', event => {
     const tab = tabs.find(tab => tab.id === event.data?.agent)
     if (!tab) return
     if (event.data.ready) { phone?.loaded(tab, event.source as Window); return activate(tab) }
-    if (event.data.link) { if (/^https?:/i.test(event.data.link)) open('web', event.data.link); return }
     tab.name = event.data.name; tab.label = event.data.title; tab.model = event.data.model; tab.busy = event.data.busy; tab.unseen = event.data.unseen && tab !== current
     if (tab === current) document.title = `${titled(tab)} · osmium`
     draw()
