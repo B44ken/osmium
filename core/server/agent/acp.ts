@@ -4,7 +4,7 @@ import * as acp from '@agentclientprotocol/sdk'
 import { z } from 'zod'
 import type { Effort, Question } from '../../types'
 import { program } from '../programs'
-import type { Backend, Io, Picture, Start } from './proto'
+import { logServer, type Backend, type Io, type Picture, type Start } from './proto'
 import { modelFor, specFor } from './specs'
 import { openWire, runFolder, running as alive, type KeptWire } from './wire'
 
@@ -141,8 +141,8 @@ function run(about: About, kept?: KeptOpencode) {
         connection, died, exited, ready, turns: wire.turns, begin: wire.begin, used: () => users > 0,
         async keep(): Promise<KeptOpencode | undefined> {
             closing = true   // its line going quiet is not its end
-            const kept = await wire.keep()
-            return kept && { ...about, wire: kept, capabilities }
+            try { return { ...about, wire: await wire.keep(), capabilities } }
+            catch (error) { logServer(`restart: can not leave opencode running: ${error}`) }
         },
         join() { users++; starting++ },
         // what a session said before now is told first
@@ -164,7 +164,11 @@ function run(about: About, kept?: KeptOpencode) {
 // a server that restarts leaves opencode running for the next one, which gets these
 export const keepAll = async () => (await Promise.all([...shared.values()].map(opencode => opencode.keep()))).filter(kept => !!kept)
 export function adoptAll(kept: KeptOpencode[]) {
-    for (const one of kept) if (alive(one.wire)) shared.set(one.key, run(one, one))
+    for (const one of kept) try {
+        if (!alive(one.wire)) throw new Error('it has ended')
+        shared.set(one.key, run(one, one))
+        logServer(`took over opencode ${one.wire.pid}`)
+    } catch (error) { logServer(`could not take over opencode ${one.wire.pid}: ${error}`) }
     return (key: string) => shared.has(key)
 }
 // only once every agent listens again, so none misses what was said meanwhile

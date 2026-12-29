@@ -22,7 +22,8 @@ export type msgOut =
     | { t: "steerFailed", id?: string }
     | { t: "session", id: string, spec: string, fresh?: boolean }   // opencode's session id, so the app can resume this chat later. fresh: it could not resume the saved one
 
-export const log = (...a: any[]) => { writeSync(2, `[agent ${new Date().toISOString()}] ${a.map(x => typeof x === "string" ? x : JSON.stringify(x)).join(" ")}\n`) }
+const line = (who: string) => (...a: any[]) => { writeSync(2, `[${who} ${new Date().toISOString()}] ${a.map(x => typeof x === "string" ? x : JSON.stringify(x)).join(" ")}\n`) }
+export const log = line("agent"), logServer = line("server")   // the second is for how servers begin and end
 
 export type Picture = { at: number, path: string, mimeType: string }   // at: how far into the text it belongs
 // what the page asks for reaches the agent as it is, except a message, whose images are files by then

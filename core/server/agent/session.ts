@@ -28,7 +28,7 @@ export class Session {
     private messageId?: string
     private ended = false   // text after a finished turn starts its own row
     private queue: msgIn[] = []
-    private stopping = false   // the turn was told to stop but has not ended yet
+    stopping = false   // the turn was told to stop but has not ended yet
     private steering = new Map<string, { id: string; from: string; text: string; images?: string[] }>()
     private held?: State['queued'][number]   // shown as sent while the agent starts, but not sent yet
     private closing = false
@@ -409,14 +409,15 @@ export class Session {
         this.saving = this.saving.then(() => this.chats.save(saved)).catch(error => console.error('could not save chat', this.id, error))
     }
 
-    // leaves the agent running. undefined when it is not far enough to be left
+    // saves the chat and leaves the agent running. undefined when it is not far enough to be left
     async keep(): Promise<KeptSession | undefined> {
         const agent = this.ready ? this.agent.keep?.() : undefined
-        if (!agent) return
         this.closing = true
         clearTimeout(this.timer)
+        this.requeue()
         this.save()
         await this.saving
+        if (!agent) return
         const { rows, ...state } = this.state, { session, spec, title, messageId, ended, stopping, primed, handover } = this
         return { state, ids: rows.map(row => row.id), session, spec, title, messageId, ended, stopping, primed, handover, agent }
     }

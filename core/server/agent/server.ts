@@ -9,6 +9,7 @@ import { Session, type KeptSession } from "./session"
 import { adoptAll, beginAll, keepAll, type KeptOpencode } from "./acp"
 import { endStale, runFolder } from "./wire"
 import { launch as launchAgent } from "./launch"
+import { logServer } from "./proto"
 import { actions, nameFor, peers } from "./peers"
 import { tool } from "./tool"
 import { Models } from "./models"
@@ -79,20 +80,23 @@ export function serveAgent({ port, extend, home = homedir(), launch = launchAgen
         await server.stop(true)
     }
     // a restart: every agent goes on working, and is found again by the next server through this file
-    type Left = { opencodes: KeptOpencode[]; agents: { id: string; cwd: string; spec: string; parent?: string; kept?: KeptSession }[] }
+    type Left = { opencodes: KeptOpencode[]; agents: { id: string; cwd: string; spec: string; parent?: string; working: boolean; kept?: KeptSession }[] }
     const leftAt = join(runFolder, `${port}.json`)
     const leave = async () => {
         closing = true
         const live = (await Promise.allSettled(sessions.values())).flatMap(r => r.status === 'fulfilled' && r.value.status !== 'exited' ? [r.value] : [])
+        logServer(`restart: ${live.length} agents to leave running`)
         for (const session of live) { for (const client of session.clients) client.close(1012, 'server restarting'); session.clients.clear() }
         const opencodes = await keepAll(), agents: Left['agents'] = []
         for (const session of live) {
-            const kept = opencodes.length ? await session.keep() : undefined
+            const working = session.status === 'working' && !session.stopping, own = await session.keep()
+            const kept = opencodes.some(one => one.key === own?.agent.opencode) ? own : undefined
             if (!kept) void session.close().catch(() => {})   // it begins again from its chat
-            agents.push({ id: session.id, cwd: session.cwd, spec: session.spec, parent: session.parent, kept })
+            agents.push({ id: session.id, cwd: session.cwd, spec: session.spec, parent: session.parent, working, kept })
         }
         mkdirSync(runFolder, { recursive: true, mode: 0o700 })
         writeFileSync(leftAt, JSON.stringify({ opencodes, agents } satisfies Left), { mode: 0o600 })
+        logServer(`restart: left ${agents.filter(agent => agent.kept).length} of ${agents.length} agents running`)
         await server.stop(true)
     }
     const takeOver = async () => {
@@ -101,9 +105,14 @@ export function serveAgent({ port, extend, home = homedir(), launch = launchAgen
         rmSync(leftAt, { force: true })   // good for once
         const found = adoptAll(left?.opencodes ?? []), taken = new Set(left?.opencodes.filter(one => found(one.key)).map(one => one.at))
         try { for (const name of readdirSync(runFolder)) if (name.startsWith(`opencode-${port}-`) && name.endsWith('.json') && !taken.has(join(runFolder, name.slice(0, -5)))) endStale(join(runFolder, name.slice(0, -5))) } catch {}
-        const opened = (left?.agents ?? []).map(({ id, cwd, spec, parent, kept }) => create(id, cwd, spec, parent, undefined, kept && found(kept.agent.opencode) ? kept : undefined))
-        await Promise.allSettled(opened)
+        const agents = (left?.agents ?? []).map(agent => ({ ...agent, kept: agent.kept && found(agent.kept.agent.opencode) ? agent.kept : undefined }))
+        await Promise.allSettled(agents.map(async ({ id, cwd, spec, parent, working, kept }) => {
+            const session = await create(id, cwd, spec, parent, undefined, kept)
+            // what waits in its queue sets it going too
+            if (working && !kept && !session.state.queued.length) session.receive('osmium', 'A restart of osmium cut your turn off. Continue where you were.')
+        }))
         beginAll()
+        if (left) logServer(`took over ${agents.filter(agent => agent.kept).length} agents. ${agents.filter(agent => !agent.kept).length} begin again from their chats`)
     }
     const server = Bun.serve({
         hostname: '127.0.0.1', port,

@@ -6,6 +6,7 @@ import { createServer, connect, type Server } from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { osm } from '../paths'
+import { logServer } from './agent/proto'
 
 const MIN = 1000, MAX = 60_000, UP = 60_000
 export const RELAUNCH = 75
@@ -91,6 +92,7 @@ export async function supervise(command = osm('serve'), {
         const forward = () => { control.stopping = true; try { proc.kill() } catch {}; control.wake?.() }
         process.on('SIGINT', forward); process.on('SIGTERM', forward)
         const code = await proc.exited
+        logServer(`server ${proc.pid} ended with ${proc.signalCode ?? code}${code === RELAUNCH ? ', to start again' : code === 0 || control.stopping ? '' : ', a crash'}`)
         process.off('SIGINT', forward); process.off('SIGTERM', forward)
         if (control.proc === proc) control.proc = undefined
         if (code === 0 || control.stopping) return 0

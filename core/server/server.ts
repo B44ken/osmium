@@ -62,7 +62,7 @@ const restart = () => {
     for (const page of pages) { try { tell(page, { restart: true }) } catch {} }
     stopAllTerms(1012, 'server restarting')
     usage.stop()
-    setTimeout(() => void Promise.race([Promise.allSettled([app.leave().catch(error => console.error('could not leave the agents running', error)), remote.stop()]), Bun.sleep(12_000)]).finally(() => process.exit(RELAUNCH)), 150)
+    setTimeout(() => void Promise.race([Promise.allSettled([app.leave().catch(error => console.error('could not leave the agents running', error)), remote.stop()]), Bun.sleep(12_000).then(() => console.error('the restart took too long, so what was not done by now is lost'))]).finally(() => process.exit(RELAUNCH)), 150)
 }
 
 // a working agent always gets a background tab in the newest connected window of each kind that does not show it
