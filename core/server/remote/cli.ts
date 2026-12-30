@@ -96,7 +96,7 @@ async function register(wanted?: string) {
     if (before) console.log('every device was signed out')
     if (name) {
         console.log(`this pc is now ${name}`)
-        printName()
+        await printName()
         if (reply?.siteError) console.log(`the site did not take the address: ${reply.siteError}`)
     }
 }
@@ -118,10 +118,15 @@ async function waitForTunnel(address: string) {
     throw new Error(`the tunnel address does not answer yet: ${address}\nremote stays on, and osmium asks for another address if this one stays dead. \`osm remote\` shows how it goes`)
 }
 
-// a named pc has one address that stays, whatever the tunnel's is
-function printName() {
-    const { name } = readStore(home)
+// a named pc has one address that stays, whatever the tunnel's is. it leads nowhere once the site has the name as someone else's, or nobody's
+async function printName() {
+    const { name, key } = readStore(home)
     if (!name) return false
+    const mine = key && publicKey(key)
+    if (await holder(name).catch(() => mine) !== mine) {
+        console.log(`the site no longer has this pc as ${name}. to get it back: osm remote register ${name}`)
+        return false
+    }
     const address = `${SITE}/remote/${name}`
     console.log(address)
     console.log(qrTerminal(address))
@@ -137,7 +142,7 @@ async function status() {
     if (state.address) console.log(`address: ${state.address}`)
     if (state.on) console.log(`door: http://127.0.0.1:${state.doorPort}`)
     if (state.error) console.log(`last error: ${state.error}`)
-    if (state.on && state.kind === 'quick') printName()
+    if (state.on && state.kind === 'quick') await printName()
     if (state.siteError) console.log(`the site did not take the address: ${state.siteError}`)
 }
 
@@ -162,7 +167,7 @@ async function on() {
     }
     await waitForTunnel(state.address)
     console.log(state.address)
-    if (tunnel !== 'quick' || !printName()) console.log(qrTerminal(state.address))
+    if (tunnel !== 'quick' || !await printName()) console.log(qrTerminal(state.address))
 }
 
 async function off() {
